@@ -147,19 +147,22 @@ class ScreenshotTest {
 
     @Test fun workoutRun() {
         val now = SystemClock.elapsedRealtime() + 1_500
+        val ticker = mutableLongStateOf(now)
         shot("04-workout-run") {
-            WorkoutContent(runLive(now), "Четири километра. Време от старта: двадесет минути и десет секунди.", GpsStatus(GpsState.GOOD, 4f), noActions, mutableLongStateOf(now))
+            WorkoutContent(runLive(now), "Четири километра. Време от старта: двадесет минути и десет секунди.", GpsStatus(GpsState.GOOD, 4f), noActions, ticker)
         }
     }
 
     @Test @Config(qualifiers = NARROW)
     fun workoutRunNarrow() {
         val now = SystemClock.elapsedRealtime() + 1_500
-        shot("04-workout-run-narrow") { WorkoutContent(runLive(now), null, GpsStatus(GpsState.WEAK, 18f), noActions, mutableLongStateOf(now)) }
+        val ticker = mutableLongStateOf(now)
+        shot("04-workout-run-narrow") { WorkoutContent(runLive(now), null, GpsStatus(GpsState.WEAK, 18f), noActions, ticker) }
     }
 
     @Test fun workoutRopeWork() {
         val now = SystemClock.elapsedRealtime() + 1_500
+        val ticker = mutableLongStateOf(now)
         val p = IntervalProgram.PRESETS[1]
         val phases = p.phases()
         val live = LiveWorkout(
@@ -167,34 +170,37 @@ class ScreenshotTest {
             phaseIndex = 4, accumulatedMs = 0, runningSince = now - (phases[4].startMs + 18_300), jumps = 342, jumpRate = 118,
             jumpCounter = true, kcal = 52,
         )
-        shot("05-workout-rope-work") { WorkoutContent(live, "Трети кръг от десет. Старт!", GpsStatus(), noActions, mutableLongStateOf(now)) }
+        shot("05-workout-rope-work") { WorkoutContent(live, "Трети кръг от десет. Старт!", GpsStatus(), noActions, ticker) }
     }
 
     @Test fun workoutRopeRest() {
         val now = SystemClock.elapsedRealtime() + 1_500
+        val ticker = mutableLongStateOf(now)
         val p = IntervalProgram.PRESETS[1]
         val phases = p.phases()
         val live = LiveWorkout(
             workoutId = 1, activity = ActivityType.ROPE, status = WorkoutStatus.RUNNING, program = p, phases = phases,
             phaseIndex = 5, accumulatedMs = 0, runningSince = now - (phases[5].startMs + 12_000), jumps = 401, jumpCounter = true,
         )
-        shot("06-workout-rope-rest") { WorkoutContent(live, "Почивка. Тридесет секунди.", GpsStatus(), noActions, mutableLongStateOf(now)) }
+        shot("06-workout-rope-rest") { WorkoutContent(live, "Почивка. Тридесет секунди.", GpsStatus(), noActions, ticker) }
     }
 
     @Test fun workoutCountdown() {
         val now = SystemClock.elapsedRealtime() + 1_500
+        val ticker = mutableLongStateOf(now)
         val live = LiveWorkout(activity = ActivityType.FREE, status = WorkoutStatus.COUNTDOWN, countdownEndsAt = now + 2_400)
-        shot("07-workout-countdown") { WorkoutContent(live, "Три", GpsStatus(), noActions, mutableLongStateOf(now)) }
+        shot("07-workout-countdown") { WorkoutContent(live, "Три", GpsStatus(), noActions, ticker) }
     }
 
     @Test fun workoutPausedLight() {
         val now = SystemClock.elapsedRealtime() + 1_500
+        val ticker = mutableLongStateOf(now)
         val live = LiveWorkout(
             activity = ActivityType.FREE, status = WorkoutStatus.PAUSED, accumulatedMs = 754_300, timeEveryMs = 60_000,
             laps = listOf(Split(SplitKind.LAP, 1, 300_000, 300_000, 0.0, 0.0), Split(SplitKind.LAP, 2, 590_000, 290_000, 0.0, 0.0)),
             kcal = 98,
         )
-        shot("08-workout-paused-light", ThemeMode.LIGHT) { WorkoutContent(live, null, GpsStatus(), noActions, mutableLongStateOf(now)) }
+        shot("08-workout-paused-light", ThemeMode.LIGHT) { WorkoutContent(live, null, GpsStatus(), noActions, ticker) }
     }
 
     // ---- results and history -----------------------------------------------------------------
