@@ -1,0 +1,124 @@
+package bg.evolution.ritam.data
+
+import android.content.Context
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.Transaction
+import androidx.room.Update
+import bg.evolution.ritam.core.ActivityType
+import kotlinx.coroutines.flow.Flow
+
+@Entity(tableName = "workouts", indices = [Index("startedAt")])
+data class WorkoutEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val activity: ActivityType,
+    /** Wall-clock time of the start. */
+    val startedAt: Long,
+    val endedAt: Long,
+    /** Time actually exercising, without pauses. */
+    val activeMs: Long,
+    val distanceM: Double = 0.0,
+    val steps: Int = 0,
+    val jumps: Int = 0,
+    val avgHr: Int? = null,
+    val maxHr: Int? = null,
+    val kcal: Int? = null,
+    /** Name of the interval program, null for a plain stopwatch. */
+    val program: String? = null,
+    val roundsDone: Int = 0,
+    val rounds: Int = 0,
+    /** False while the workout is running; an unfinished row after a crash is closed on the next start. */
+    val finished: Boolean = false,
+    /** Heart rate every 5 s, as "activeSec:bpm" pairs separated by commas. */
+    val hrSeries: String? = null,
+    val note: String? = null,
+)
+
+@Entity(
+    tableName = "splits",
+    foreignKeys = [ForeignKey(entity = WorkoutEntity::class, parentColumns = ["id"], childColumns = ["workoutId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("workoutId")],
+)
+data class SplitEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val workoutId: Long,
+    /** 0 = kilometre, 1 = lap. */
+    val kind: Int,
+    val idx: Int,
+    val atMs: Long,
+    val durationMs: Long,
+    val distanceM: Double,
+    val segmentM: Double,
+)
+
+@Entity(
+    tableName = "points",
+    foreignKeys = [ForeignKey(entity = WorkoutEntity::class, parentColumns = ["id"], childColumns = ["workoutId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("workoutId")],
+)
+data class PointEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val workoutId: Long,
+    val activeMs: Long,
+    val lat: Double,
+    val lon: Double,
+    val altitude: Double?,
+    val segment: Int,
+)
+
+@Dao
+interface WorkoutDao {
+    @Insert suspend fun insert(w: WorkoutEntity): Long
+    @Update suspend fun update(w: WorkoutEntity)
+    @Insert suspend fun insertSplit(s: SplitEntity)
+    @Insert suspend fun insertPoints(p: List<PointEntity>)
+
+    @Query("SELECT * FROM workouts WHERE finished = 1 ORDER BY startedAt DESC")
+    fun observeFinished(): Flow<List<WorkoutEntity>>
+
+    @Query("SELECT * FROM workouts WHERE id = :id")
+    fun observe(id: Long): Flow<WorkoutEntity?>
+
+    @Query("SELECT * FROM workouts WHERE id = :id")
+    suspend fun get(id: Long): WorkoutEntity?
+
+    @Query("SELECT * FROM workouts WHERE finished = 0")
+    suspend fun unfinished(): List<WorkoutEntity>
+
+    @Query("SELECT * FROM splits WHERE workoutId = :id ORDER BY kind, idx")
+    suspend fun splits(id: Long): List<SplitEntity>
+
+    @Query("SELECT * FROM points WHERE workoutId = :id ORDER BY activeMs")
+    suspend fun points(id: Long): List<PointEntity>
+
+    /** Fastest kilometre splits of all runs, for personal records. */
+    @Query(
+        "SELECT s.* FROM splits s JOIN workouts w ON w.id = s.workoutId " +
+            "WHERE s.kind = 0 AND w.finished = 1 AND w.activity = 'RUN' ORDER BY s.durationMs ASC LIMIT 1",
+    )
+    fun observeFastestKm(): Flow<SplitEntity?>
+
+    @Query("DELETE FROM workouts WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Transaction
+    suspend fun deleteAll(ids: List<Long>) { ids.forEach { delete(it) } }
+}
+
+@Database(entities = [WorkoutEntity::class, SplitEntity::class, PointEntity::class], version = 1, exportSchema = true)
+abstract class AppDatabase : RoomDatabase() {
+    abstract fun workouts(): WorkoutDao
+
+    companion object {
+        fun create(context: Context): AppDatabase =
+            Room.databaseBuilder(context, AppDatabase::class.java, "ritam.db").build()
+    }
+}

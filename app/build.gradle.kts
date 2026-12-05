@@ -35,7 +35,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // GitHub repository whose Releases page the app checks for new versions, and the prefix
         // of the release tags that belong to this app (e.g. "v1.2.0").
-        buildConfigField("String", "UPDATE_REPO", "\"evolutiondevil-coder/Ritam\"")
+        buildConfigField("String", "UPDATE_REPO", "\"evolutiondevil-coder/WorkOutTimeApp\"")
         buildConfigField("String", "UPDATE_TAG_PREFIX", "\"v\"")
     }
 
@@ -131,7 +131,6 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.process)
-    implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)

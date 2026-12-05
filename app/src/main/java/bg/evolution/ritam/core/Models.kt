@@ -10,7 +10,7 @@ enum class ActivityType(
 ) {
     RUN("Бягане", "GPS, темпо, крачки", usesGps = true, countsSteps = true, countsJumps = false),
     WALK("Ходене", "GPS, крачки", usesGps = true, countsSteps = true, countsJumps = false),
-    ROPE("Въже", "Интервали и брояч на скокове", usesGps = false, countsSteps = false, countsJumps = true),
+    ROPE("Въже", "Интервали, скокове", usesGps = false, countsSteps = false, countsJumps = true),
     FREE("Хронометър", "Свободна тренировка", usesGps = false, countsSteps = false, countsJumps = false),
     ;
 

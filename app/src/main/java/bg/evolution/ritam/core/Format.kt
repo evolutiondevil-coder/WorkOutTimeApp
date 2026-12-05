@@ -62,6 +62,8 @@ object Fmt {
 
     private val dayFormat = DateTimeFormatter.ofPattern("EEEE, d MMMM", BG)
     private val dayYearFormat = DateTimeFormatter.ofPattern("d MMMM yyyy", BG)
+    private val shortDayFormat = DateTimeFormatter.ofPattern("EEE, d MMM", BG)
+    private val shortDayYearFormat = DateTimeFormatter.ofPattern("d MMM yyyy", BG)
     private val timeFormat = DateTimeFormatter.ofPattern("HH:mm", BG)
     private val monthFormat = DateTimeFormatter.ofPattern("LLLL yyyy", BG)
 
@@ -72,6 +74,17 @@ object Fmt {
             today -> "Днес"
             today.minusDays(1) -> "Вчера"
             else -> if (date.year == today.year) dayFormat.format(date).capitalizeFirst() else dayYearFormat.format(date)
+        }
+    }
+
+    /** "Днес", "Вчера", "чт, 3 дек." – for list rows. */
+    fun dayShort(epochMs: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+        val date = Instant.ofEpochMilli(epochMs).atZone(zone).toLocalDate()
+        val today = LocalDate.now(zone)
+        return when (date) {
+            today -> "Днес"
+            today.minusDays(1) -> "Вчера"
+            else -> if (date.year == today.year) shortDayFormat.format(date).capitalizeFirst() else shortDayYearFormat.format(date)
         }
     }
 

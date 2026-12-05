@@ -1,0 +1,49 @@
+package bg.evolution.ritam
+
+import android.app.Application
+import android.content.Context
+import bg.evolution.ritam.data.AppDatabase
+import bg.evolution.ritam.data.SettingsRepository
+import bg.evolution.ritam.data.WorkoutRepository
+import bg.evolution.ritam.sensors.GpsTracker
+import bg.evolution.ritam.sensors.HeartRateMonitor
+import bg.evolution.ritam.update.UpdateManager
+import bg.evolution.ritam.voice.VoiceCoach
+import bg.evolution.ritam.workout.WorkoutController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+/** The app's long-lived objects, created once per process. */
+class AppGraph private constructor(val context: Context) {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val database = AppDatabase.create(context)
+    val settings = SettingsRepository(context, scope)
+    val repository = WorkoutRepository(database.workouts())
+    val voice = VoiceCoach(context, settings.flow, scope)
+    val gps = GpsTracker(context)
+    val heartRate = HeartRateMonitor(context)
+    val workout = WorkoutController(this)
+    val updates = UpdateManager(context, settings, scope)
+
+    init {
+        // A workout that was still open when the app was closed by force is kept and closed now.
+        scope.launch { if (!workout.inProgress) repository.closeUnfinished() }
+    }
+
+    companion object {
+        @Volatile private var instance: AppGraph? = null
+
+        fun get(context: Context): AppGraph = instance ?: synchronized(this) {
+            instance ?: AppGraph(context.applicationContext).also { instance = it }
+        }
+    }
+}
+
+class RitamApp : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        AppGraph.get(this)
+    }
+}

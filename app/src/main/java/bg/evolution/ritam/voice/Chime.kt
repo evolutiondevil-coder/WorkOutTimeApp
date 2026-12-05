@@ -1,0 +1,101 @@
+package bg.evolution.ritam.voice
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import kotlin.math.PI
+import kotlin.math.exp
+import kotlin.math.min
+import kotlin.math.sin
+
+/** Short, soft sounds synthesised on the phone (no audio files): bells instead of harsh beeps. */
+enum class Sound(val notes: List<Pair<Double, Int>>, val gain: Float) {
+    /** Countdown "3, 2, 1". */
+    TICK(listOf(880.0 to 0), 0.55f),
+    /** Start / work phase begins: rising fifth. */
+    GO(listOf(784.0 to 0, 1175.0 to 110), 0.7f),
+    /** Rest begins: gentle falling third. */
+    REST(listOf(659.0 to 0, 523.0 to 140), 0.55f),
+    /** Lap or milestone. */
+    MARK(listOf(1047.0 to 0), 0.45f),
+    /** Workout complete: major arpeggio. */
+    FINISH(listOf(523.0 to 0, 659.0 to 120, 784.0 to 240, 1047.0 to 360), 0.65f),
+}
+
+class Chime(private val context: Context) {
+    private val rate = 44_100
+    private val tracks = HashMap<Sound, AudioTrack>()
+
+    private val attributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+        .build()
+
+    /** A bell-like tone: a sine with a few soft overtones and an exponential fade. */
+    private fun render(sound: Sound): ShortArray {
+        val lastStart = sound.notes.maxOf { it.second }
+        val length = (rate * (lastStart / 1000.0 + 0.55)).toInt()
+        val buf = FloatArray(length)
+        for ((freq, startMs) in sound.notes) {
+            val start = rate * startMs / 1000
+            for (i in 0 until length - start) {
+                val t = i.toDouble() / rate
+                val attack = min(1.0, t / 0.004)
+                val env = attack * exp(-t * 7.5)
+                val v = sin(2 * PI * freq * t) + 0.28 * sin(2 * PI * freq * 2 * t) * exp(-t * 6) + 0.1 * sin(2 * PI * freq * 3 * t) * exp(-t * 12)
+                buf[start + i] += (v * env).toFloat()
+            }
+        }
+        val peak = buf.maxOf { kotlin.math.abs(it) }.coerceAtLeast(1e-3f)
+        return ShortArray(length) { i -> (buf[i] / peak * sound.gain * Short.MAX_VALUE).toInt().toShort() }
+    }
+
+    private fun track(sound: Sound): AudioTrack = tracks.getOrPut(sound) {
+        val pcm = render(sound)
+        AudioTrack.Builder()
+            .setAudioAttributes(attributes)
+            .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .setBufferSizeInBytes(pcm.size * 2)
+            .build()
+            .also { it.write(pcm, 0, pcm.size) }
+    }
+
+    fun play(sound: Sound) {
+        runCatching {
+            val t = track(sound)
+            if (t.playState == AudioTrack.PLAYSTATE_PLAYING) t.stop()
+            t.reloadStaticData()
+            t.play()
+        }
+    }
+
+    fun release() {
+        tracks.values.forEach { runCatching { it.release() } }
+        tracks.clear()
+    }
+}
+
+/** Short vibrations, so phase changes are felt even with loud music. */
+class Haptics(context: Context) {
+    private val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= 31) {
+        context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+    } else {
+        @Suppress("DEPRECATION") context.getSystemService(Vibrator::class.java)
+    }
+
+    fun tick() = vibrate(longArrayOf(0, 40))
+    fun phase() = vibrate(longArrayOf(0, 120, 90, 120))
+    fun finish() = vibrate(longArrayOf(0, 200, 100, 200, 100, 400))
+
+    private fun vibrate(pattern: LongArray) {
+        val v = vibrator ?: return
+        if (!v.hasVibrator()) return
+        runCatching { v.vibrate(VibrationEffect.createWaveform(pattern, -1)) }
+    }
+}

@@ -1,0 +1,162 @@
+package bg.evolution.ritam.ui
+
+import android.Manifest
+import android.content.Intent
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import bg.evolution.ritam.AppGraph
+import bg.evolution.ritam.core.ActivityType
+import bg.evolution.ritam.sensors.GpsState
+import bg.evolution.ritam.ui.history.HistoryScreen
+import bg.evolution.ritam.ui.history.WorkoutDetailScreen
+import bg.evolution.ritam.ui.home.HomeScreen
+import bg.evolution.ritam.ui.settings.HeartRatePairingScreen
+import bg.evolution.ritam.ui.settings.SettingsScreen
+import bg.evolution.ritam.ui.theme.RitamTheme
+import bg.evolution.ritam.ui.theme.isDarkTheme
+import bg.evolution.ritam.ui.workout.WorkoutScreen
+import bg.evolution.ritam.workout.WorkoutStatus
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
+        super.onCreate(savedInstanceState)
+        val graph = AppGraph.get(this)
+        graph.updates.checkOnStart()
+        setContent {
+            val settings by graph.settings.flow.collectAsStateWithLifecycle()
+            val dark = isDarkTheme(settings.theme)
+            LaunchedEffect(dark) {
+                val style = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                enableEdgeToEdge(style, style)
+            }
+            RitamTheme(settings.theme) { RitamRoot(graph) }
+        }
+    }
+}
+
+enum class Tab { HOME, HISTORY, SETTINGS }
+
+/** Screens opened on top of the tabs. */
+sealed interface Overlay {
+    data class Detail(val id: Long) : Overlay
+    data object Pairing : Overlay
+}
+
+@Composable
+fun RitamRoot(graph: AppGraph) {
+    val context = LocalContext.current
+    val live by graph.workout.state.collectAsStateWithLifecycle()
+    var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
+    val stack = remember { mutableStateListOf<Overlay>() }
+    var pendingStart by remember { mutableStateOf<ActivityType?>(null) }
+
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        val type = pendingStart ?: return@rememberLauncherForActivityResult
+        pendingStart = null
+        if (type.usesGps && graph.gps.hasPermission() && !graph.gps.isEnabled()) {
+            // GPS is switched off on the phone: open the switch, the workout starts anyway.
+            runCatching { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+        }
+        graph.workout.start(type)
+    }
+
+    fun start(type: ActivityType) {
+        val needed = buildList {
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+            if (type.usesGps) { add(Manifest.permission.ACCESS_FINE_LOCATION); add(Manifest.permission.ACCESS_COARSE_LOCATION) }
+            if (type.countsSteps && Build.VERSION.SDK_INT >= 29) add(Manifest.permission.ACTIVITY_RECOGNITION)
+            if (graph.settings.current.hrAddress != null && Build.VERSION.SDK_INT >= 31) add(Manifest.permission.BLUETOOTH_CONNECT)
+        }.filter { androidx.core.content.ContextCompat.checkSelfPermission(context, it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
+        if (needed.isEmpty()) {
+            if (type.usesGps && graph.gps.status.value.state == GpsState.DISABLED) {
+                runCatching { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+            }
+            graph.workout.start(type)
+        } else {
+            pendingStart = type
+            permissions.launch(needed.toTypedArray())
+        }
+    }
+
+    val route: String = when {
+        live.isLive -> "workout"
+        live.status == WorkoutStatus.FINISHED && live.savedId != null -> "summary"
+        stack.isNotEmpty() -> "overlay:${stack.size}"
+        else -> "tabs"
+    }
+
+    BackHandler(enabled = stack.isNotEmpty() && !live.isLive) { stack.removeAt(stack.lastIndex) }
+
+    AnimatedContent(
+        targetState = route,
+        transitionSpec = {
+            when {
+                targetState == "workout" -> (fadeIn(tween(450)) + scaleIn(tween(450), initialScale = 0.92f)) togetherWith fadeOut(tween(250))
+                targetState == "summary" -> (fadeIn(tween(400)) + slideInVertically(tween(450)) { it / 6 }) togetherWith fadeOut(tween(300)) + scaleOut(tween(300), targetScale = 1.05f)
+                targetState.startsWith("overlay") && initialState == "tabs" ->
+                    (slideInHorizontally(tween(380)) { it / 3 } + fadeIn(tween(300))) togetherWith (fadeOut(tween(250)) + slideOutHorizontally(tween(380)) { -it / 8 })
+                initialState.startsWith("overlay") && !targetState.startsWith("overlay") ->
+                    (fadeIn(tween(300)) + slideInHorizontally(tween(380)) { -it / 8 }) togetherWith (slideOutHorizontally(tween(380)) { it / 3 } + fadeOut(tween(250)))
+                else -> fadeIn(tween(300)) togetherWith fadeOut(tween(250))
+            }
+        },
+        label = "root",
+        modifier = Modifier.fillMaxSize(),
+    ) { r ->
+        Box(Modifier.fillMaxSize()) {
+            when {
+                r == "workout" -> WorkoutScreen(graph)
+                r == "summary" -> live.savedId?.let { id ->
+                    WorkoutDetailScreen(graph, id, fresh = true, onClose = { graph.workout.clearFinished() })
+                }
+                r.startsWith("overlay") -> when (val o = stack.lastOrNull()) {
+                    is Overlay.Detail -> WorkoutDetailScreen(graph, o.id, fresh = false, onClose = { stack.removeAt(stack.lastIndex) })
+                    Overlay.Pairing -> HeartRatePairingScreen(graph, onClose = { stack.removeAt(stack.lastIndex) })
+                    null -> Unit
+                }
+                else -> Tabs(
+                    tab = tab,
+                    onTab = { tab = it },
+                    home = { HomeScreen(graph, onStart = ::start, onOpenWorkout = { stack += Overlay.Detail(it) }) },
+                    history = { HistoryScreen(graph, onOpen = { stack += Overlay.Detail(it) }) },
+                    settings = { SettingsScreen(graph, onPair = { stack += Overlay.Pairing }) },
+                )
+            }
+        }
+    }
+}
