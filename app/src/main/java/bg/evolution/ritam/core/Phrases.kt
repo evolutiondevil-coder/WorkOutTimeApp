@@ -163,6 +163,23 @@ object Phrases {
         if (type.countsJumps && stats.jumps > 0) append(' ').append(BgNumbers.count(stats.jumps, Noun.JUMP).capitalizeFirst()).append('.')
     }
 
+    /**
+     * A pace the way runners say it, rounded to 5 s: "пет и тридесет" (5:30), "шест минути" (6:00).
+     */
+    fun paceShort(secPerKm: Double): String {
+        val total = PaceCoach.round5(secPerKm)
+        val m = total / 60
+        val s = total % 60
+        return if (s == 0) BgNumbers.count(m, Noun.MINUTE) else BgNumbers.words(m, Gender.FEMININE) + " и " + BgNumbers.words(s, Gender.FEMININE)
+    }
+
+    /** "По-бързо. Темпо шест и пет." / "По-бавно. Темпо четири и петдесет." / "Добро темпо." */
+    fun paceAdvice(zone: PaceZone, paceSecPerKm: Double): String = when (zone) {
+        PaceZone.SLOW -> "По-бързо. Темпо " + paceShort(paceSecPerKm) + "."
+        PaceZone.FAST -> "По-бавно. Темпо " + paceShort(paceSecPerKm) + "."
+        PaceZone.ON_TARGET -> "Добро темпо."
+    }
+
     fun countdown(n: Int): String = BgNumbers.words(n, Gender.NEUTER).capitalizeFirst()
 
     const val START = "Старт!"

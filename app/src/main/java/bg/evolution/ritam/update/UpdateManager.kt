@@ -314,7 +314,9 @@ class UpdateManager(
                 val a = assets.getJSONObject(i)
                 val name = a.optString("name")
                 val url = a.optString("browser_download_url")
-                if (name.endsWith(".apk", ignoreCase = true) && url.startsWith("https://github.com/")) {
+                // The Wear OS app is attached to the same release; the phone wants its own APK.
+                val watchApp = name.contains("wear", ignoreCase = true)
+                if (name.endsWith(".apk", ignoreCase = true) && !watchApp && url.startsWith("https://github.com/")) {
                     return ReleaseInfo(
                         version = tag.removePrefix(prefix).removePrefix("v"),
                         notes = o.optString("body"),

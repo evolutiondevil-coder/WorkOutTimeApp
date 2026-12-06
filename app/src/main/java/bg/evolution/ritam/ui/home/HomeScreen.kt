@@ -79,6 +79,7 @@ import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.DISTANCE_STEPS
 import bg.evolution.ritam.core.Fmt
+import bg.evolution.ritam.core.PaceCoach
 import bg.evolution.ritam.core.IntervalProgram
 import bg.evolution.ritam.core.JUMP_STEPS
 import bg.evolution.ritam.core.PhaseKind
@@ -408,6 +409,10 @@ private fun VoiceCard(s: AppSettings, type: ActivityType, accent: Accent, graph:
             Text("Разстояние — на всеки", style = MaterialTheme.typography.labelLarge, color = c.muted)
             Spacer(Modifier.height(8.dp))
             ChoiceRow(DISTANCE_STEPS, a.distanceEveryM, Fmt::distanceStep, { scope.launch { graph.settings.setAnnounce(type, a.copy(distanceEveryM = it)) } }, accent)
+            if (s.intervalsOn[type] != true) {
+                Spacer(Modifier.height(14.dp))
+                PaceTarget(a.targetPaceSec, s.paceToleranceSec, type) { v -> scope.launch { graph.settings.setAnnounce(type, a.copy(targetPaceSec = v)) } }
+            }
         }
         if (type.countsJumps) {
             Spacer(Modifier.height(14.dp))
@@ -437,6 +442,31 @@ private fun VoiceCard(s: AppSettings, type: ActivityType, accent: Accent, graph:
         if (!s.voiceEnabled) {
             Spacer(Modifier.height(8.dp))
             Text("Гласът е изключен в Настройки.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+        }
+    }
+}
+
+/** "Цел темпо": the voice says "по-бързо" / "по-бавно" when the pace drifts from it. */
+@Composable
+private fun PaceTarget(target: Int, tolerance: Int, type: ActivityType, onChange: (Int) -> Unit) {
+    val c = LocalRitam.current
+    val on = target > 0
+    Text("Цел темпо", style = MaterialTheme.typography.labelLarge, color = c.muted)
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            if (on) "„По-бързо“ или „по-бавно“ при ±$tolerance с" else "Без цел",
+            style = MaterialTheme.typography.bodySmall, color = c.muted, modifier = Modifier.weight(1f),
+        )
+        StepButton(Icons.Rounded.Remove) { onChange(if (on) PaceCoach.stepDown(target) else PaceCoach.defaultTarget(type)) }
+        Text(
+            if (on) Fmt.clock(target * 1000L) else "–:––",
+            style = NumberStyle.copy(fontSize = 24.sp), color = if (on) c.text else c.muted,
+            modifier = Modifier.width(76.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        StepButton(Icons.Rounded.Add) { onChange(if (on) PaceCoach.stepUp(target) else PaceCoach.defaultTarget(type)) }
+        if (on) {
+            Spacer(Modifier.width(6.dp))
+            StepButton(Icons.Rounded.Close) { onChange(0) }
         }
     }
 }

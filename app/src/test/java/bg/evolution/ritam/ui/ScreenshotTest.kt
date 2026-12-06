@@ -13,6 +13,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
+import bg.evolution.ritam.core.AnnounceSettings
+import bg.evolution.ritam.core.PaceZone
 import bg.evolution.ritam.core.IntervalProgram
 import bg.evolution.ritam.core.Split
 import bg.evolution.ritam.core.SplitKind
@@ -117,7 +119,11 @@ class ScreenshotTest {
 
     // ---- home --------------------------------------------------------------------------------
 
-    @Test fun homeRun() { seed(); shot("01-home-run") { HomeScreen(graph, {}, {}) } }
+    @Test fun homeRun() {
+        seed()
+        runBlocking { graph.settings.setAnnounce(ActivityType.RUN, AnnounceSettings.defaultFor(ActivityType.RUN).copy(targetPaceSec = 330)) }
+        shot("01-home-run") { HomeScreen(graph, {}, {}) }
+    }
 
     @Test @Config(qualifiers = NARROW)
     fun homeRunNarrow() { shot("01-home-run-narrow") { HomeScreen(graph, {}, {}) } }
@@ -142,6 +148,7 @@ class ScreenshotTest {
         workoutId = 1, activity = ActivityType.RUN, status = WorkoutStatus.RUNNING,
         accumulatedMs = 0, runningSince = now - 1_267_400, timeEveryMs = 300_000, distanceEveryM = 1000,
         usesGps = true, distanceM = 4_182.0, paceNow = 296.0, paceAvg = 303.0, steps = 3_710, cadence = 172,
+        targetPace = 300, paceZone = PaceZone.ON_TARGET,
         heartRate = 154, hrConnection = HeartRateState.Connection.CONNECTED,
     )
 
@@ -222,6 +229,16 @@ class ScreenshotTest {
     @Test fun historyEmpty() { shot("12-history-empty", ThemeMode.LIGHT) { HistoryScreen(graph) {} } }
 
     @Test fun settings() { shot("13-settings") { SettingsScreen(graph) {} } }
+
+    // Whole pages, to review everything below the fold too.
+    @Test @Config(qualifiers = "bg-w411dp-h3000dp-xxhdpi")
+    fun settingsFull() { shot("15-settings-full") { SettingsScreen(graph) {} } }
+
+    @Test @Config(qualifiers = "bg-w411dp-h1900dp-xxhdpi")
+    fun homeRunFull() {
+        runBlocking { graph.settings.setAnnounce(ActivityType.RUN, AnnounceSettings.defaultFor(ActivityType.RUN).copy(targetPaceSec = 330)) }
+        shot("16-home-run-full") { HomeScreen(graph, {}, {}) }
+    }
 
     @Test fun tabsBar() { seed(); shot("14-tabs") { Tabs(Tab.HOME, {}, { HomeScreen(graph, {}, {}) }, {}, {}) } }
 }

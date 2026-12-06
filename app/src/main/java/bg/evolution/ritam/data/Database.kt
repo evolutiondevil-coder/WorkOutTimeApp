@@ -1,6 +1,8 @@
 package bg.evolution.ritam.data
 
 import android.content.Context
+import androidx.room.AutoMigration
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -72,6 +74,8 @@ data class PointEntity(
     val lon: Double,
     val altitude: Double?,
     val segment: Int,
+    /** Wall-clock time of the fix; 0 for points saved by version 1.0. */
+    @ColumnInfo(defaultValue = "0") val wallMs: Long = 0,
 )
 
 @Dao
@@ -89,6 +93,9 @@ interface WorkoutDao {
 
     @Query("SELECT * FROM workouts WHERE id = :id")
     suspend fun get(id: Long): WorkoutEntity?
+
+    @Query("SELECT * FROM workouts WHERE finished = 1 ORDER BY startedAt")
+    suspend fun allFinished(): List<WorkoutEntity>
 
     @Query("SELECT * FROM workouts WHERE finished = 0")
     suspend fun unfinished(): List<WorkoutEntity>
@@ -113,7 +120,12 @@ interface WorkoutDao {
     suspend fun deleteAll(ids: List<Long>) { ids.forEach { delete(it) } }
 }
 
-@Database(entities = [WorkoutEntity::class, SplitEntity::class, PointEntity::class], version = 1, exportSchema = true)
+@Database(
+    entities = [WorkoutEntity::class, SplitEntity::class, PointEntity::class],
+    version = 2,
+    exportSchema = true,
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
+)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun workouts(): WorkoutDao
 

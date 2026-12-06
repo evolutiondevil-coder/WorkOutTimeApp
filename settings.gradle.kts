@@ -26,4 +26,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Ritam"
-include(":app")
+include(":app", ":wear", ":wearlink")

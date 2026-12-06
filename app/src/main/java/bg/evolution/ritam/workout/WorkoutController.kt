@@ -6,6 +6,8 @@ import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.Calories
 import bg.evolution.ritam.core.IntervalProgram
+import bg.evolution.ritam.core.PaceCoach
+import bg.evolution.ritam.core.PaceZone
 import bg.evolution.ritam.core.Phase
 import bg.evolution.ritam.core.PhaseKind
 import bg.evolution.ritam.core.Phrases
@@ -51,6 +53,9 @@ data class LiveWorkout(
     val distanceM: Double = 0.0,
     val paceNow: Double? = null,
     val paceAvg: Double? = null,
+    /** Target pace in s/km (0 = none) and where the current pace is against it. */
+    val targetPace: Int = 0,
+    val paceZone: PaceZone? = null,
     val steps: Int = 0,
     val cadence: Int? = null,
     val jumps: Int = 0,
@@ -99,6 +104,7 @@ class WorkoutController(private val graph: AppGraph) {
 
     private var engine: WorkoutEngine? = null
     private var tracker: DistanceTracker? = null
+    private var paceCoach: PaceCoach? = null
     private val steps = StepTracker(context)
     private val jumpSensor = JumpSensor(context)
     private val chime by lazy { Chime(context) }
@@ -117,6 +123,8 @@ class WorkoutController(private val graph: AppGraph) {
     private var lastSaveAt = 0L
     private var lapStartMs = 0L
     private var lapStartM = 0.0
+    private var watchHr: Int? = null
+    private var watchHrAt = 0L
 
     private fun now() = SystemClock.elapsedRealtime()
 
@@ -130,6 +138,8 @@ class WorkoutController(private val graph: AppGraph) {
         engine = e
         val gps = type.usesGps && graph.gps.hasPermission()
         tracker = if (type.usesGps) DistanceTracker(announce.distanceEveryM) else null
+        // A pace target applies to free runs and walks; interval phases have their own paces.
+        paceCoach = if (type.usesGps && program == null && announce.targetPaceSec > 0) PaceCoach(announce.targetPaceSec, s.paceToleranceSec) else null
         stepsExcluded = 0; stepsAtPause = 0; lastJumpMark = 0; slowSince = 0; fastFixes = 0
         hrSamples.clear(); lastHrSampleSec = -5; pendingPoints.clear(); lapStartMs = 0; lapStartM = 0.0
         _state.value = LiveWorkout(
@@ -139,6 +149,7 @@ class WorkoutController(private val graph: AppGraph) {
             timeEveryMs = announce.timeEverySec * 1000L,
             distanceEveryM = if (type.usesGps) announce.distanceEveryM else 0,
             usesGps = gps,
+            targetPace = paceCoach?.targetSecPerKm ?: 0,
             jumpCounter = type.countsJumps && s.jumpCounter && jumpSensor.available,
             maxHeartRate = s.maxHeartRate,
             startedAtWall = System.currentTimeMillis(),
@@ -154,7 +165,8 @@ class WorkoutController(private val graph: AppGraph) {
             jumpSensor.start(s.jumpSensitivity, active = ::jumpsCount, onJump = ::onJump)
         }
         s.hrAddress?.let { graph.heartRate.connect(it, s.hrName) }
-        hrJob = scope.launch { graph.heartRate.state.collect { hr -> _state.update { it.copy(heartRate = hr.bpm, hrConnection = hr.connection) } } }
+        watchHr = null
+        hrJob = scope.launch { graph.heartRate.state.collect { mergeHeartRate() } }
 
         scope.launch {
             val id = graph.repository.insert(entity(now()))
@@ -249,6 +261,7 @@ class WorkoutController(private val graph: AppGraph) {
                 flushPoints(id)
                 graph.repository.update(entity(t, finished = true).copy(id = id))
                 _state.update { it.copy(savedId = id) }
+                if (settings.healthConnect) graph.healthConnect.export(id)
             }
             WorkoutService.stop(context)
         }
@@ -288,6 +301,26 @@ class WorkoutController(private val graph: AppGraph) {
         steps.stop()
         jumpSensor.stop()
         graph.heartRate.disconnect()
+    }
+
+    /** Heart rate sent by the Ritam app on a Wear OS watch. */
+    fun onWatchHeartRate(bpm: Int) {
+        watchHr = bpm
+        watchHrAt = now()
+        if (inProgress) mergeHeartRate()
+    }
+
+    /** A chest strap or watch over Bluetooth wins; otherwise the Wear OS watch, while it is fresh. */
+    private fun mergeHeartRate() {
+        val ble = graph.heartRate.state.value
+        val watch = watchHr?.takeIf { now() - watchHrAt < 15_000 }
+        _state.update {
+            when {
+                ble.connection == HeartRateState.Connection.CONNECTED && ble.bpm != null -> it.copy(heartRate = ble.bpm, hrConnection = ble.connection)
+                watch != null -> it.copy(heartRate = watch, hrConnection = HeartRateState.Connection.CONNECTED)
+                else -> it.copy(heartRate = ble.bpm, hrConnection = ble.connection)
+            }
+        }
     }
 
     // ---- events -----------------------------------------------------------------------------
@@ -377,6 +410,8 @@ class WorkoutController(private val graph: AppGraph) {
                 accuracyM = if (loc.hasAccuracy()) loc.accuracy else 50f,
                 altitude = if (loc.hasAltitude()) loc.altitude else null,
                 speedMps = if (loc.hasSpeed()) loc.speed else null,
+                // On the same clock as the workout's start and end, which exports need.
+                wallMs = System.currentTimeMillis() - (nowT - fixTime),
             ),
         )
         if (!r.accepted) return
@@ -434,6 +469,7 @@ class WorkoutController(private val graph: AppGraph) {
         val s = settings
         val live = _state.value
         graph.gps.checkStale()
+        if (watchHr != null) mergeHeartRate()
         val stepCount = if (live.activity.countsSteps) (steps.steps - stepsExcluded - if (e.status == WorkoutStatus.PAUSED) steps.steps - stepsAtPause else 0).coerceAtLeast(0) else 0
         val sec = (active / 1000).toInt()
         live.heartRate?.let { bpm ->
@@ -442,9 +478,19 @@ class WorkoutController(private val graph: AppGraph) {
                 hrSamples += sec to bpm
             }
         }
+        val paceNow = if (e.status == WorkoutStatus.RUNNING) tracker?.currentPace(active) else null
+        paceCoach?.let { coach ->
+            if (e.status == WorkoutStatus.RUNNING) {
+                coach.update(active, paceNow, tracker?.distanceM ?: 0.0)?.let { zone ->
+                    if (s.vibrate && zone != PaceZone.ON_TARGET) haptics.phase()
+                    graph.voice.speak(Phrases.paceAdvice(zone, paceNow ?: coach.targetSecPerKm.toDouble()))
+                }
+            }
+        }
         _state.update {
             it.copy(
-                paceNow = if (e.status == WorkoutStatus.RUNNING) tracker?.currentPace(active) else null,
+                paceNow = paceNow,
+                paceZone = if (e.status == WorkoutStatus.RUNNING) paceCoach?.zone else null,
                 paceAvg = tracker?.averagePace(active),
                 steps = stepCount,
                 cadence = if (e.status == WorkoutStatus.RUNNING) steps.cadence() else null,

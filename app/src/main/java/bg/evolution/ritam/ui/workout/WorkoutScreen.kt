@@ -87,6 +87,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.Fmt
+import bg.evolution.ritam.core.PaceZone
 import bg.evolution.ritam.core.PhaseKind
 import bg.evolution.ritam.sensors.GpsState
 import bg.evolution.ritam.sensors.GpsStatus
@@ -402,7 +403,11 @@ private fun StatsGrid(live: LiveWorkout) {
         when (live.activity) {
             ActivityType.RUN, ActivityType.WALK -> {
                 add(Tile("Разстояние", Fmt.km(live.distanceM), "км"))
-                add(Tile("Темпо", Fmt.pace(live.paceNow), "/км"))
+                if (live.targetPace > 0) {
+                    add(Tile("Темпо · цел ${Fmt.clock(live.targetPace * 1000L)}", Fmt.pace(live.paceNow), "/км", paceColor(live.paceZone)))
+                } else {
+                    add(Tile("Темпо", Fmt.pace(live.paceNow), "/км"))
+                }
                 if (hr != null) add(Tile("Пулс", "$hr", "уд/мин", Color(0xFFFF4D6D)))
                 add(Tile("Средно темпо", Fmt.pace(live.paceAvg), "/км"))
                 if (live.cadence != null) add(Tile("Каденс", "${live.cadence}", "кр/мин")) else add(Tile("Крачки", Fmt.int(live.steps)))
@@ -433,6 +438,14 @@ private fun StatsGrid(live: LiveWorkout) {
             }
         }
     }
+}
+
+/** Green on target, amber when too slow, blue when too fast. */
+private fun paceColor(zone: PaceZone?): Color = when (zone) {
+    PaceZone.ON_TARGET -> Color(0xFF34D399)
+    PaceZone.SLOW -> Color(0xFFFFB020)
+    PaceZone.FAST -> Color(0xFF38BDF8)
+    null -> Color.Unspecified
 }
 
 @Composable

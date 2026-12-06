@@ -33,9 +33,10 @@ jobs:
           path: |
             app/build/outputs/apk/release/*.apk
             app/build/outputs/apk/debug/*.apk
+            wear/build/outputs/apk/release/*.apk
 
       - name: Tests and lint
-        run: ./gradlew testDebugUnitTest lintDebug
+        run: ./gradlew testDebugUnitTest :wearlink:test lintDebug
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -45,6 +46,8 @@ jobs:
           path: |
             app/build/reports/
             app/build/screenshots/
+            wear/build/reports/
+            wear/build/screenshots/
 
   # On the default branch: if versionName in app/build.gradle.kts has no release yet, build the
   # APK signed with the app's release key and publish it as v<versionName> on the Releases page.
@@ -89,11 +92,15 @@ jobs:
           version="${{ steps.check.outputs.version }}"
           ./gradlew assembleRelease
           apk="Ritam-$version.apk"
+          wear="Ritam-Wear-$version.apk"
           cp app/build/outputs/apk/release/app-release.apk "$apk"
+          cp wear/build/outputs/apk/release/wear-release.apk "$wear"
           notes=release/RELEASE_NOTES.md
           [ -f "$notes" ] || { echo "Нова версия $version." > notes.md; notes=notes.md; }
+          # The phone APK goes first: version 1.0.0 of the app updates from the first APK it finds.
           gh release create "v$version" "$apk" \
             --target "$GITHUB_SHA" \
             --title "Ритъм $version" \
             --notes-file "$notes" \
             --latest
+          gh release upload "v$version" "$wear"

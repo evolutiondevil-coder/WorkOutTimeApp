@@ -14,10 +14,12 @@ data class GeoFix(
     val accuracyM: Float,
     val altitude: Double? = null,
     val speedMps: Float? = null,
+    /** Wall-clock time of the fix (UTC ms), for exports. */
+    val wallMs: Long = 0,
 )
 
 /** A point of the recorded route; [segment] changes after every pause, so gaps are not drawn. */
-data class RoutePoint(val activeMs: Long, val lat: Double, val lon: Double, val altitude: Double?, val segment: Int)
+data class RoutePoint(val activeMs: Long, val lat: Double, val lon: Double, val altitude: Double?, val segment: Int, val wallMs: Long = 0)
 
 /** A distance milestone was passed: [markM] metres at [atMs] on the workout clock. */
 data class DistanceMark(val markM: Int, val atMs: Long, val splitMs: Long, val stepM: Int)
@@ -111,7 +113,7 @@ class DistanceTracker(
     private fun accept(fix: GeoFix) {
         last = fix
         segmentHasPoints = true
-        route += RoutePoint(fix.activeMs, fix.lat, fix.lon, fix.altitude, segment)
+        route += RoutePoint(fix.activeMs, fix.lat, fix.lon, fix.altitude, segment, fix.wallMs)
         window.addLast(fix.activeMs to distanceM)
         while (window.size > 2 && fix.activeMs - window.first().first > 30_000) window.removeFirst()
     }

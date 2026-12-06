@@ -52,11 +52,26 @@ import bg.evolution.ritam.ui.workout.WorkoutScreen
 import bg.evolution.ritam.workout.WorkoutStatus
 
 class MainActivity : ComponentActivity() {
+    /** A workout to start, asked for from the watch (see WearBridge). */
+    private val startRequest = mutableStateOf<ActivityType?>(null)
+
+    private fun readStart(intent: Intent?) {
+        val name = intent?.getStringExtra(EXTRA_START) ?: return
+        intent.removeExtra(EXTRA_START)
+        startRequest.value = runCatching { ActivityType.valueOf(name) }.getOrNull()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        readStart(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         val graph = AppGraph.get(this)
         graph.updates.checkOnStart()
+        if (savedInstanceState == null) readStart(intent)
         setContent {
             val settings by graph.settings.flow.collectAsStateWithLifecycle()
             val dark = isDarkTheme(settings.theme)
@@ -64,8 +79,12 @@ class MainActivity : ComponentActivity() {
                 val style = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                 enableEdgeToEdge(style, style)
             }
-            RitamTheme(settings.theme) { RitamRoot(graph) }
+            RitamTheme(settings.theme) { RitamRoot(graph, startRequest.value) { startRequest.value = null } }
         }
+    }
+
+    companion object {
+        const val EXTRA_START = "start"
     }
 }
 
@@ -78,7 +97,7 @@ sealed interface Overlay {
 }
 
 @Composable
-fun RitamRoot(graph: AppGraph) {
+fun RitamRoot(graph: AppGraph, startRequest: ActivityType? = null, onStartHandled: () -> Unit = {}) {
     val context = LocalContext.current
     val live by graph.workout.state.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
@@ -110,6 +129,15 @@ fun RitamRoot(graph: AppGraph) {
         } else {
             pendingStart = type
             permissions.launch(needed.toTypedArray())
+        }
+    }
+
+    LaunchedEffect(startRequest) {
+        val type = startRequest ?: return@LaunchedEffect
+        onStartHandled()
+        if (!graph.workout.inProgress) {
+            graph.settings.setLastActivity(type)
+            start(type)
         }
     }
 

@@ -45,6 +45,8 @@ data class AppSettings(
     val keepScreenOn: Boolean = false,
     val jumpCounter: Boolean = true,
     val jumpSensitivity: Int = 1,
+    /** How far from the target pace still counts as "on target", in seconds per km. */
+    val paceToleranceSec: Int = 10,
     // Per activity
     val lastActivity: ActivityType = ActivityType.RUN,
     val announce: Map<ActivityType, AnnounceSettings> = ActivityType.entries.associateWith { AnnounceSettings.defaultFor(it) },
@@ -60,6 +62,8 @@ data class AppSettings(
     // Look
     val theme: ThemeMode = ThemeMode.DARK,
     val autoUpdate: Boolean = true,
+    /** Copy finished workouts to Health Connect. */
+    val healthConnect: Boolean = false,
     val batteryTipDismissed: Boolean = false,
 ) {
     fun announceFor(type: ActivityType) = announce[type] ?: AnnounceSettings.defaultFor(type)
@@ -103,6 +107,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         val keepScreenOn = booleanPreferencesKey("keep_screen_on")
         val jumpCounter = booleanPreferencesKey("jump_counter")
         val jumpSensitivity = intPreferencesKey("jump_sensitivity")
+        val paceTolerance = intPreferencesKey("pace_tolerance")
         val lastActivity = stringPreferencesKey("last_activity")
         val customWork = intPreferencesKey("custom_work")
         val customRest = intPreferencesKey("custom_rest")
@@ -115,10 +120,12 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         val hrName = stringPreferencesKey("hr_name")
         val theme = stringPreferencesKey("theme")
         val autoUpdate = booleanPreferencesKey("auto_update")
+        val healthConnect = booleanPreferencesKey("health_connect")
         val batteryTip = booleanPreferencesKey("battery_tip_dismissed")
         fun time(t: ActivityType) = intPreferencesKey("announce_time_${t.name}")
         fun distance(t: ActivityType) = intPreferencesKey("announce_distance_${t.name}")
         fun jumps(t: ActivityType) = intPreferencesKey("announce_jumps_${t.name}")
+        fun pace(t: ActivityType) = intPreferencesKey("target_pace_${t.name}")
         fun intervals(t: ActivityType) = booleanPreferencesKey("intervals_${t.name}")
         fun program(t: ActivityType) = stringPreferencesKey("program_${t.name}")
     }
@@ -148,6 +155,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
             keepScreenOn = p[K.keepScreenOn] ?: d.keepScreenOn,
             jumpCounter = p[K.jumpCounter] ?: d.jumpCounter,
             jumpSensitivity = p[K.jumpSensitivity] ?: d.jumpSensitivity,
+            paceToleranceSec = p[K.paceTolerance] ?: d.paceToleranceSec,
             lastActivity = p[K.lastActivity]?.let { runCatching { ActivityType.valueOf(it) }.getOrNull() } ?: d.lastActivity,
             announce = ActivityType.entries.associateWith { t ->
                 val def = AnnounceSettings.defaultFor(t)
@@ -155,6 +163,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
                     timeEverySec = p[K.time(t)] ?: def.timeEverySec,
                     distanceEveryM = p[K.distance(t)] ?: def.distanceEveryM,
                     jumpsEvery = p[K.jumps(t)] ?: def.jumpsEvery,
+                    targetPaceSec = p[K.pace(t)] ?: def.targetPaceSec,
                 )
             },
             intervalsOn = ActivityType.entries.associateWith { t -> p[K.intervals(t)] ?: d.intervalsOn.getValue(t) },
@@ -172,6 +181,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
             hrName = p[K.hrName]?.takeIf { it.isNotBlank() },
             theme = p[K.theme]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: d.theme,
             autoUpdate = p[K.autoUpdate] ?: d.autoUpdate,
+            healthConnect = p[K.healthConnect] ?: d.healthConnect,
             batteryTipDismissed = p[K.batteryTip] ?: d.batteryTipDismissed,
         )
     }
@@ -203,9 +213,11 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     suspend fun setKeepScreenOn(v: Boolean) = edit { it[K.keepScreenOn] = v }
     suspend fun setJumpCounter(v: Boolean) = edit { it[K.jumpCounter] = v }
     suspend fun setJumpSensitivity(v: Int) = edit { it[K.jumpSensitivity] = v }
+    suspend fun setPaceTolerance(v: Int) = edit { it[K.paceTolerance] = v }
     suspend fun setLastActivity(v: ActivityType) = edit { it[K.lastActivity] = v.name }
     suspend fun setAnnounce(t: ActivityType, v: AnnounceSettings) = edit {
         it[K.time(t)] = v.timeEverySec; it[K.distance(t)] = v.distanceEveryM; it[K.jumps(t)] = v.jumpsEvery
+        it[K.pace(t)] = v.targetPaceSec
     }
     suspend fun setIntervalsOn(t: ActivityType, v: Boolean) = edit { it[K.intervals(t)] = v }
     suspend fun setProgram(t: ActivityType, id: String) = edit { it[K.program(t)] = id }
@@ -217,6 +229,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     suspend fun setHrDevice(address: String?, name: String?) = edit { it[K.hrAddress] = address.orEmpty(); it[K.hrName] = name.orEmpty() }
     suspend fun setTheme(v: ThemeMode) = edit { it[K.theme] = v.name }
     suspend fun setAutoUpdate(v: Boolean) = edit { it[K.autoUpdate] = v }
+    suspend fun setHealthConnect(v: Boolean) = edit { it[K.healthConnect] = v }
     suspend fun dismissBatteryTip() = edit { it[K.batteryTip] = true }
     suspend fun resetAll() = edit { it.clear() }
 }

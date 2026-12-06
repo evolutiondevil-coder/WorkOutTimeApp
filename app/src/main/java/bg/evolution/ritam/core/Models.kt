@@ -37,6 +37,8 @@ data class AnnounceSettings(
     val timeEverySec: Int = 60,
     val distanceEveryM: Int = 0,
     val jumpsEvery: Int = 0,
+    /** Target pace in seconds per km for running and walking (0 = no target). */
+    val targetPaceSec: Int = 0,
 ) {
     companion object {
         fun defaultFor(type: ActivityType) = when (type) {

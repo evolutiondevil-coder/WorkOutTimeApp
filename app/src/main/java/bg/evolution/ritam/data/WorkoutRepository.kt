@@ -40,6 +40,7 @@ class WorkoutRepository(private val dao: WorkoutDao) {
     fun observe(id: Long): Flow<WorkoutEntity?> = dao.observe(id)
     fun observeFastestKm(): Flow<SplitEntity?> = dao.observeFastestKm()
 
+    suspend fun all(): List<WorkoutEntity> = withContext(Dispatchers.IO) { dao.allFinished() }
     suspend fun insert(w: WorkoutEntity): Long = withContext(Dispatchers.IO) { dao.insert(w) }
     suspend fun update(w: WorkoutEntity) = withContext(Dispatchers.IO) { dao.update(w) }
     suspend fun delete(id: Long) = withContext(Dispatchers.IO) { dao.delete(id) }
@@ -49,7 +50,7 @@ class WorkoutRepository(private val dao: WorkoutDao) {
     }
 
     suspend fun addPoints(workoutId: Long, points: List<RoutePoint>) = withContext(Dispatchers.IO) {
-        if (points.isNotEmpty()) dao.insertPoints(points.map { PointEntity(0, workoutId, it.activeMs, it.lat, it.lon, it.altitude, it.segment) })
+        if (points.isNotEmpty()) dao.insertPoints(points.map { PointEntity(0, workoutId, it.activeMs, it.lat, it.lon, it.altitude, it.segment, it.wallMs) })
     }
 
     suspend fun detail(id: Long): WorkoutDetail? = withContext(Dispatchers.IO) {
@@ -61,7 +62,7 @@ class WorkoutRepository(private val dao: WorkoutDao) {
             workout = w,
             kilometres = splits.filter { it.kind == SplitKind.KILOMETER },
             laps = splits.filter { it.kind == SplitKind.LAP },
-            route = dao.points(id).map { RoutePoint(it.activeMs, it.lat, it.lon, it.altitude, it.segment) },
+            route = dao.points(id).map { RoutePoint(it.activeMs, it.lat, it.lon, it.altitude, it.segment, it.wallMs) },
             heartRate = parseHr(w.hrSeries),
         )
     }

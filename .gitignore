@@ -6,10 +6,13 @@
 .DS_Store
 /build/
 /app/build/
+/wear/build/
+/wearlink/build/
 /captures/
 *.keystore
 *.jks
 # The app's release key is committed, encrypted with its password (which is never committed).
 !signing/*.jks
 /app/release/
+/wear/release/
 keystore.properties

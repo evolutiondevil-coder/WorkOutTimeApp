@@ -1,6 +1,9 @@
 package bg.evolution.ritam.ui.history
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -31,6 +34,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +66,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -66,6 +76,9 @@ import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.Fmt
 import bg.evolution.ritam.core.Split
 import bg.evolution.ritam.data.WorkoutDetail
+import bg.evolution.ritam.export.Gpx
+import bg.evolution.ritam.export.GpxFiles
+import bg.evolution.ritam.export.HealthConnect
 import bg.evolution.ritam.sensors.RoutePoint
 import bg.evolution.ritam.ui.components.ActivityBadge
 import bg.evolution.ritam.ui.components.AuroraBackground
@@ -87,21 +100,68 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
+/** What can be done with a saved workout besides looking at it; null actions are not offered. */
+class ExportActions(
+    val shareGpx: (() -> Unit)? = null,
+    val saveGpx: (() -> Unit)? = null,
+    val healthConnect: (() -> Unit)? = null,
+) {
+    val any: Boolean get() = shareGpx != null || saveGpx != null || healthConnect != null
+}
+
 @Composable
 fun WorkoutDetailScreen(graph: AppGraph, id: Long, fresh: Boolean, onClose: () -> Unit) {
     val detail by produceState<WorkoutDetail?>(null, id) { value = graph.repository.detail(id) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     BackHandler(onBack = onClose)
+    fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+
+    val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(Gpx.MIME)) { uri ->
+        val d = detail
+        if (uri != null && d != null) scope.launch { toast(if (GpxFiles.save(context, uri, d)) "GPX файлът е запазен" else "Файлът не беше запазен") }
+    }
+    val hc = graph.healthConnect
+    suspend fun sendToHealthConnect() {
+        toast(
+            when (hc.export(id)) {
+                HealthConnect.Outcome.SAVED -> "Записано в Health Connect"
+                HealthConnect.Outcome.NO_PERMISSION -> "Разрешете Health Connect в Настройки"
+                HealthConnect.Outcome.UNAVAILABLE -> "Health Connect не е наличен"
+                HealthConnect.Outcome.FAILED -> "Не успях да запиша в Health Connect"
+            },
+        )
+    }
+    val askHc = rememberLauncherForActivityResult(hc.permissionContract()) { granted ->
+        if (granted.isNotEmpty()) scope.launch { graph.settings.setHealthConnect(true); sendToHealthConnect() }
+    }
+
     val d = detail
     if (d == null) {
         AuroraBackground(RunAccent, intensity = 0.5f)
         return
     }
-    WorkoutDetailContent(d, fresh, onClose, onDelete = { scope.launch { graph.repository.delete(id); onClose() } })
+    val hasRoute = d.route.size >= 2
+    val hcAvailable = remember { hc.availability() == HealthConnect.Availability.AVAILABLE }
+    WorkoutDetailContent(
+        d, fresh, onClose,
+        onDelete = {
+            scope.launch {
+                graph.repository.delete(id)
+                if (graph.settings.current.healthConnect) hc.delete(id)
+                onClose()
+            }
+        },
+        exports = ExportActions(
+            shareGpx = if (hasRoute) ({ scope.launch { runCatching { context.startActivity(GpxFiles.shareIntent(context, d)) } } }) else null,
+            saveGpx = if (hasRoute) ({ saver.launch(Gpx.fileName(d.workout)) }) else null,
+            healthConnect = if (hcAvailable) ({ scope.launch { if (hc.canWrite()) sendToHealthConnect() else askHc.launch(hc.permissions) } }) else null,
+        ),
+    )
 }
 
 @Composable
-fun WorkoutDetailContent(d: WorkoutDetail, fresh: Boolean, onClose: () -> Unit, onDelete: () -> Unit) {
+fun WorkoutDetailContent(d: WorkoutDetail, fresh: Boolean, onClose: () -> Unit, onDelete: () -> Unit, exports: ExportActions = ExportActions()) {
     val c = LocalRitam.current
     val w = d.workout
     val accent = accentOf(w.activity)
@@ -120,6 +180,10 @@ fun WorkoutDetailContent(d: WorkoutDetail, fresh: Boolean, onClose: () -> Unit, 
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconCircle(Icons.AutoMirrored.Rounded.ArrowBack, "Назад", onClose)
                 Spacer(Modifier.weight(1f))
+                if (exports.any) {
+                    ExportMenu(exports)
+                    Spacer(Modifier.width(10.dp))
+                }
                 IconCircle(Icons.Rounded.DeleteOutline, "Изтрий") { confirmDelete = true }
             }
             Spacer(Modifier.height(10.dp))
@@ -200,6 +264,37 @@ private fun cheer(type: ActivityType, ms: Long): String = when {
     type == ActivityType.RUN -> "Още едно бягане в дневника."
     type == ActivityType.ROPE -> "Въжето е отметнато за днес."
     else -> "Тренировката е запазена."
+}
+
+@Composable
+private fun ExportMenu(exports: ExportActions) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconCircle(Icons.Rounded.IosShare, "Износ") { open = true }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            exports.shareGpx?.let { action ->
+                DropdownMenuItem(
+                    text = { Text("Сподели маршрута (GPX)") },
+                    leadingIcon = { Icon(Icons.Rounded.Share, null) },
+                    onClick = { open = false; action() },
+                )
+            }
+            exports.saveGpx?.let { action ->
+                DropdownMenuItem(
+                    text = { Text("Запази GPX файл (за Strava)") },
+                    leadingIcon = { Icon(Icons.Rounded.Download, null) },
+                    onClick = { open = false; action() },
+                )
+            }
+            exports.healthConnect?.let { action ->
+                DropdownMenuItem(
+                    text = { Text("Изпрати в Health Connect") },
+                    leadingIcon = { Icon(Icons.Rounded.Favorite, null) },
+                    onClick = { open = false; action() },
+                )
+            }
+        }
+    }
 }
 
 @Composable

@@ -1,6 +1,15 @@
 package bg.evolution.ritam.ui.settings
 
 import android.content.Intent
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import androidx.core.content.ContextCompat
+import bg.evolution.ritam.export.HealthConnect
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
@@ -90,6 +99,19 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit) {
     var pickEngine by remember { mutableStateOf(false) }
     var pickVoice by remember { mutableStateOf(false) }
     val preview = LocalInspectionMode.current
+    val watch by graph.wear.watch.collectAsStateWithLifecycle()
+    val hc = graph.healthConnect
+    val hcAvailability = remember { if (preview) HealthConnect.Availability.UNSUPPORTED else hc.availability() }
+    var hcGranted by remember { mutableStateOf(true) }
+    LaunchedEffect(s.healthConnect, hcAvailability) {
+        if (s.healthConnect && hcAvailability == HealthConnect.Availability.AVAILABLE) hcGranted = hc.canWrite()
+    }
+    val askHc = rememberLauncherForActivityResult(hc.permissionContract()) { granted ->
+        hcGranted = granted.isNotEmpty()
+        if (granted.isNotEmpty()) scope.launch { repo.setHealthConnect(true) }
+    }
+    val askBackgroundLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) { if (!preview) graph.wear.check() }
 
     Box(Modifier.fillMaxSize()) {
         AuroraBackground(FreeAccent, intensity = 0.55f)
@@ -165,6 +187,11 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit) {
                 SwitchRow("Вибрация", "При смяна на интервал и обратно броене", s.vibrate) { v -> scope.launch { repo.setVibrate(v) } }
                 SwitchRow("Автоматична пауза", "При бягане: спира часовника, когато спрете (светофар)", s.autoPause) { v -> scope.launch { repo.setAutoPause(v) } }
                 SwitchRow("Екранът да не изгасва", "По време на тренировка (харчи повече батерия)", s.keepScreenOn) { v -> scope.launch { repo.setKeepScreenOn(v) } }
+                Spacer(Modifier.height(10.dp))
+                Text("Допуск за цел на темпото", style = MaterialTheme.typography.bodyLarge, color = c.text)
+                Text("Докъде темпото се смята за добро, преди гласът да каже „по-бързо“ или „по-бавно“", style = MaterialTheme.typography.bodySmall, color = c.muted)
+                Spacer(Modifier.height(8.dp))
+                ChoiceRow(listOf(5, 10, 15, 20), s.paceToleranceSec, { "±$it с" }, { v -> scope.launch { repo.setPaceTolerance(v) } }, accent)
             }
 
             Spacer(Modifier.height(18.dp))
@@ -203,6 +230,74 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit) {
                     if (s.hrAddress != null) PillButton("Забрави", null) {
                         graph.heartRate.disconnect()
                         scope.launch { repo.setHrDevice(null, null) }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            GlassCard(Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF22D3B6).copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Watch, null, tint = Color(0xFF22D3B6))
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(if (watch.connected) watch.name ?: "Wear OS часовник" else "Wear OS часовник", style = MaterialTheme.typography.titleSmall, color = c.text)
+                        Text(
+                            when {
+                                !preview && !graph.wear.available -> "Нужни са услугите на Google Play"
+                                watch.connected && watch.heartRate != null -> "Свързан · пулс ${watch.heartRate} уд/мин"
+                                watch.connected -> "Свързан · Ритъм е на часовника"
+                                else -> "Galaxy Watch, Pixel Watch и др. с инсталиран Ритъм"
+                            },
+                            style = MaterialTheme.typography.bodySmall, color = c.muted,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Часовникът показва тренировката, управлява я (старт, пауза, обиколка, край) и изпраща пулса си към телефона.",
+                    style = MaterialTheme.typography.bodySmall, color = c.muted,
+                )
+                if (!preview && Build.VERSION.SDK_INT >= 29 && graph.gps.hasPermission() &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "За старт на бягане от часовника при заключен телефон изберете за местоположение „Разрешаване през цялото време“.",
+                        style = MaterialTheme.typography.bodySmall, color = c.muted,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    PillButton("Разреши", accent) { askBackgroundLocation.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) }
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
+            SectionTitle("Health Connect")
+            GlassCard(Modifier.fillMaxWidth()) {
+                when (hcAvailability) {
+                    HealthConnect.Availability.AVAILABLE -> {
+                        SwitchRow("Записвай тренировките", "Google Fit, Samsung Health и други приложения ще ги виждат", s.healthConnect && hcGranted) { v ->
+                            if (v) askHc.launch(hc.permissions) else scope.launch { repo.setHealthConnect(false) }
+                        }
+                        if (s.healthConnect && hcGranted) {
+                            Spacer(Modifier.height(6.dp))
+                            PillButton("Изпрати всички досегашни", accent) {
+                                scope.launch {
+                                    val n = hc.exportAll()
+                                    Toast.makeText(context, "Изпратени тренировки: $n", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        } else if (s.healthConnect) {
+                            Text("Няма разрешение. Включете отново, за да го дадете.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+                        }
+                    }
+                    HealthConnect.Availability.NEEDS_INSTALL -> {
+                        Text("Записвайте тренировките в Google Fit, Samsung Health и други. На този телефон е нужно приложението Health Connect.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+                        Spacer(Modifier.height(10.dp))
+                        PillButton("Инсталирай Health Connect", accent) { runCatching { context.startActivity(hc.installIntent()) } }
+                    }
+                    HealthConnect.Availability.UNSUPPORTED -> {
+                        Text("Този телефон не поддържа Health Connect (нужен е Android 9 или по-нов). Маршрутите може да изнасяте като GPX от тренировката.", style = MaterialTheme.typography.bodySmall, color = c.muted)
                     }
                 }
             }
