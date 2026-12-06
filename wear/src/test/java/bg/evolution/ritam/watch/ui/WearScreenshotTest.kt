@@ -1,4 +1,4 @@
-package bg.evolution.ritam.wear.ui
+package bg.evolution.ritam.watch.ui
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -11,7 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.TimeText
-import bg.evolution.ritam.wear.Received
+import bg.evolution.ritam.watch.Received
 import bg.evolution.ritam.wearlink.LinkPaceZone
 import bg.evolution.ritam.wearlink.LinkPhase
 import bg.evolution.ritam.wearlink.LinkStatus

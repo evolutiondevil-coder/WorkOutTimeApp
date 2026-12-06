@@ -1,4 +1,4 @@
-package bg.evolution.ritam.wear
+package bg.evolution.ritam.watch
 
 import android.annotation.SuppressLint
 import android.app.NotificationChannel
@@ -66,15 +66,17 @@ object PhoneLink {
                 HeartRateService.stop(app)
                 cancelNotice()
             }
-            !HeartRateService.running && !MainActivity.visible && previous?.isLive != true -> notice()
+            !HeartRateService.running && !WatchActivity.visible && previous?.isLive != true -> notice()
         }
     }
 
     /** Finds the phone with Ritam; null when none is reachable. */
     suspend fun findPhone(): String? {
+        // The same app is installed on both devices, so leave out this watch itself.
+        val self = runCatching { Wearable.getNodeClient(app).localNode.await().id }.getOrNull()
         val nodes = runCatching {
             Wearable.getCapabilityClient(app).getCapability(WearPaths.PHONE_CAPABILITY, CapabilityClient.FILTER_REACHABLE).await().nodes
-        }.getOrNull().orEmpty()
+        }.getOrNull().orEmpty().filter { it.id != self }
         val node = (nodes.firstOrNull { it.isNearby } ?: nodes.firstOrNull())?.id
         phoneNode = node
         _phone.value = if (node != null) PhoneState.CONNECTED else PhoneState.NOT_FOUND
@@ -127,7 +129,7 @@ object PhoneLink {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Тренировка на телефона", NotificationManager.IMPORTANCE_HIGH))
         }
         val open = PendingIntent.getActivity(
-            app, 0, Intent(app, MainActivity::class.java),
+            app, 0, Intent(app, WatchActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val n = NotificationCompat.Builder(app, CHANNEL)

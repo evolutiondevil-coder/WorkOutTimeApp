@@ -30,8 +30,8 @@ android {
         applicationId = "bg.evolution.ritam"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // GitHub repository whose Releases page the app checks for new versions, and the prefix
         // of the release tags that belong to this app (e.g. "v1.2.0").
@@ -140,6 +140,7 @@ dependencies {
     implementation(libs.play.services.wearable)
     implementation(libs.kotlinx.coroutines.play.services)
     implementation(project(":wearlink"))
+    implementation(project(":wear"))
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

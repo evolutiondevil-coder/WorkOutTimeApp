@@ -1,4 +1,4 @@
-package bg.evolution.ritam.wear
+package bg.evolution.ritam.watch
 
 import android.os.Bundle
 import android.os.SystemClock
@@ -7,9 +7,9 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.wear.ambient.AmbientLifecycleObserver
-import bg.evolution.ritam.wear.ui.RitamWear
+import bg.evolution.ritam.watch.ui.RitamWear
 
-class MainActivity : ComponentActivity() {
+class WatchActivity : ComponentActivity() {
     private val ambient = mutableStateOf(false)
     private val ambientTick = mutableLongStateOf(0L)
 

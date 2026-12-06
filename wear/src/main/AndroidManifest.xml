@@ -1,51 +1,50 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  The watch part of Ritam. It is merged into the one app that is installed on both the phone and the
+  watch: on a watch the launcher opens WatchActivity (see WatchApp), on a phone it never shows.
+-->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <uses-feature android:name="android.hardware.type.watch" />
-
-    <!-- The watch's heart rate, sent to the phone during a workout. -->
-    <uses-permission android:name="android.permission.BODY_SENSORS" />
+    <!-- The watch's heart rate, sent to the phone during a workout. Asked for on watches only. -->
+    <uses-permission android:name="android.permission.BODY_SENSORS"
+        android:maxSdkVersion="35"
+        android:requiredFeature="android.hardware.type.watch" />
+    <uses-permission android:name="android.permission.health.READ_HEART_RATE"
+        android:requiredFeature="android.hardware.type.watch" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_HEALTH" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
-    <application
-        android:icon="@mipmap/ic_launcher"
-        android:label="@string/app_name"
-        android:supportsRtl="false"
-        android:theme="@android:style/Theme.DeviceDefault">
-
-        <!-- Works together with the phone app; it has no workouts of its own. -->
+    <application>
+        <!-- On the watch it works together with the phone app; it has no workouts of its own. -->
         <meta-data
             android:name="com.google.android.wearable.standalone"
             android:value="false" />
 
         <activity
-            android:name=".MainActivity"
-            android:exported="true"
+            android:name=".WatchActivity"
+            android:exported="false"
             android:launchMode="singleTop"
-            android:taskAffinity="">
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.DeviceDefault" />
+
+        <!-- The watch's launcher entry, switched on the first time the app runs on a watch. -->
+        <activity-alias
+            android:name=".WatchLauncher"
+            android:enabled="false"
+            android:exported="true"
+            android:targetActivity=".WatchActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
 
         <service
             android:name=".HeartRateService"
             android:exported="false"
             android:foregroundServiceType="health" />
-
-        <!-- The workout state from the phone. -->
-        <service
-            android:name=".WatchListenerService"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
-                <data android:scheme="wear" android:host="*" android:pathPrefix="/ritam" />
-            </intent-filter>
-        </service>
     </application>
 </manifest>

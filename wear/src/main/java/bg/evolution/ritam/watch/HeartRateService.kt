@@ -1,4 +1,4 @@
-package bg.evolution.ritam.wear
+package bg.evolution.ritam.watch
 
 import android.Manifest
 import android.app.NotificationChannel
@@ -74,7 +74,7 @@ class HeartRateService : Service(), SensorEventListener {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Пулс за тренировката", NotificationManager.IMPORTANCE_LOW))
         }
         val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
+            this, 0, Intent(this, WatchActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val builder = NotificationCompat.Builder(this, CHANNEL)
@@ -136,8 +136,12 @@ class HeartRateService : Service(), SensorEventListener {
         private val _bpm = MutableStateFlow<Int?>(null)
         val bpm: StateFlow<Int?> = _bpm.asStateFlow()
 
+        /** The heart-rate sensor's permission: from Wear OS 6 (API 36) a health permission. */
+        val PERMISSION: String =
+            if (Build.VERSION.SDK_INT >= 36) "android.permission.health.READ_HEART_RATE" else Manifest.permission.BODY_SENSORS
+
         fun hasPermission(context: Context) =
-            ContextCompat.checkSelfPermission(context, Manifest.permission.BODY_SENSORS) == PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(context, PERMISSION) == PackageManager.PERMISSION_GRANTED
 
         /** Starts reading the pulse; call it while Ritam is open on the watch. */
         fun start(context: Context) {

@@ -7,6 +7,7 @@ import android.content.pm.PackageInstaller
 import android.os.Build
 import android.util.Log
 import bg.evolution.ritam.AppGraph
+import bg.evolution.ritam.watch.WatchApp
 
 /** Receives the result of the install session started by [UpdateManager.install]. */
 class InstallStatusReceiver : BroadcastReceiver() {
@@ -40,7 +41,7 @@ class InstallStatusReceiver : BroadcastReceiver() {
 /** Runs in the new version right after an update: removes the downloaded APK. */
 class AppUpdatedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED || WatchApp.isWatch(context)) return
         AppGraph.get(context).updates.cleanup(keep = null)
     }
 }

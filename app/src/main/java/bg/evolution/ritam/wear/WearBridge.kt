@@ -82,11 +82,13 @@ class WearBridge(private val graph: AppGraph) {
         val now = SystemClock.elapsedRealtime()
         if (!force && now - nodesAt < 60_000) return nodes
         nodesAt = now
-        val info = runCatching {
+        // The same app is installed on both devices, so leave out this phone itself.
+        val self = runCatching { Wearable.getNodeClient(context).localNode.await().id }.getOrNull()
+        val watches = runCatching {
             Wearable.getCapabilityClient(context).getCapability(WearPaths.WATCH_CAPABILITY, CapabilityClient.FILTER_REACHABLE).await()
-        }.getOrNull()
-        nodes = info?.nodes?.map { it.id }.orEmpty()
-        val name = info?.nodes?.firstOrNull()?.displayName
+        }.getOrNull()?.nodes.orEmpty().filter { it.id != self }
+        nodes = watches.map { it.id }
+        val name = watches.firstOrNull()?.displayName
         _watch.value = _watch.value.copy(connected = nodes.isNotEmpty(), name = name ?: _watch.value.name)
         return nodes
     }

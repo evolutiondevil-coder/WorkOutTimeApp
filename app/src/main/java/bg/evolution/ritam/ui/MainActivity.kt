@@ -49,6 +49,7 @@ import bg.evolution.ritam.ui.settings.SettingsScreen
 import bg.evolution.ritam.ui.theme.RitamTheme
 import bg.evolution.ritam.ui.theme.isDarkTheme
 import bg.evolution.ritam.ui.workout.WorkoutScreen
+import bg.evolution.ritam.watch.WatchApp
 import bg.evolution.ritam.workout.WorkoutStatus
 
 class MainActivity : ComponentActivity() {
@@ -67,6 +68,12 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (WatchApp.isWatch(this)) {
+            // Opened from a watch's launcher: the watch has its own screen.
+            super.onCreate(savedInstanceState)
+            WatchApp.openFromLauncher(this)
+            return
+        }
         installSplashScreen()
         super.onCreate(savedInstanceState)
         val graph = AppGraph.get(this)

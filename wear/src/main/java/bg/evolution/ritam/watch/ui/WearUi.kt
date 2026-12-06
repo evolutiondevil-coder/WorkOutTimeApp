@@ -1,6 +1,5 @@
-package bg.evolution.ritam.wear.ui
+package bg.evolution.ritam.watch.ui
 
-import android.Manifest
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -74,11 +73,11 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TimeText
-import bg.evolution.ritam.wear.HeartRateService
-import bg.evolution.ritam.wear.PhoneLink
-import bg.evolution.ritam.wear.PhoneState
-import bg.evolution.ritam.wear.R
-import bg.evolution.ritam.wear.Received
+import bg.evolution.ritam.watch.HeartRateService
+import bg.evolution.ritam.watch.PhoneLink
+import bg.evolution.ritam.watch.PhoneState
+import bg.evolution.ritam.watch.R
+import bg.evolution.ritam.watch.Received
 import bg.evolution.ritam.wearlink.Command
 import bg.evolution.ritam.wearlink.LinkPaceZone
 import bg.evolution.ritam.wearlink.LinkPhase
@@ -125,11 +124,11 @@ fun RitamWear(ambient: Boolean, ambientTick: Long) {
         val ownHr by HeartRateService.bpm.collectAsStateWithLifecycle()
         val context = LocalContext.current
 
-        // The watch's pulse needs the body sensors permission; asked once, on the first open.
+        // The watch's pulse needs the heart-rate permission; asked once, on the first open.
         val askSensors = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted && received?.snapshot?.isLive == true) HeartRateService.start(context)
         }
-        LaunchedEffect(Unit) { if (!HeartRateService.hasPermission(context)) askSensors.launch(Manifest.permission.BODY_SENSORS) }
+        LaunchedEffect(Unit) { if (!HeartRateService.hasPermission(context)) askSensors.launch(HeartRateService.PERMISSION) }
 
         val snap = received?.snapshot
         LaunchedEffect(snap?.isLive) { if (snap?.isLive == true) HeartRateService.start(context) }

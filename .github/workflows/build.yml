@@ -25,7 +25,7 @@ jobs:
 
       # Build first, so the APK is always available even if a test fails.
       - name: Build APKs
-        run: ./gradlew assembleRelease assembleDebug
+        run: ./gradlew :app:assembleRelease :app:assembleDebug
 
       - uses: actions/upload-artifact@v4
         with:
@@ -33,10 +33,9 @@ jobs:
           path: |
             app/build/outputs/apk/release/*.apk
             app/build/outputs/apk/debug/*.apk
-            wear/build/outputs/apk/release/*.apk
 
       - name: Tests and lint
-        run: ./gradlew testDebugUnitTest :wearlink:test lintDebug
+        run: ./gradlew testDebugUnitTest :wearlink:test :app:lintDebug :wear:lintDebug
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -51,7 +50,7 @@ jobs:
 
   # On the default branch: if versionName in app/build.gradle.kts has no release yet, build the
   # APK signed with the app's release key and publish it as v<versionName> on the Releases page.
-  # The app checks that page for updates.
+  # The app checks that page for updates. The same APK installs on the phone and on a Wear OS watch.
   release:
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
@@ -90,17 +89,13 @@ jobs:
         if: steps.check.outputs.publish == 'true'
         run: |
           version="${{ steps.check.outputs.version }}"
-          ./gradlew assembleRelease
+          ./gradlew :app:assembleRelease
           apk="Ritam-$version.apk"
-          wear="Ritam-Wear-$version.apk"
           cp app/build/outputs/apk/release/app-release.apk "$apk"
-          cp wear/build/outputs/apk/release/wear-release.apk "$wear"
           notes=release/RELEASE_NOTES.md
           [ -f "$notes" ] || { echo "Нова версия $version." > notes.md; notes=notes.md; }
-          # The phone APK goes first: version 1.0.0 of the app updates from the first APK it finds.
           gh release create "v$version" "$apk" \
             --target "$GITHUB_SHA" \
             --title "Ритъм $version" \
             --notes-file "$notes" \
             --latest
-          gh release upload "v$version" "$wear"

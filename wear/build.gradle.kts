@@ -1,61 +1,19 @@
-import java.util.Properties
-
-// Ritam for Wear OS: shows the phone's workout on the watch, controls it and sends the watch's
-// heart rate to the phone. It has the same application id and signing key as the phone app,
-// which the Wear OS Data Layer requires.
+// The watch part of Ritam: shows the phone's workout on the watch, controls it and sends the
+// watch's heart rate to the phone. It is a library inside the phone app, so one APK installs on
+// both devices; the Wear OS Data Layer needs the same application id and key on both anyway.
 plugins {
-    alias(libs.plugins.android.application)
+    alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
 }
 
-val signingProps = Properties().apply {
-    listOf("signing/signing.properties", "keystore.properties")
-        .map { rootProject.file(it) }
-        .filter { it.exists() }
-        .forEach { f -> f.inputStream().use { load(it) } }
-}
-val signingPassword: String? = System.getenv("SIGNING_PASSWORD")?.takeIf { it.isNotBlank() }
-val releaseStoreFile: String? = signingProps.getProperty("storeFile")
-val releaseStorePassword: String? = signingProps.getProperty("storePassword") ?: signingPassword
-val releaseKeyPassword: String? = signingProps.getProperty("keyPassword") ?: signingPassword
-
 android {
-    namespace = "bg.evolution.ritam.wear"
+    namespace = "bg.evolution.ritam.watch"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "bg.evolution.ritam"
-        minSdk = 30
-        // Wear OS 6 (API 36) changes the heart-rate permission; 35 keeps BODY_SENSORS working everywhere.
-        targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
-    }
-
-    signingConfigs {
-        if (releaseStoreFile != null && releaseStorePassword != null && releaseKeyPassword != null) {
-            create("release") {
-                storeFile = rootProject.file(releaseStoreFile)
-                storePassword = releaseStorePassword
-                keyAlias = signingProps.getProperty("keyAlias")
-                keyPassword = releaseKeyPassword
-            }
-        }
-    }
-
-    buildTypes {
-        release {
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
-        }
-        debug {
-            // Matches the phone's debug build, so the two find each other.
-            applicationIdSuffix = ".debug"
-            versionNameSuffix = "-debug"
-        }
+        // The phone app's; the watch screens need Wear OS 3 (API 30), which every such watch has.
+        minSdk = 26
     }
 
     compileOptions {
@@ -75,8 +33,8 @@ android {
     }
 
     lint {
-        // Sideloaded next to the phone app, not published on Google Play.
-        disable += setOf("ExpiredTargetSdkVersion", "OldTargetApi", "WearStandaloneAppFlag")
+        // Installed by hand together with the phone app, not published on Google Play.
+        disable += setOf("WearStandaloneAppFlag")
     }
 }
 

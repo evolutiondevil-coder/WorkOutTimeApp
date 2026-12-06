@@ -10,6 +10,7 @@ import bg.evolution.ritam.sensors.GpsTracker
 import bg.evolution.ritam.sensors.HeartRateMonitor
 import bg.evolution.ritam.update.UpdateManager
 import bg.evolution.ritam.voice.VoiceCoach
+import bg.evolution.ritam.watch.WatchApp
 import bg.evolution.ritam.wear.WearBridge
 import bg.evolution.ritam.workout.WorkoutController
 import kotlinx.coroutines.CoroutineScope
@@ -49,6 +50,7 @@ class AppGraph private constructor(val context: Context) {
 class RitamApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        AppGraph.get(this)
+        // The same app runs on Wear OS watches, where only the watch part starts.
+        if (WatchApp.isWatch(this)) WatchApp.start(this) else AppGraph.get(this)
     }
 }
