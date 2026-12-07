@@ -56,6 +56,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -84,7 +85,10 @@ import bg.evolution.ritam.core.IntervalProgram
 import bg.evolution.ritam.core.JUMP_STEPS
 import bg.evolution.ritam.core.PhaseKind
 import bg.evolution.ritam.core.TIME_STEPS
-import bg.evolution.ritam.core.VoiceGender
+import bg.evolution.ritam.ui.components.VoicePicker
+import bg.evolution.ritam.ui.onboarding.TourSpot
+import bg.evolution.ritam.ui.onboarding.tourSpot
+import androidx.compose.ui.platform.LocalDensity
 import bg.evolution.ritam.data.AppSettings
 import bg.evolution.ritam.data.WorkoutRepository
 import bg.evolution.ritam.sensors.GpsState
@@ -107,6 +111,7 @@ import bg.evolution.ritam.update.UpdateState
 import bg.evolution.ritam.voice.VoiceState
 import kotlinx.coroutines.launch
 import java.time.LocalTime
+import bg.evolution.ritam.core.tr
 
 @Composable
 fun HomeScreen(graph: AppGraph, onStart: (ActivityType) -> Unit, onOpenWorkout: (Long) -> Unit) {
@@ -123,8 +128,13 @@ fun HomeScreen(graph: AppGraph, onStart: (ActivityType) -> Unit, onOpenWorkout: 
     val stats = remember(workouts) { WorkoutRepository.stats(workouts) }
     val preview = LocalInspectionMode.current
 
-    // Warm up the GPS while a GPS activity is selected, so it's ready when "Старт" is pressed.
+    // Warm up the GPS while a GPS activity is selected, so it's ready when "Start" is pressed,
+    // and the voice, so the countdown is on time.
     if (!preview) {
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(1_500)
+            graph.voice.warmUp()
+        }
         DisposableEffect(type.usesGps) {
             val owner = Any()
             if (type.usesGps && graph.gps.hasPermission()) graph.gps.start(owner)
@@ -140,20 +150,27 @@ fun HomeScreen(graph: AppGraph, onStart: (ActivityType) -> Unit, onOpenWorkout: 
                 .verticalScroll(rememberScrollState())
                 .statusBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(top = 12.dp, bottom = NavPillSpace + 150.dp),
+                .padding(top = 12.dp)
+                // Room under the last card for the start button, the navigation pill and the
+                // phone's own navigation bar, so everything can be scrolled clear of them.
+                .padding(bottom = NavPillSpace + StartButtonSpace)
+                .navigationBarsPadding(),
         ) {
             Header(stats.streakDays)
             Spacer(Modifier.height(16.dp))
             WeekStrip(stats.weekCount, stats.weekDistanceM, stats.weekActiveMs)
 
             UpdateBanner(update, onInstall = { graph.updates.install() })
-            if (voice.status == VoiceState.Status.NO_BULGARIAN || voice.status == VoiceState.Status.NO_ENGINE) {
+            if (voice.status == VoiceState.Status.NO_LANGUAGE || voice.status == VoiceState.Status.NO_ENGINE) {
                 Spacer(Modifier.height(12.dp))
                 InfoCard(
                     icon = Icons.Rounded.RecordVoiceOver,
-                    title = "Няма български глас",
-                    text = "Изтеглете българския глас за „Говорни услуги на Google“, за да ви казва времето.",
-                    action = "Изтегли",
+                    title = tr("Няма български глас", "No English voice"),
+                    text = tr(
+                        "Изтегли българския глас за „Говорни услуги на Google“, за да ти казва времето.",
+                        "Download an English voice for “Speech Services by Google” to hear your time.",
+                    ),
+                    action = tr("Изтегли", "Download"),
                     accent = accent,
                 ) { runCatching { context.startActivity(graph.voice.installDataIntent()) } }
             }
@@ -161,9 +178,9 @@ fun HomeScreen(graph: AppGraph, onStart: (ActivityType) -> Unit, onOpenWorkout: 
                 Spacer(Modifier.height(12.dp))
                 InfoCard(
                     icon = Icons.Rounded.BatteryAlert,
-                    title = "За точни съобщения при заключен екран",
-                    text = "Разрешете на „Ритъм“ да работи без ограничение на батерията.",
-                    action = "Разреши",
+                    title = tr("За точни съобщения при заключен екран", "For announcements on time with the screen locked"),
+                    text = tr("Разреши на „Ритъм“ да работи без ограничение на батерията.", "Let Ritam run without battery restrictions."),
+                    action = tr("Разреши", "Allow"),
                     accent = accent,
                     onDismiss = { scope.launch { graph.settings.dismissBatteryTip() } },
                 ) {
@@ -176,13 +193,13 @@ fun HomeScreen(graph: AppGraph, onStart: (ActivityType) -> Unit, onOpenWorkout: 
             }
 
             Spacer(Modifier.height(22.dp))
-            SectionTitle("Избери тренировка")
-            ActivityGrid(type) { scope.launch { graph.settings.setLastActivity(it) } }
+            SectionTitle(tr("Избери тренировка", "Choose a workout"))
+            ActivityGrid(type, Modifier.tourSpot(TourSpot.ACTIVITIES)) { scope.launch { graph.settings.setLastActivity(it) } }
 
             Spacer(Modifier.height(20.dp))
-            SectionTitle("Режим")
+            SectionTitle(tr("Режим", "Mode"))
             val intervals = s.intervalsOn[type] == true
-            Segmented(listOf("Свободно", "Интервали"), if (intervals) 1 else 0, { scope.launch { graph.settings.setIntervalsOn(type, it == 1) } }, accent)
+            Segmented(listOf(tr("Свободно", "Free"), tr("Интервали", "Intervals")), if (intervals) 1 else 0, { scope.launch { graph.settings.setIntervalsOn(type, it == 1) } }, accent, Modifier.tourSpot(TourSpot.MODE))
             AnimatedVisibility(intervals, enter = expandVertically(tween(350)) + fadeIn(), exit = shrinkVertically(tween(300)) + fadeOut()) {
                 Column {
                     Spacer(Modifier.height(12.dp))
@@ -191,8 +208,8 @@ fun HomeScreen(graph: AppGraph, onStart: (ActivityType) -> Unit, onOpenWorkout: 
             }
 
             Spacer(Modifier.height(20.dp))
-            SectionTitle("Гласът ти казва")
-            VoiceCard(s, type, accent, graph)
+            SectionTitle(tr("Гласът ти казва", "The voice tells you"))
+            VoiceCard(s, type, accent, graph, pickerModifier = Modifier.tourSpot(TourSpot.VOICE, roomBelowPx = with(LocalDensity.current) { (NavPillSpace + StartButtonSpace).toPx() }))
 
             if (type.usesGps || s.hrAddress != null) {
                 Spacer(Modifier.height(12.dp))
@@ -200,7 +217,7 @@ fun HomeScreen(graph: AppGraph, onStart: (ActivityType) -> Unit, onOpenWorkout: 
                     if (type.usesGps) GpsPill(gps.state, gps.accuracyM) {
                         if (gps.state == GpsState.DISABLED) runCatching { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
                     }
-                    if (s.hrAddress != null) HrPill(s.hrName ?: "Пулсомер", hr)
+                    if (s.hrAddress != null) HrPill(s.hrName ?: tr("Пулсомер", "Heart rate sensor"), hr)
                 }
             }
         }
@@ -214,9 +231,9 @@ private fun ignoringBattery(context: android.content.Context): Boolean =
 private fun greeting(): String {
     val h = LocalTime.now().hour
     return when (h) {
-        in 5..10 -> "Добро утро"
-        in 11..17 -> "Добър ден"
-        else -> "Добър вечер"
+        in 5..10 -> tr("Добро утро", "Good morning")
+        in 11..17 -> tr("Добър ден", "Good afternoon")
+        else -> tr("Добър вечер", "Good evening")
     }
 }
 
@@ -226,7 +243,7 @@ private fun Header(streak: Int) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(greeting(), style = MaterialTheme.typography.titleMedium, color = c.muted)
-            Text("Готов ли си?", style = MaterialTheme.typography.headlineLarge, color = c.text)
+            Text(tr("Готов ли си?", "Ready to go?"), style = MaterialTheme.typography.headlineLarge, color = c.text)
         }
         if (streak > 0) {
             Row(
@@ -239,7 +256,7 @@ private fun Header(streak: Int) {
                 Icon(Icons.Rounded.LocalFireDepartment, null, tint = Color(0xFFFF8A2A), modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("$streak", style = NumberStyle.copy(fontSize = 22.sp), color = Color(0xFFFF8A2A))
-                Text(if (streak == 1) " ден" else " дни", style = MaterialTheme.typography.labelMedium, color = Color(0xFFFF8A2A))
+                Text(if (streak == 1) tr(" ден", " day") else tr(" дни", " days"), style = MaterialTheme.typography.labelMedium, color = Color(0xFFFF8A2A))
             }
         }
     }
@@ -249,12 +266,12 @@ private fun Header(streak: Int) {
 private fun WeekStrip(count: Int, distanceM: Double, activeMs: Long) {
     val c = LocalRitam.current
     GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)) {
-        Text("Тази седмица", style = MaterialTheme.typography.labelMedium, color = c.muted)
+        Text(tr("Тази седмица", "This week"), style = MaterialTheme.typography.labelMedium, color = c.muted)
         Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.Bottom) {
-            WeekNumber("$count", if (count == 1) "тренировка" else "тренировки", Modifier.weight(1f))
-            WeekNumber(Fmt.km(distanceM, 1), "км", Modifier.weight(1f))
-            WeekNumber(Fmt.clock(activeMs).let { if (activeMs >= 3_600_000) it.substringBeforeLast(':') else it }, if (activeMs >= 3_600_000) "ч:мин" else "мин:сек", Modifier.weight(1f))
+            WeekNumber("$count", if (count == 1) tr("тренировка", "workout") else tr("тренировки", "workouts"), Modifier.weight(1f))
+            WeekNumber(Fmt.km(distanceM, 1), tr("км", "km"), Modifier.weight(1f))
+            WeekNumber(Fmt.clock(activeMs).let { if (activeMs >= 3_600_000) it.substringBeforeLast(':') else it }, if (activeMs >= 3_600_000) tr("ч:мин", "h:min") else tr("мин:сек", "min:sec"), Modifier.weight(1f))
         }
     }
 }
@@ -269,9 +286,9 @@ private fun WeekNumber(value: String, unit: String, modifier: Modifier) {
 }
 
 @Composable
-private fun ActivityGrid(selected: ActivityType, onSelect: (ActivityType) -> Unit) {
+private fun ActivityGrid(selected: ActivityType, modifier: Modifier = Modifier, onSelect: (ActivityType) -> Unit) {
     val types = ActivityType.entries
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         types.chunked(2).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 row.forEach { t -> ActivityCard(t, t == selected, Modifier.weight(1f)) { onSelect(t) } }
@@ -335,9 +352,9 @@ private fun ProgramCard(s: AppSettings, type: ActivityType, accent: Accent, grap
             fun save(np: IntervalProgram) = scope.launch { graph.settings.setCustom(np) }
             Stepper(type.workLabel, Fmt.timeStep(p.workSec).let { if (p.workSec < 60) it else Fmt.clock(p.workSec * 1000L) }, { save(p.copy(workSec = stepDown(p.workSec, 5))) }, { save(p.copy(workSec = stepUp(p.workSec))) })
             Stepper(type.restLabel, Fmt.clock(p.restSec * 1000L), { save(p.copy(restSec = stepDown(p.restSec, 0))) }, { save(p.copy(restSec = stepUp(p.restSec))) })
-            Stepper("Кръгове", "${p.rounds}", { save(p.copy(rounds = (p.rounds - 1).coerceAtLeast(1))) }, { save(p.copy(rounds = (p.rounds + 1).coerceAtMost(99))) })
-            Stepper("Загрявка", if (p.warmupSec == 0) "без" else Fmt.clock(p.warmupSec * 1000L), { save(p.copy(warmupSec = (p.warmupSec - 30).coerceAtLeast(0))) }, { save(p.copy(warmupSec = (p.warmupSec + 30).coerceAtMost(1800))) })
-            Stepper("Разпускане", if (p.cooldownSec == 0) "без" else Fmt.clock(p.cooldownSec * 1000L), { save(p.copy(cooldownSec = (p.cooldownSec - 30).coerceAtLeast(0))) }, { save(p.copy(cooldownSec = (p.cooldownSec + 30).coerceAtMost(1800))) })
+            Stepper(tr("Кръгове", "Rounds"), "${p.rounds}", { save(p.copy(rounds = (p.rounds - 1).coerceAtLeast(1))) }, { save(p.copy(rounds = (p.rounds + 1).coerceAtMost(99))) })
+            Stepper(tr("Загрявка", "Warm-up"), if (p.warmupSec == 0) tr("без", "none") else Fmt.clock(p.warmupSec * 1000L), { save(p.copy(warmupSec = (p.warmupSec - 30).coerceAtLeast(0))) }, { save(p.copy(warmupSec = (p.warmupSec + 30).coerceAtMost(1800))) })
+            Stepper(tr("Разпускане", "Cool-down"), if (p.cooldownSec == 0) tr("без", "none") else Fmt.clock(p.cooldownSec * 1000L), { save(p.copy(cooldownSec = (p.cooldownSec - 30).coerceAtLeast(0))) }, { save(p.copy(cooldownSec = (p.cooldownSec + 30).coerceAtMost(1800))) })
         }
     }
 }
@@ -348,9 +365,9 @@ private fun stepDown(sec: Int, min: Int) = (sec - if (sec <= 60) 5 else 15).coer
 fun programSummary(p: IntervalProgram, type: ActivityType): String = buildString {
     append(p.rounds).append(" × ").append(Fmt.timeStep(p.workSec)).append(' ').append(type.workLabel.lowercase())
     if (p.restSec > 0 && p.rounds > 1) append(" / ").append(Fmt.timeStep(p.restSec)).append(' ').append(type.restLabel.lowercase())
-    if (p.warmupSec > 0) append(" · загрявка ").append(Fmt.timeStep(p.warmupSec))
-    if (p.cooldownSec > 0) append(" · разпускане ").append(Fmt.timeStep(p.cooldownSec))
-    append(" · общо ").append(Fmt.durationShort(p.totalSec * 1000L))
+    if (p.warmupSec > 0) append(tr(" · загрявка ", " · warm-up ")).append(Fmt.timeStep(p.warmupSec))
+    if (p.cooldownSec > 0) append(tr(" · разпускане ", " · cool-down ")).append(Fmt.timeStep(p.cooldownSec))
+    append(tr(" · общо ", " · total ")).append(Fmt.durationShort(p.totalSec * 1000L))
 }
 
 /** The program drawn as coloured blocks: work in the activity colour, rest in blue. */
@@ -396,17 +413,17 @@ private fun StepButton(icon: androidx.compose.ui.graphics.vector.ImageVector, on
 }
 
 @Composable
-private fun VoiceCard(s: AppSettings, type: ActivityType, accent: Accent, graph: AppGraph) {
+private fun VoiceCard(s: AppSettings, type: ActivityType, accent: Accent, graph: AppGraph, modifier: Modifier = Modifier, pickerModifier: Modifier = Modifier) {
     val c = LocalRitam.current
     val scope = rememberCoroutineScope()
     val a = s.announceFor(type)
-    GlassCard(Modifier.fillMaxWidth()) {
-        Text("Време — на всеки", style = MaterialTheme.typography.labelLarge, color = c.muted)
+    GlassCard(modifier.fillMaxWidth()) {
+        Text(tr("Време — на всеки", "Time — every"), style = MaterialTheme.typography.labelLarge, color = c.muted)
         Spacer(Modifier.height(8.dp))
         ChoiceRow(TIME_STEPS, a.timeEverySec, Fmt::timeStep, { scope.launch { graph.settings.setAnnounce(type, a.copy(timeEverySec = it)) } }, accent)
         if (type.usesGps) {
             Spacer(Modifier.height(14.dp))
-            Text("Разстояние — на всеки", style = MaterialTheme.typography.labelLarge, color = c.muted)
+            Text(tr("Разстояние — на всеки", "Distance — every"), style = MaterialTheme.typography.labelLarge, color = c.muted)
             Spacer(Modifier.height(8.dp))
             ChoiceRow(DISTANCE_STEPS, a.distanceEveryM, Fmt::distanceStep, { scope.launch { graph.settings.setAnnounce(type, a.copy(distanceEveryM = it)) } }, accent)
             if (s.intervalsOn[type] != true) {
@@ -416,32 +433,27 @@ private fun VoiceCard(s: AppSettings, type: ActivityType, accent: Accent, graph:
         }
         if (type.countsJumps) {
             Spacer(Modifier.height(14.dp))
-            Text("Скокове — на всеки", style = MaterialTheme.typography.labelLarge, color = c.muted)
+            Text(tr("Скокове — на всеки", "Jumps — every"), style = MaterialTheme.typography.labelLarge, color = c.muted)
             Spacer(Modifier.height(8.dp))
             ChoiceRow(JUMP_STEPS, a.jumpsEvery, Fmt::jumpStep, { scope.launch { graph.settings.setAnnounce(type, a.copy(jumpsEvery = it)) } }, accent)
         }
         Spacer(Modifier.height(16.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Segmented(
-                listOf("Женски глас", "Мъжки глас"),
-                if (s.voiceGender == VoiceGender.MALE) 1 else 0,
-                { scope.launch { graph.settings.setVoiceGender(if (it == 1) VoiceGender.MALE else VoiceGender.FEMALE) } },
-                accent,
-                Modifier.weight(1f),
+        Column(pickerModifier) {
+            Text(tr("Кой говори", "Who speaks"), style = MaterialTheme.typography.labelLarge, color = c.muted)
+            Spacer(Modifier.height(8.dp))
+            val speaking by graph.voice.state.collectAsStateWithLifecycle()
+            VoicePicker(
+                selected = s.voice,
+                speaking = speaking.speakingVoice,
+                onPick = { v ->
+                    scope.launch { graph.settings.setVoice(v) }
+                    graph.voice.preview(samplePhrase(type, a.timeEverySec, a.distanceEveryM), v)
+                },
             )
-            Spacer(Modifier.width(10.dp))
-            Box(
-                Modifier
-                    .size(46.dp)
-                    .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(accent.main, accent.deep)))
-                    .clickable { graph.voice.preview(samplePhrase(type, a.timeEverySec, a.distanceEveryM)) },
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Rounded.VolumeUp, "Чуй гласа", tint = Color.White) }
         }
         if (!s.voiceEnabled) {
             Spacer(Modifier.height(8.dp))
-            Text("Гласът е изключен в Настройки.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+            Text(tr("Гласът е изключен в Настройки.", "The voice is turned off in Settings."), style = MaterialTheme.typography.bodySmall, color = c.muted)
         }
     }
 }
@@ -451,10 +463,10 @@ private fun VoiceCard(s: AppSettings, type: ActivityType, accent: Accent, graph:
 private fun PaceTarget(target: Int, tolerance: Int, type: ActivityType, onChange: (Int) -> Unit) {
     val c = LocalRitam.current
     val on = target > 0
-    Text("Цел темпо", style = MaterialTheme.typography.labelLarge, color = c.muted)
+    Text(tr("Цел темпо", "Target pace"), style = MaterialTheme.typography.labelLarge, color = c.muted)
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
-            if (on) "„По-бързо“ или „по-бавно“ при ±$tolerance с" else "Без цел",
+            if (on) tr("„По-бързо“ или „по-бавно“ при ±$tolerance с", "“Speed up” or “slow down” beyond ±$tolerance s") else tr("Без цел", "No target"),
             style = MaterialTheme.typography.bodySmall, color = c.muted, modifier = Modifier.weight(1f),
         )
         StepButton(Icons.Rounded.Remove) { onChange(if (on) PaceCoach.stepDown(target) else PaceCoach.defaultTarget(type)) }
@@ -483,12 +495,12 @@ private fun samplePhrase(type: ActivityType, timeSec: Int, distM: Int): String =
 @Composable
 private fun GpsPill(state: GpsState, accuracy: Float?, onClick: () -> Unit) {
     val (icon, text, color) = when (state) {
-        GpsState.GOOD -> Triple(Icons.Rounded.GpsFixed, "GPS готов" + (accuracy?.let { " · ±${it.toInt()} м" } ?: ""), Color(0xFF34D399))
-        GpsState.WEAK -> Triple(Icons.Rounded.GpsNotFixed, "Слаб GPS" + (accuracy?.let { " · ±${it.toInt()} м" } ?: ""), Color(0xFFFBBF24))
-        GpsState.SEARCHING -> Triple(Icons.Rounded.GpsNotFixed, "Търсене на GPS…", Color(0xFFFBBF24))
-        GpsState.DISABLED -> Triple(Icons.Rounded.GpsOff, "GPS е изключен — включи", Color(0xFFF87171))
-        GpsState.NO_PERMISSION -> Triple(Icons.Rounded.GpsOff, "GPS ще се включи при старт", LocalRitam.current.muted)
-        GpsState.OFF -> Triple(Icons.Rounded.GpsOff, "GPS ще се включи при старт", LocalRitam.current.muted)
+        GpsState.GOOD -> Triple(Icons.Rounded.GpsFixed, tr("GPS готов", "GPS ready") + (accuracy?.let { tr(" · ±${it.toInt()} м", " · ±${it.toInt()} m") } ?: ""), Color(0xFF34D399))
+        GpsState.WEAK -> Triple(Icons.Rounded.GpsNotFixed, tr("Слаб GPS", "Weak GPS") + (accuracy?.let { tr(" · ±${it.toInt()} м", " · ±${it.toInt()} m") } ?: ""), Color(0xFFFBBF24))
+        GpsState.SEARCHING -> Triple(Icons.Rounded.GpsNotFixed, tr("Търсене на GPS…", "Looking for GPS…"), Color(0xFFFBBF24))
+        GpsState.DISABLED -> Triple(Icons.Rounded.GpsOff, tr("GPS е изключен — включи", "GPS is off — turn it on"), Color(0xFFF87171))
+        GpsState.NO_PERMISSION -> Triple(Icons.Rounded.GpsOff, tr("GPS ще се включи при старт", "GPS turns on at the start"), LocalRitam.current.muted)
+        GpsState.OFF -> Triple(Icons.Rounded.GpsOff, tr("GPS ще се включи при старт", "GPS turns on at the start"), LocalRitam.current.muted)
     }
     Pill(icon, text, color, onClick)
 }
@@ -496,8 +508,8 @@ private fun GpsPill(state: GpsState, accuracy: Float?, onClick: () -> Unit) {
 @Composable
 private fun HrPill(name: String, hr: HeartRateState) {
     val text = when (hr.connection) {
-        HeartRateState.Connection.CONNECTED -> hr.bpm?.let { "$it уд/мин" } ?: name
-        else -> "$name · при старт"
+        HeartRateState.Connection.CONNECTED -> hr.bpm?.let { tr("$it уд/мин", "$it bpm") } ?: name
+        else -> tr("$name · при старт", "$name · at the start")
     }
     Pill(Icons.Rounded.Favorite, text, Color(0xFFFF4D6D)) {}
 }
@@ -550,7 +562,7 @@ private fun InfoCard(
                 )
             }
             if (onDismiss != null) {
-                Icon(Icons.Rounded.Close, "Скрий", tint = c.faint, modifier = Modifier.size(22.dp).clip(CircleShape).clickable(onClick = onDismiss))
+                Icon(Icons.Rounded.Close, tr("Скрий", "Hide"), tint = c.faint, modifier = Modifier.size(22.dp).clip(CircleShape).clickable(onClick = onDismiss))
             }
         }
     }
@@ -566,14 +578,17 @@ private fun UpdateBanner(state: UpdateState, onInstall: () -> Unit) {
             val version = ready?.release?.version ?: downloading?.release?.version ?: ""
             InfoCard(
                 icon = Icons.Rounded.SystemUpdate,
-                title = "Нова версия $version",
-                text = if (ready != null) "Изтеглена е и е готова за инсталиране." else "Изтегля се… ${((downloading?.progress ?: 0f) * 100).toInt()}%",
-                action = "Инсталирай",
+                title = tr("Нова версия $version", "New version $version"),
+                text = if (ready != null) tr("Изтеглена е и е готова за инсталиране.", "Downloaded and ready to install.") else tr("Изтегля се… ${((downloading?.progress ?: 0f) * 100).toInt()}%", "Downloading… ${((downloading?.progress ?: 0f) * 100).toInt()}%"),
+                action = tr("Инсталирай", "Install"),
                 accent = bg.evolution.ritam.ui.theme.FreeAccent,
             ) { if (ready != null) onInstall() }
         }
     }
 }
+
+/** Height the start button takes above the navigation pill. */
+private val StartButtonSpace = 190.dp
 
 @Composable
 private fun StartButton(accent: Accent, modifier: Modifier, onClick: () -> Unit) {
@@ -587,8 +602,8 @@ private fun StartButton(accent: Accent, modifier: Modifier, onClick: () -> Unit)
         contentAlignment = Alignment.Center,
     ) {
         PulseRings(accent, Modifier.size(150.dp))
-        RoundButton(onClick, size = 104.dp, background = Brush.linearGradient(listOf(accent.glow, accent.main, accent.deep))) {
-            Text("СТАРТ", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.5.sp), color = Color.White)
+        RoundButton(onClick, Modifier.tourSpot(TourSpot.START), size = 104.dp, background = Brush.linearGradient(listOf(accent.glow, accent.main, accent.deep))) {
+            Text(tr("СТАРТ", "START"), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.5.sp), color = Color.White)
         }
     }
 }

@@ -86,6 +86,7 @@ import bg.evolution.ritam.wearlink.Snapshot
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import java.util.Locale
+import bg.evolution.ritam.watch.tr
 
 private val Numbers = FontFamily(Font(R.font.sofia_sans_extra_condensed, FontWeight.SemiBold))
 private val Sofia = FontFamily(Font(R.font.sofia_sans, FontWeight.Normal), Font(R.font.sofia_sans, FontWeight.SemiBold))
@@ -96,10 +97,10 @@ private val Rest = Color(0xFF38BDF8)
 internal data class Kind(val key: String, val title: String, val color: Color, val deep: Color, val icon: ImageVector)
 
 private val KINDS = listOf(
-    Kind("RUN", "Бягане", Color(0xFFFF5E3A), Color(0xFFE8265E), Icons.AutoMirrored.Rounded.DirectionsRun),
-    Kind("WALK", "Ходене", Color(0xFFFFB020), Color(0xFFFF6A00), Icons.AutoMirrored.Rounded.DirectionsWalk),
-    Kind("ROPE", "Въже", Color(0xFFA66BFF), Color(0xFF4F46E5), Icons.Rounded.Loop),
-    Kind("FREE", "Хронометър", Color(0xFF22D3B6), Color(0xFF0EA5E9), Icons.Rounded.Timer),
+    Kind("RUN", tr("Бягане", "Run"), Color(0xFFFF5E3A), Color(0xFFE8265E), Icons.AutoMirrored.Rounded.DirectionsRun),
+    Kind("WALK", tr("Ходене", "Walk"), Color(0xFFFFB020), Color(0xFFFF6A00), Icons.AutoMirrored.Rounded.DirectionsWalk),
+    Kind("ROPE", tr("Въже", "Jump rope"), Color(0xFFA66BFF), Color(0xFF4F46E5), Icons.Rounded.Loop),
+    Kind("FREE", tr("Хронометър", "Stopwatch"), Color(0xFF22D3B6), Color(0xFF0EA5E9), Icons.Rounded.Timer),
 )
 
 internal fun kind(key: String) = KINDS.firstOrNull { it.key == key } ?: KINDS.last()
@@ -156,7 +157,7 @@ internal fun StartList(problem: String, onStart: (String) -> Unit) {
     val state = rememberTransformingLazyColumnState()
     ScreenScaffold(scrollState = state) { padding ->
         TransformingLazyColumn(state = state, contentPadding = padding, modifier = Modifier.fillMaxSize()) {
-            item { ListHeader { Text("Ритъм", fontFamily = Sofia, fontWeight = FontWeight.SemiBold) } }
+            item { ListHeader { Text(tr("Ритъм", "Ritam"), fontFamily = Sofia, fontWeight = FontWeight.SemiBold) } }
             if (problem.isNotEmpty()) {
                 item {
                     Text(
@@ -181,7 +182,7 @@ internal fun StartList(problem: String, onStart: (String) -> Unit) {
                             ) { Icon(k.icon, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
                         },
                         label = { Text(k.title, fontFamily = Sofia, fontWeight = FontWeight.SemiBold) },
-                        secondaryLabel = { Text("Старт на телефона", color = Muted, fontSize = 11.sp) },
+                        secondaryLabel = { Text(tr("Старт на телефона", "Start on the phone"), color = Muted, fontSize = 11.sp) },
                     )
                 }
             }
@@ -195,7 +196,7 @@ internal fun Waiting(k: Kind) {
         CircularProgressIndicator(modifier = Modifier.size(42.dp))
         Spacer(Modifier.height(10.dp))
         Text(k.title, fontFamily = Sofia, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-        Text("Стартира на телефона…", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
+        Text(tr("Стартира на телефона…", "Starting on the phone…"), color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
     }
 }
 
@@ -204,9 +205,9 @@ internal fun NoPhone(onRetry: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Icon(Icons.Rounded.PhoneAndroid, null, tint = Muted, modifier = Modifier.size(28.dp))
         Spacer(Modifier.height(6.dp))
-        Text("Няма връзка с Ритъм на телефона", textAlign = TextAlign.Center, fontSize = 14.sp)
+        Text(tr("Няма връзка с Ритъм на телефона", "Can’t reach Ritam on the phone"), textAlign = TextAlign.Center, fontSize = 14.sp)
         Spacer(Modifier.height(8.dp))
-        FilledIconButton(onClick = onRetry) { Icon(Icons.Rounded.Loop, "Опитай пак") }
+        FilledIconButton(onClick = onRetry) { Icon(Icons.Rounded.Loop, tr("Опитай пак", "Try again")) }
     }
 }
 
@@ -279,27 +280,27 @@ internal fun LiveScreen(r: Received, ownHr: Int?, ambient: Boolean, ambientTick:
             verticalArrangement = Arrangement.Center,
         ) {
             val label = when {
-                s.status == LinkStatus.COUNTDOWN -> "ГОТОВИ"
-                s.status == LinkStatus.PAUSED -> "ПАУЗА"
-                s.phase == LinkPhase.WORK -> if (gps) "БЪРЗО" else "РАБОТА"
-                s.phase == LinkPhase.REST -> if (gps) "БАВНО" else "ПОЧИВКА"
-                s.phase == LinkPhase.WARMUP -> "ЗАГРЯВКА"
-                s.phase == LinkPhase.COOLDOWN -> "РАЗПУСКАНЕ"
+                s.status == LinkStatus.COUNTDOWN -> tr("ГОТОВИ", "READY")
+                s.status == LinkStatus.PAUSED -> tr("ПАУЗА", "PAUSED")
+                s.phase == LinkPhase.WORK -> if (gps) tr("БЪРЗО", "FAST") else tr("РАБОТА", "WORK")
+                s.phase == LinkPhase.REST -> if (gps) tr("БАВНО", "EASY") else tr("ПОЧИВКА", "REST")
+                s.phase == LinkPhase.WARMUP -> tr("ЗАГРЯВКА", "WARM-UP")
+                s.phase == LinkPhase.COOLDOWN -> tr("РАЗПУСКАНЕ", "COOL-DOWN")
                 else -> k.title.uppercase()
             }
             Text(label, color = if (ambient) Muted else color, fontSize = 12.sp, fontFamily = Sofia, fontWeight = FontWeight.SemiBold, letterSpacing = 1.5.sp)
             val big = when {
                 s.status == LinkStatus.COUNTDOWN -> "${((countdownLeft + 999) / 1000).coerceAtLeast(1)}"
-                ambient && s.phase == LinkPhase.NONE -> "${active / 60_000} мин"
+                ambient && s.phase == LinkPhase.NONE -> tr("${active / 60_000} мин", "${active / 60_000} min")
                 s.phase != LinkPhase.NONE -> countdown(phaseLeft)
                 else -> clock(active)
             }
             Text(big, style = TextStyle(fontFamily = Numbers, fontSize = if (big.length > 5) 40.sp else 50.sp, color = Color.White))
             val line = when {
-                gps -> "${km(s.distanceM)} км · ${pace(s.paceNow)}"
-                s.rounds > 0 -> "Кръг ${s.round.coerceAtLeast(1)}/${s.rounds}" + if (s.jumps > 0) " · ${s.jumps}" else ""
-                s.jumps > 0 -> "${s.jumps} скока"
-                s.laps > 0 -> "Обиколки ${s.laps} · ${clock(s.lastLapMs)}"
+                gps -> tr("${km(s.distanceM)} км · ${pace(s.paceNow)}", "${km(s.distanceM)} km · ${pace(s.paceNow)}")
+                s.rounds > 0 -> tr("Кръг ${s.round.coerceAtLeast(1)}/${s.rounds}", "Round ${s.round.coerceAtLeast(1)}/${s.rounds}") + if (s.jumps > 0) " · ${s.jumps}" else ""
+                s.jumps > 0 -> tr("${s.jumps} скока", "${s.jumps} jumps")
+                s.laps > 0 -> tr("Обиколки ${s.laps} · ${clock(s.lastLapMs)}", "Laps ${s.laps} · ${clock(s.lastLapMs)}")
                 else -> null
             }
             if (line != null) {
@@ -308,7 +309,7 @@ internal fun LiveScreen(r: Received, ownHr: Int?, ambient: Boolean, ambientTick:
                     color = if (gps && !ambient) paceColor(s.paceZone) else Color.White,
                 )
             }
-            if (s.phase != LinkPhase.NONE && !ambient) Text("общо ${clock(active)}", color = Muted, fontSize = 11.sp)
+            if (s.phase != LinkPhase.NONE && !ambient) Text(tr("общо ${clock(active)}", "total ${clock(active)}"), color = Muted, fontSize = 11.sp)
             if (hr != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Favorite, null, tint = if (ambient) Muted else Heart, modifier = Modifier.size(13.dp))
@@ -326,7 +327,7 @@ internal fun LiveScreen(r: Received, ownHr: Int?, ambient: Boolean, ambientTick:
     AlertDialog(
         visible = confirmFinish,
         onDismissRequest = { confirmFinish = false },
-        title = { Text("Край на тренировката?", textAlign = TextAlign.Center) },
+        title = { Text(tr("Край на тренировката?", "Finish the workout?"), textAlign = TextAlign.Center) },
         confirmButton = {
             AlertDialogDefaults.ConfirmButton(onClick = {
                 confirmFinish = false
@@ -342,16 +343,16 @@ private fun Controls(s: Snapshot, color: Color, onFinish: () -> Unit) {
     val side = IconButtonDefaults.filledIconButtonColors(containerColor = Color(0xFF26262E), contentColor = Color.White)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         when (s.status) {
-            LinkStatus.COUNTDOWN -> FilledIconButton(onClick = { PhoneLink.command(Command.SkipCountdown) }, colors = main) { Icon(Icons.Rounded.PlayArrow, "Старт") }
+            LinkStatus.COUNTDOWN -> FilledIconButton(onClick = { PhoneLink.command(Command.SkipCountdown) }, colors = main) { Icon(Icons.Rounded.PlayArrow, tr("Старт", "Start")) }
             LinkStatus.PAUSED -> {
-                FilledIconButton(onClick = onFinish, colors = side, modifier = Modifier.size(42.dp)) { Icon(Icons.Rounded.Stop, "Край") }
-                FilledIconButton(onClick = { PhoneLink.command(Command.Resume) }, colors = main) { Icon(Icons.Rounded.PlayArrow, "Продължи") }
+                FilledIconButton(onClick = onFinish, colors = side, modifier = Modifier.size(42.dp)) { Icon(Icons.Rounded.Stop, tr("Край", "Finish")) }
+                FilledIconButton(onClick = { PhoneLink.command(Command.Resume) }, colors = main) { Icon(Icons.Rounded.PlayArrow, tr("Продължи", "Resume")) }
             }
             else -> {
                 if (s.phase == LinkPhase.NONE) {
-                    FilledIconButton(onClick = { PhoneLink.command(Command.Lap) }, colors = side, modifier = Modifier.size(42.dp)) { Icon(Icons.Rounded.Flag, "Обиколка") }
+                    FilledIconButton(onClick = { PhoneLink.command(Command.Lap) }, colors = side, modifier = Modifier.size(42.dp)) { Icon(Icons.Rounded.Flag, tr("Обиколка", "Lap")) }
                 }
-                FilledIconButton(onClick = { PhoneLink.command(Command.Pause) }, colors = main) { Icon(Icons.Rounded.Pause, "Пауза") }
+                FilledIconButton(onClick = { PhoneLink.command(Command.Pause) }, colors = main) { Icon(Icons.Rounded.Pause, tr("Пауза", "Paused")) }
             }
         }
     }
@@ -372,14 +373,14 @@ internal fun DoneScreen(s: Snapshot, onDone: () -> Unit = {}) {
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(22.dp)) }
         Spacer(Modifier.height(6.dp))
-        Text("Браво!", fontFamily = Sofia, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+        Text(tr("Браво!", "Well done!"), fontFamily = Sofia, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
         Text(clock(s.activeMs), style = TextStyle(fontFamily = Numbers, fontSize = 36.sp, color = Color.White))
         val extra = when {
-            s.distanceM >= 10 -> "${km(s.distanceM)} км · ${pace(s.paceAvg)} /км"
-            s.jumps > 0 -> "${s.jumps} скока"
+            s.distanceM >= 10 -> tr("${km(s.distanceM)} км · ${pace(s.paceAvg)} /км", "${km(s.distanceM)} km · ${pace(s.paceAvg)} /km")
+            s.jumps > 0 -> tr("${s.jumps} скока", "${s.jumps} jumps")
             else -> null
         }
         if (extra != null) Text(extra, color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center)
-        Text("Подробности на телефона", color = Muted, fontSize = 11.sp)
+        Text(tr("Подробности на телефона", "Details on the phone"), color = Muted, fontSize = 11.sp)
     }
 }

@@ -39,6 +39,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+import bg.evolution.ritam.core.tr
 
 /** The Wear OS watch as the phone sees it, for Settings. */
 data class WatchState(
@@ -217,7 +218,7 @@ class WearBridge(private val graph: AppGraph) {
     private fun askOnPhone(type: ActivityType) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL_ID) == null) {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Старт от часовника", NotificationManager.IMPORTANCE_HIGH))
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, tr("Старт от часовника", "Start from the watch"), NotificationManager.IMPORTANCE_HIGH))
         }
         val open = Intent(context, MainActivity::class.java)
             .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -225,8 +226,8 @@ class WearBridge(private val graph: AppGraph) {
         val pi = PendingIntent.getActivity(context, 7, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Старт от часовника: ${type.title}")
-            .setContentText("Докоснете, за да започне на телефона.")
+            .setContentTitle(tr("Старт от часовника: ${type.title}", "Start from the watch: ${type.title}"))
+            .setContentText(tr("Докосни, за да започне на телефона.", "Tap to start it on the phone."))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_WORKOUT)
             .setContentIntent(pi)
@@ -244,6 +245,6 @@ class WearBridge(private val graph: AppGraph) {
     companion object {
         const val CHANNEL_ID = "watch"
         const val NOTIFICATION_ID = 31
-        const val OPEN_PHONE = "Отворете Ритъм на телефона"
+        val OPEN_PHONE: String get() = tr("Отвори Ритъм на телефона", "Open Ritam on the phone")
     }
 }

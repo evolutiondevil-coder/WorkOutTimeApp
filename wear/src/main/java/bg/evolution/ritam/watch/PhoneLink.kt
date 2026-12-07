@@ -126,7 +126,7 @@ object PhoneLink {
     private fun notice() {
         val nm = app.getSystemService(NotificationManager::class.java) ?: return
         if (nm.getNotificationChannel(CHANNEL) == null) {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Тренировка на телефона", NotificationManager.IMPORTANCE_HIGH))
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, tr("Тренировка на телефона", "Workout on the phone"), NotificationManager.IMPORTANCE_HIGH))
         }
         val open = PendingIntent.getActivity(
             app, 0, Intent(app, WatchActivity::class.java),
@@ -134,8 +134,8 @@ object PhoneLink {
         )
         val n = NotificationCompat.Builder(app, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Тренировка на телефона")
-            .setContentText("Докоснете, за да я виждате и управлявате тук.")
+            .setContentTitle(tr("Тренировка на телефона", "Workout on the phone"))
+            .setContentText(tr("Докосни, за да я виждаш и управляваш тук.", "Tap to see and control it here."))
             .setContentIntent(open)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_WORKOUT)

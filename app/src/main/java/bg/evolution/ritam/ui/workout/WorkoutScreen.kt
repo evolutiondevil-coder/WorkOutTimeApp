@@ -107,6 +107,12 @@ import bg.evolution.ritam.ui.theme.RestAccent
 import bg.evolution.ritam.ui.theme.accentOf
 import bg.evolution.ritam.workout.LiveWorkout
 import bg.evolution.ritam.workout.WorkoutStatus
+import bg.evolution.ritam.core.tr
+import androidx.compose.animation.slideInVertically
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.shadow
+import bg.evolution.ritam.core.IntervalProgram
+import kotlinx.coroutines.launch
 
 @Composable
 fun WorkoutScreen(graph: AppGraph) {
@@ -124,7 +130,48 @@ fun WorkoutScreen(graph: AppGraph) {
             onDispose { view.keepScreenOn = false }
         }
     }
-    WorkoutContent(live, voice.speaking, gps, c)
+    val scope = rememberCoroutineScope()
+    Box(Modifier.fillMaxSize()) {
+        WorkoutContent(live, voice.speaking, gps, c)
+        // The first workout explains the buttons once.
+        val showTip = "workout" !in settings.tipsSeen && live.status == WorkoutStatus.RUNNING
+        AnimatedVisibility(
+            showTip,
+            Modifier.align(Alignment.TopCenter),
+            enter = fadeIn(tween(400, 600)) + slideInVertically(tween(450, 600)) { -it / 3 },
+            exit = fadeOut(tween(250)),
+        ) {
+            WorkoutTip { scope.launch { graph.settings.markTipSeen("workout") } }
+        }
+    }
+}
+
+@Composable
+private fun WorkoutTip(onDismiss: () -> Unit) {
+    val c = LocalRitam.current
+    Column(
+        Modifier
+            .statusBarsPadding()
+            .padding(start = 16.dp, end = 16.dp, top = 64.dp)
+            .fillMaxWidth()
+            .shadow(20.dp, RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(22.dp))
+            .background(if (c.dark) Color(0xFF1A1D25) else Color.White)
+            .clickable(onClick = onDismiss)
+            .padding(16.dp),
+    ) {
+        Text(tr("Тренировката тече", "Your workout is running"), style = MaterialTheme.typography.titleSmall, color = c.text)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            tr(
+                "Големият бутон е пауза. За да приключиш и да запазиш, задръж бутона вдясно. Катинарът горе заключва екрана, за да не натиснеш нещо случайно. Можеш да заключиш и телефона — гласът продължава.",
+                "The big button pauses. To finish and save, hold the button on the right. The padlock at the top locks the screen so nothing gets pressed by accident. You can lock the phone too — the voice keeps going.",
+            ),
+            style = MaterialTheme.typography.bodySmall, color = c.muted,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(tr("Разбрах", "Got it"), style = MaterialTheme.typography.labelLarge, color = accentOf(ActivityType.RUN).main, modifier = Modifier.align(Alignment.End))
+    }
 }
 
 /** What the workout screen can ask the controller to do. */
@@ -192,10 +239,10 @@ fun WorkoutContent(live: LiveWorkout, speaking: String?, gps: GpsStatus, actions
     if (confirmDiscard) {
         AlertDialog(
             onDismissRequest = { confirmDiscard = false },
-            title = { Text("Да изтрия ли тренировката?") },
-            text = { Text("Няма да бъде запазена в дневника.") },
-            confirmButton = { TextButton({ confirmDiscard = false; actions.discard() }) { Text("Изтрий") } },
-            dismissButton = { TextButton({ confirmDiscard = false }) { Text("Отказ") } },
+            title = { Text(tr("Да изтрия ли тренировката?", "Delete this workout?")) },
+            text = { Text(tr("Няма да бъде запазена в дневника.", "It won’t be saved in the journal.")) },
+            confirmButton = { TextButton({ confirmDiscard = false; actions.discard() }) { Text(tr("Изтрий", "Delete")) } },
+            dismissButton = { TextButton({ confirmDiscard = false }) { Text(tr("Отказ", "Cancel")) } },
         )
     }
 }
@@ -209,11 +256,11 @@ private fun TopBar(live: LiveWorkout, gps: GpsStatus, accent: Accent, locked: Bo
         Column(Modifier.weight(1f)) {
             Text(live.activity.title, style = MaterialTheme.typography.titleMedium, color = c.text, maxLines = 1)
             val sub = when {
-                live.status == WorkoutStatus.COUNTDOWN -> "Приготви се"
-                live.autoPaused -> "Автоматична пауза"
-                live.status == WorkoutStatus.PAUSED -> "Пауза"
-                live.program != null -> live.program.name
-                else -> "Свободна тренировка"
+                live.status == WorkoutStatus.COUNTDOWN -> tr("Приготви се", "Get ready")
+                live.autoPaused -> tr("Автоматична пауза", "Auto pause")
+                live.status == WorkoutStatus.PAUSED -> tr("Пауза", "Paused")
+                live.program != null -> IntervalProgram.displayName(live.program.name)
+                else -> tr("Свободна тренировка", "Free workout")
             }
             AnimatedContent(sub, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(200)) }, label = "sub") {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = if (live.status == WorkoutStatus.PAUSED) accent.main else c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -228,7 +275,7 @@ private fun TopBar(live: LiveWorkout, gps: GpsStatus, accent: Accent, locked: Bo
         Box(
             Modifier.size(40.dp).clip(CircleShape).background(c.text.copy(alpha = 0.08f)).clickable(onClick = onLock),
             contentAlignment = Alignment.Center,
-        ) { Icon(if (locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen, "Заключи екрана", tint = c.text, modifier = Modifier.size(20.dp)) }
+        ) { Icon(if (locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen, tr("Заключи екрана", "Lock the screen"), tint = c.text, modifier = Modifier.size(20.dp)) }
     }
 }
 
@@ -252,7 +299,7 @@ private fun HeartDot(live: LiveWorkout) {
     val bpm = live.heartRate ?: 60
     val s by beat.animateFloat(1f, 1.18f, infiniteRepeatable(tween((60_000 / bpm / 2).coerceIn(150, 600)), RepeatMode.Reverse), label = "heartBeat")
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Rounded.Favorite, "Пулс", tint = Color(0xFFFF4D6D), modifier = Modifier.size((18 * if (live.heartRate != null) s else 1f).dp))
+        Icon(Icons.Rounded.Favorite, tr("Пулс", "Heart rate"), tint = Color(0xFFFF4D6D), modifier = Modifier.size((18 * if (live.heartRate != null) s else 1f).dp))
         Spacer(Modifier.width(3.dp))
         Text(live.heartRate?.toString() ?: "–", style = NumberStyle.copy(fontSize = 22.sp), color = Color(0xFFFF4D6D))
     }
@@ -277,7 +324,7 @@ private fun RingCenter(live: LiveWorkout, ticker: State<Long>, accent: Accent, r
                     },
                     label = "countdown",
                 ) { n -> Text("$n", style = NumberStyle.copy(fontSize = (big * 1.7f).sp, fontWeight = FontWeight.Bold), color = c.text) }
-                Text("Докосни за старт", style = MaterialTheme.typography.labelMedium, color = c.muted)
+                Text(tr("Докосни за старт", "Tap to start"), style = MaterialTheme.typography.labelMedium, color = c.muted)
             }
         }
         else -> {
@@ -294,7 +341,7 @@ private fun Stopwatch(live: LiveWorkout, ticker: State<Long>, accent: Accent, bi
     val paused = live.status == WorkoutStatus.PAUSED
     val blink = rememberInfiniteTransition(label = "pausedBlink").animateFloat(1f, 0.3f, infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "blink")
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.alpha(if (paused) blink.value else 1f)) {
-        Text(if (paused) "ПАУЗА" else "ВРЕМЕ", style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 2.sp), color = if (paused) accent.main else c.muted)
+        Text(if (paused) tr("ПАУЗА", "PAUSED") else tr("ВРЕМЕ", "TIME"), style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 2.sp), color = if (paused) accent.main else c.muted)
         val hours = active >= 3_600_000
         Row(verticalAlignment = Alignment.Bottom) {
             RollingNumber(Fmt.clock(active), NumberStyle.copy(fontSize = (if (hours) big * 0.78f else big).sp, lineHeight = (big * 1.05f).sp), color = c.text)
@@ -308,7 +355,7 @@ private fun Stopwatch(live: LiveWorkout, ticker: State<Long>, accent: Accent, bi
         val every = live.timeEveryMs
         if (every > 0 && !paused) {
             val next = every - active % every
-            Text("следващо съобщение след ${Fmt.countdown(next)}", style = MaterialTheme.typography.labelSmall, color = c.faint)
+            Text(tr("следващо съобщение след ${Fmt.countdown(next)}", "next announcement in ${Fmt.countdown(next)}"), style = MaterialTheme.typography.labelSmall, color = c.faint)
         }
     }
 }
@@ -322,8 +369,8 @@ private fun PhaseClock(live: LiveWorkout, ticker: State<Long>, accent: Accent, b
     val label = when (phase.kind) {
         PhaseKind.WORK -> live.activity.workLabel
         PhaseKind.REST -> live.activity.restLabel
-        PhaseKind.WARMUP -> "Загрявка"
-        PhaseKind.COOLDOWN -> "Разпускане"
+        PhaseKind.WARMUP -> tr("Загрявка", "Warm-up")
+        PhaseKind.COOLDOWN -> tr("Разпускане", "Cool-down")
     }
     val labelColor by animateColorAsState(accent.main, tween(600), label = "phaseColor")
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -332,9 +379,9 @@ private fun PhaseClock(live: LiveWorkout, ticker: State<Long>, accent: Accent, b
         }
         RollingNumber(Fmt.countdown(left), NumberStyle.copy(fontSize = big.sp, lineHeight = (big * 1.05f).sp), color = c.text, countingUp = false)
         if (phase.round > 0) {
-            Text("кръг ${phase.round} от ${live.program?.rounds}", style = MaterialTheme.typography.labelLarge, color = c.muted)
+            Text(tr("кръг ${phase.round} от ${live.program?.rounds}", "round ${phase.round} of ${live.program?.rounds}"), style = MaterialTheme.typography.labelLarge, color = c.muted)
         }
-        Text("общо ${Fmt.clock(active)}", style = MaterialTheme.typography.labelSmall, color = c.faint)
+        Text(tr("общо ${Fmt.clock(active)}", "total ${Fmt.clock(active)}"), style = MaterialTheme.typography.labelSmall, color = c.faint)
     }
 }
 
@@ -402,30 +449,30 @@ private fun StatsGrid(live: LiveWorkout) {
         val hr = live.heartRate?.takeIf { live.hrConnection == HeartRateState.Connection.CONNECTED }
         when (live.activity) {
             ActivityType.RUN, ActivityType.WALK -> {
-                add(Tile("Разстояние", Fmt.km(live.distanceM), "км"))
+                add(Tile(tr("Разстояние", "Distance"), Fmt.km(live.distanceM), tr("км", "km")))
                 if (live.targetPace > 0) {
-                    add(Tile("Темпо · цел ${Fmt.clock(live.targetPace * 1000L)}", Fmt.pace(live.paceNow), "/км", paceColor(live.paceZone)))
+                    add(Tile(tr("Темпо · цел ${Fmt.clock(live.targetPace * 1000L)}", "Pace · target ${Fmt.clock(live.targetPace * 1000L)}"), Fmt.pace(live.paceNow), tr("/км", "/km"), paceColor(live.paceZone)))
                 } else {
-                    add(Tile("Темпо", Fmt.pace(live.paceNow), "/км"))
+                    add(Tile(tr("Темпо", "Pace"), Fmt.pace(live.paceNow), tr("/км", "/km")))
                 }
-                if (hr != null) add(Tile("Пулс", "$hr", "уд/мин", Color(0xFFFF4D6D)))
-                add(Tile("Средно темпо", Fmt.pace(live.paceAvg), "/км"))
-                if (live.cadence != null) add(Tile("Каденс", "${live.cadence}", "кр/мин")) else add(Tile("Крачки", Fmt.int(live.steps)))
+                if (hr != null) add(Tile(tr("Пулс", "Heart rate"), "$hr", tr("уд/мин", "bpm"), Color(0xFFFF4D6D)))
+                add(Tile(tr("Средно темпо", "Avg pace"), Fmt.pace(live.paceAvg), tr("/км", "/km")))
+                if (live.cadence != null) add(Tile(tr("Каденс", "Cadence"), "${live.cadence}", tr("кр/мин", "spm"))) else add(Tile(tr("Крачки", "Steps"), Fmt.int(live.steps)))
             }
             ActivityType.ROPE -> {
                 if (live.jumpCounter) {
-                    add(Tile("Скокове", Fmt.int(live.jumps)))
-                    add(Tile("Темп", live.jumpRate?.toString() ?: "–", "ск/мин"))
+                    add(Tile(tr("Скокове", "Jumps"), Fmt.int(live.jumps)))
+                    add(Tile(tr("Честота", "Rate"), live.jumpRate?.toString() ?: "–", tr("ск/мин", "jumps/min")))
                 }
-                if (hr != null) add(Tile("Пулс", "$hr", "уд/мин", Color(0xFFFF4D6D)))
-                live.kcal?.let { add(Tile("Калории", "$it", "ккал")) }
-                if (live.program != null) add(Tile("Кръг", "${live.currentPhase?.round?.coerceAtLeast(1) ?: 1}/${live.program.rounds}"))
+                if (hr != null) add(Tile(tr("Пулс", "Heart rate"), "$hr", tr("уд/мин", "bpm"), Color(0xFFFF4D6D)))
+                live.kcal?.let { add(Tile(tr("Калории", "Calories"), "$it", tr("ккал", "kcal"))) }
+                if (live.program != null) add(Tile(tr("Кръг", "Round"), "${live.currentPhase?.round?.coerceAtLeast(1) ?: 1}/${live.program.rounds}"))
             }
             ActivityType.FREE -> {
-                if (hr != null) add(Tile("Пулс", "$hr", "уд/мин", Color(0xFFFF4D6D)))
-                add(Tile("Обиколки", "${live.laps.size}"))
-                add(Tile("Последна", live.laps.lastOrNull()?.let { Fmt.clock(it.durationMs) } ?: "–:––"))
-                live.kcal?.let { add(Tile("Калории", "$it", "ккал")) }
+                if (hr != null) add(Tile(tr("Пулс", "Heart rate"), "$hr", tr("уд/мин", "bpm"), Color(0xFFFF4D6D)))
+                add(Tile(tr("Обиколки", "Laps"), "${live.laps.size}"))
+                add(Tile(tr("Последна", "Last"), live.laps.lastOrNull()?.let { Fmt.clock(it.durationMs) } ?: "–:––"))
+                live.kcal?.let { add(Tile(tr("Калории", "Calories"), "$it", tr("ккал", "kcal"))) }
             }
         }
     }.take(4)
@@ -457,23 +504,23 @@ private fun Controls(live: LiveWorkout, accent: Accent, actions: WorkoutActions,
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.Top) {
         when (live.status) {
             WorkoutStatus.COUNTDOWN -> {
-                Labeled("Отказ") { RoundButton(actions.discard, size = side, background = sideBg) { Icon(Icons.Rounded.Close, null, tint = c.text) } }
-                Labeled("Старт") { RoundButton(actions.skipCountdown, size = 88.dp, background = mainBg) { Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(44.dp)) } }
+                Labeled(tr("Отказ", "Cancel")) { RoundButton(actions.discard, size = side, background = sideBg) { Icon(Icons.Rounded.Close, null, tint = c.text) } }
+                Labeled(tr("Старт", "Start")) { RoundButton(actions.skipCountdown, size = 88.dp, background = mainBg) { Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(44.dp)) } }
                 Spacer(Modifier.width(side))
             }
             WorkoutStatus.PAUSED -> {
-                Labeled("Изтрий") { RoundButton(onDiscard, size = side, background = sideBg) { Icon(Icons.Rounded.DeleteOutline, null, tint = c.text) } }
-                Labeled("Продължи") { RoundButton(actions.resume, size = 88.dp, background = mainBg) { Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(46.dp)) } }
-                Labeled("Задръж за край") { HoldButton(actions.finish, accent, size = side, background = sideBg) { Icon(Icons.Rounded.Stop, null, tint = c.text) } }
+                Labeled(tr("Изтрий", "Delete")) { RoundButton(onDiscard, size = side, background = sideBg) { Icon(Icons.Rounded.DeleteOutline, null, tint = c.text) } }
+                Labeled(tr("Продължи", "Resume")) { RoundButton(actions.resume, size = 88.dp, background = mainBg) { Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(46.dp)) } }
+                Labeled(tr("Задръж за край", "Hold to finish")) { HoldButton(actions.finish, accent, size = side, background = sideBg) { Icon(Icons.Rounded.Stop, null, tint = c.text) } }
             }
             else -> {
                 if (live.phases.isEmpty()) {
-                    Labeled("Обиколка") { RoundButton(actions.lap, size = side, background = sideBg) { Icon(Icons.Rounded.Flag, null, tint = c.text) } }
+                    Labeled(tr("Обиколка", "Lap")) { RoundButton(actions.lap, size = side, background = sideBg) { Icon(Icons.Rounded.Flag, null, tint = c.text) } }
                 } else {
                     Spacer(Modifier.width(side))
                 }
-                Labeled("Пауза") { RoundButton(actions.pause, size = 88.dp, background = mainBg) { Icon(Icons.Rounded.Pause, null, tint = Color.White, modifier = Modifier.size(44.dp)) } }
-                Labeled("Задръж за край") { HoldButton(actions.finish, accent, size = side, background = sideBg) { Icon(Icons.Rounded.Stop, null, tint = c.text) } }
+                Labeled(tr("Пауза", "Pause")) { RoundButton(actions.pause, size = 88.dp, background = mainBg) { Icon(Icons.Rounded.Pause, null, tint = Color.White, modifier = Modifier.size(44.dp)) } }
+                Labeled(tr("Задръж за край", "Hold to finish")) { HoldButton(actions.finish, accent, size = side, background = sideBg) { Icon(Icons.Rounded.Stop, null, tint = c.text) } }
             }
         }
     }
@@ -507,7 +554,7 @@ private fun LockOverlay(accent: Accent, onUnlock: () -> Unit) {
                 Icon(Icons.Rounded.Lock, null, tint = Color.White, modifier = Modifier.size(32.dp))
             }
             Spacer(Modifier.height(10.dp))
-            Text("Задръж за отключване", style = MaterialTheme.typography.labelLarge, color = c.text)
+            Text(tr("Задръж за отключване", "Hold to unlock"), style = MaterialTheme.typography.labelLarge, color = c.text)
         }
     }
 }

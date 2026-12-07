@@ -9,13 +9,16 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.AnnounceSettings
 import bg.evolution.ritam.core.IntervalProgram
 import bg.evolution.ritam.core.SpeechContent
 import bg.evolution.ritam.core.ThemeMode
-import bg.evolution.ritam.core.VoiceGender
+import bg.evolution.ritam.core.VoicePreset
+import bg.evolution.ritam.core.AppLanguage
+import bg.evolution.ritam.core.IntroStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -30,9 +33,9 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 data class AppSettings(
     // Voice
     val voiceEnabled: Boolean = true,
-    val voiceGender: VoiceGender = VoiceGender.FEMALE,
+    val voice: VoicePreset = VoicePreset.MARIA,
     val speechRate: Float = 1.0f,
-    /** Extra pitch on top of the gender's base pitch (1.0 = none). */
+    /** Extra pitch on top of the voice's own (1.0 = none). */
     val pitchAdjust: Float = 1.0f,
     val ttsEngine: String? = null,
     val ttsVoice: String? = null,
@@ -65,6 +68,12 @@ data class AppSettings(
     /** Copy finished workouts to Health Connect. */
     val healthConnect: Boolean = false,
     val batteryTipDismissed: Boolean = false,
+    val language: AppLanguage = AppLanguage.AUTO,
+    val intro: IntroStyle = IntroStyle.LINE,
+    /** The welcome pages and the tour of the home screen have been seen. */
+    val onboardingDone: Boolean = false,
+    /** Hints already shown once, such as the first time on the workout screen. */
+    val tipsSeen: Set<String> = emptySet(),
 ) {
     fun announceFor(type: ActivityType) = announce[type] ?: AnnounceSettings.defaultFor(type)
 
@@ -76,19 +85,18 @@ data class AppSettings(
     }
 
     val maxHeartRate: Int get() = if (age in 10..100) 220 - age else 190
-    val basePitch: Float get() = if (voiceGender == VoiceGender.MALE) MALE_PITCH else 1.0f
-    val pitch: Float get() = (basePitch * pitchAdjust).coerceIn(0.4f, 2.0f)
-
-    companion object {
-        /** Lower pitch turns the (usually female) Bulgarian voice into a convincing male one. */
-        const val MALE_PITCH = 0.72f
-    }
 }
 
 class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     private object K {
         val voiceEnabled = booleanPreferencesKey("voice_enabled")
+        /** Before 1.3 there were only two voices: "FEMALE" and "MALE". */
         val voiceGender = stringPreferencesKey("voice_gender")
+        val voice = stringPreferencesKey("voice")
+        val language = stringPreferencesKey("language")
+        val intro = stringPreferencesKey("intro")
+        val onboardingDone = booleanPreferencesKey("onboarding_done")
+        val tipsSeen = stringSetPreferencesKey("tips_seen")
         val speechRate = floatPreferencesKey("speech_rate")
         val pitchAdjust = floatPreferencesKey("pitch_adjust")
         val ttsEngine = stringPreferencesKey("tts_engine")
@@ -130,11 +138,18 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         fun program(t: ActivityType) = stringPreferencesKey("program_${t.name}")
     }
 
+    companion object {
+        /** The stored voice; before there were four voices, only "MALE" or "FEMALE" was stored. */
+        internal fun voiceOf(stored: String?, legacyGender: String?): VoicePreset =
+            stored?.let { runCatching { VoicePreset.valueOf(it) }.getOrNull() }
+                ?: if (legacyGender == "MALE") VoicePreset.PETAR else AppSettings().voice
+    }
+
     private fun read(p: Preferences): AppSettings {
         val d = AppSettings()
         return AppSettings(
             voiceEnabled = p[K.voiceEnabled] ?: d.voiceEnabled,
-            voiceGender = p[K.voiceGender]?.let { runCatching { VoiceGender.valueOf(it) }.getOrNull() } ?: d.voiceGender,
+            voice = voiceOf(p[K.voice], p[K.voiceGender]),
             speechRate = p[K.speechRate] ?: d.speechRate,
             pitchAdjust = p[K.pitchAdjust] ?: d.pitchAdjust,
             ttsEngine = p[K.ttsEngine]?.takeIf { it.isNotBlank() },
@@ -183,6 +198,10 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
             autoUpdate = p[K.autoUpdate] ?: d.autoUpdate,
             healthConnect = p[K.healthConnect] ?: d.healthConnect,
             batteryTipDismissed = p[K.batteryTip] ?: d.batteryTipDismissed,
+            language = p[K.language]?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() } ?: d.language,
+            intro = p[K.intro]?.let { runCatching { IntroStyle.valueOf(it) }.getOrNull() } ?: d.intro,
+            onboardingDone = p[K.onboardingDone] ?: d.onboardingDone,
+            tipsSeen = p[K.tipsSeen] ?: d.tipsSeen,
         )
     }
 
@@ -197,7 +216,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     }
 
     suspend fun setVoiceEnabled(v: Boolean) = edit { it[K.voiceEnabled] = v }
-    suspend fun setVoiceGender(v: VoiceGender) = edit { it[K.voiceGender] = v.name; it[K.pitchAdjust] = 1f }
+    suspend fun setVoice(v: VoicePreset) = edit { it[K.voice] = v.name; it[K.pitchAdjust] = 1f }
     suspend fun setSpeechRate(v: Float) = edit { it[K.speechRate] = v }
     suspend fun setPitchAdjust(v: Float) = edit { it[K.pitchAdjust] = v }
     suspend fun setTtsEngine(v: String?) = edit { it[K.ttsEngine] = v.orEmpty(); it[K.ttsVoice] = "" }
@@ -231,5 +250,9 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     suspend fun setAutoUpdate(v: Boolean) = edit { it[K.autoUpdate] = v }
     suspend fun setHealthConnect(v: Boolean) = edit { it[K.healthConnect] = v }
     suspend fun dismissBatteryTip() = edit { it[K.batteryTip] = true }
+    suspend fun setLanguage(v: AppLanguage) = edit { it[K.language] = v.name }
+    suspend fun setIntro(v: IntroStyle) = edit { it[K.intro] = v.name }
+    suspend fun setOnboardingDone(v: Boolean) = edit { it[K.onboardingDone] = v; if (!v) it[K.tipsSeen] = emptySet() }
+    suspend fun markTipSeen(id: String) = edit { it[K.tipsSeen] = (it[K.tipsSeen] ?: emptySet()) + id }
     suspend fun resetAll() = edit { it.clear() }
 }

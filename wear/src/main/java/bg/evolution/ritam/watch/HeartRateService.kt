@@ -71,7 +71,7 @@ class HeartRateService : Service(), SensorEventListener {
     private fun goForeground() {
         val nm = getSystemService(NotificationManager::class.java)
         if (nm != null && nm.getNotificationChannel(CHANNEL) == null) {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Пулс за тренировката", NotificationManager.IMPORTANCE_LOW))
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, tr("Пулс за тренировката", "Heart rate for the workout"), NotificationManager.IMPORTANCE_LOW))
         }
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, WatchActivity::class.java),
@@ -79,8 +79,8 @@ class HeartRateService : Service(), SensorEventListener {
         )
         val builder = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Ритъм")
-            .setContentText("Тренировка на телефона")
+            .setContentTitle(tr("Ритъм", "Ritam"))
+            .setContentText(tr("Тренировка на телефона", "Workout on the phone"))
             .setCategory(NotificationCompat.CATEGORY_WORKOUT)
             .setOngoing(true)
             .setContentIntent(open)

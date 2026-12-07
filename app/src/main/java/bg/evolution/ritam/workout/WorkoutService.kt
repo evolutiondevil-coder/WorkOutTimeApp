@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import bg.evolution.ritam.core.tr
 
 /**
  * Keeps the workout going with the screen off: a foreground service with a live notification
@@ -134,19 +135,19 @@ class WorkoutService : Service() {
             if (s.usesGps && s.distanceM >= 10) append(" · ").append(Fmt.distance(s.distanceM))
         }
         val text = when {
-            s.status == WorkoutStatus.COUNTDOWN -> "Започваме…"
-            s.status == WorkoutStatus.PAUSED -> (if (s.autoPaused) "Автоматична пауза · " else "Пауза · ") + Fmt.clock(active)
+            s.status == WorkoutStatus.COUNTDOWN -> tr("Започваме…", "Starting…")
+            s.status == WorkoutStatus.PAUSED -> (if (s.autoPaused) tr("Автоматична пауза · ", "Auto pause · ") else tr("Пауза · ", "Paused · ")) + Fmt.clock(active)
             phase != null -> {
                 val label = when (phase.kind) {
-                    PhaseKind.WORK -> s.activity.workLabel + " · кръг ${phase.round} от ${s.program?.rounds}"
+                    PhaseKind.WORK -> s.activity.workLabel + tr(" · кръг ${phase.round} от ${s.program?.rounds}", " · round ${phase.round} of ${s.program?.rounds}")
                     PhaseKind.REST -> s.activity.restLabel
-                    PhaseKind.WARMUP -> "Загрявка"
-                    PhaseKind.COOLDOWN -> "Разпускане"
+                    PhaseKind.WARMUP -> tr("Загрявка", "Warm-up")
+                    PhaseKind.COOLDOWN -> tr("Разпускане", "Cool-down")
                 }
-                "$label · общо ${Fmt.clock(active)}"
+                tr("$label · общо ${Fmt.clock(active)}", "$label · total ${Fmt.clock(active)}")
             }
-            s.usesGps && s.paceAvg != null -> "Средно темпо ${Fmt.pace(s.paceAvg)} /км"
-            else -> "Тренировката върви"
+            s.usesGps && s.paceAvg != null -> tr("Средно темпо ${Fmt.pace(s.paceAvg)} /км", "Avg pace ${Fmt.pace(s.paceAvg)} /km")
+            else -> tr("Тренировката върви", "Workout in progress")
         }
         val b = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
@@ -170,13 +171,13 @@ class WorkoutService : Service() {
                 } else {
                     b.setWhen(wallNow - active)
                 }
-                b.addAction(0, "Пауза", action(ACTION_PAUSE))
-                if (phase == null) b.addAction(0, "Обиколка", action(ACTION_LAP))
+                b.addAction(0, tr("Пауза", "Paused"), action(ACTION_PAUSE))
+                if (phase == null) b.addAction(0, tr("Обиколка", "Lap"), action(ACTION_LAP))
             }
             WorkoutStatus.PAUSED -> {
                 b.setShowWhen(false)
-                b.addAction(0, "Продължи", action(ACTION_RESUME))
-                b.addAction(0, "Край", action(ACTION_FINISH))
+                b.addAction(0, tr("Продължи", "Resume"), action(ACTION_RESUME))
+                b.addAction(0, tr("Край", "Finish"), action(ACTION_FINISH))
             }
             else -> b.setShowWhen(false)
         }
@@ -228,8 +229,8 @@ class WorkoutService : Service() {
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
             if (nm.getNotificationChannel(CHANNEL_ID) != null) return
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Тренировка", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "Хронометър и бутони по време на тренировка"
+                NotificationChannel(CHANNEL_ID, tr("Тренировка", "Workout"), NotificationManager.IMPORTANCE_LOW).apply {
+                    description = tr("Хронометър и бутони по време на тренировка", "Stopwatch and buttons during a workout")
                     setShowBadge(false)
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 },

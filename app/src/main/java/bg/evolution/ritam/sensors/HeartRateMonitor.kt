@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
+import bg.evolution.ritam.core.tr
 
 data class FoundDevice(val address: String, val name: String, val rssi: Int)
 
@@ -73,7 +74,7 @@ class HeartRateMonitor(private val context: Context) {
         @SuppressLint("MissingPermission")
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val d = result.device
-            val name = runCatching { result.scanRecord?.deviceName ?: d.name }.getOrNull() ?: "Пулсомер ${d.address.takeLast(5)}"
+            val name = runCatching { result.scanRecord?.deviceName ?: d.name }.getOrNull() ?: tr("Пулсомер ${d.address.takeLast(5)}", "Sensor ${d.address.takeLast(5)}")
             val list = _found.value.filterNot { it.address == d.address } + FoundDevice(d.address, name, result.rssi)
             _found.value = list.sortedByDescending { it.rssi }
         }

@@ -27,6 +27,7 @@ import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.reflect.KClass
+import bg.evolution.ritam.core.tr
 
 /**
  * Writes finished workouts to Health Connect, from where Google Fit, Samsung Health and other
@@ -149,7 +150,7 @@ class HealthConnect(private val context: Context, private val repository: Workou
             else -> ExerciseSessionRecord.EXERCISE_TYPE_OTHER_WORKOUT
         }
         val title = w.program ?: w.activity.title
-        val notes = if (w.jumps > 0) "${w.jumps} скока" else null
+        val notes = if (w.jumps > 0) tr("${w.jumps} скока", "${w.jumps} jumps") else null
 
         return buildList {
             add(

@@ -9,6 +9,7 @@ import bg.evolution.ritam.data.WorkoutDetail
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import bg.evolution.ritam.core.tr
 
 /** Hands a workout's GPX to other apps (share sheet) or writes it where the user chose. */
 object GpxFiles {
@@ -28,7 +29,7 @@ object GpxFiles {
             .putExtra(Intent.EXTRA_SUBJECT, name)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         send.clipData = ClipData.newRawUri(name, uri)
-        Intent.createChooser(send, "Сподели маршрута")
+        Intent.createChooser(send, tr("Сподели маршрута", "Share the route"))
     }
 
     /** Writes the GPX to a document the user picked. */

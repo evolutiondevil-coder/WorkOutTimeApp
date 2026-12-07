@@ -46,15 +46,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
+import bg.evolution.ritam.ui.onboarding.TourSpot
+import bg.evolution.ritam.ui.onboarding.tourSpot
 import bg.evolution.ritam.ui.theme.LocalRitam
 import bg.evolution.ritam.ui.theme.RunAccent
+import bg.evolution.ritam.core.tr
 
 private data class TabItem(val tab: Tab, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
 
-private val TabItems = listOf(
-    TabItem(Tab.HOME, "Тренировка", Icons.Rounded.Bolt),
-    TabItem(Tab.HISTORY, "Дневник", Icons.Rounded.CalendarMonth),
-    TabItem(Tab.SETTINGS, "Настройки", Icons.Rounded.Tune),
+private val TabItems: List<TabItem> get() = listOf(
+    TabItem(Tab.HOME, tr("Тренировка", "Workout"), Icons.Rounded.Bolt),
+    TabItem(Tab.HISTORY, tr("Дневник", "Journal"), Icons.Rounded.CalendarMonth),
+    TabItem(Tab.SETTINGS, tr("Настройки", "Settings"), Icons.Rounded.Tune),
 )
 
 /** The three main screens with a floating pill-shaped navigation bar. */
@@ -114,6 +117,13 @@ private fun NavPill(tab: Tab, onTab: (Tab) -> Unit, modifier: Modifier = Modifie
                     Column(
                         Modifier
                             .weight(1f)
+                            .then(
+                                when (item.tab) {
+                                    Tab.HISTORY -> Modifier.tourSpot(TourSpot.JOURNAL)
+                                    Tab.SETTINGS -> Modifier.tourSpot(TourSpot.SETTINGS)
+                                    Tab.HOME -> Modifier
+                                },
+                            )
                             .fillMaxHeight()
                             .clip(shape)
                             .clickable(remember { MutableInteractionSource() }, indication = null) {

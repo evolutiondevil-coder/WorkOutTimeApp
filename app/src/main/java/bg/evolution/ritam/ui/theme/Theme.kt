@@ -19,11 +19,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import bg.evolution.ritam.R
 import bg.evolution.ritam.core.ActivityType
+import bg.evolution.ritam.core.I18n
+import bg.evolution.ritam.core.Lang
 import bg.evolution.ritam.core.ThemeMode
 
 /** Two-colour gradient that identifies an activity everywhere in the app. */
@@ -64,10 +67,16 @@ val SofiaNumbers = family(R.font.sofia_sans_extra_condensed)
 
 private val Bulgarian = LocaleList("bg-BG")
 
-private fun TextStyle.bg(weight: FontWeight? = null, lineBreak: LineBreak = LineBreak.Heading) =
-    copy(fontFamily = Sofia, localeList = Bulgarian, fontWeight = weight ?: fontWeight, lineBreak = lineBreak)
-
-private val AppTypography = Typography().run {
+/**
+ * Text styles for one language. The locale picks the line-breaking and hyphenation rules, and
+ * the Bulgarian shapes of Cyrillic letters in Sofia Sans. Headings break into balanced lines,
+ * paragraphs with the high-quality strategy and hyphenation.
+ */
+private fun appTypography(lang: Lang): Typography = Typography().run {
+    val locale = if (lang == Lang.EN) LocaleList("en-GB") else Bulgarian
+    fun TextStyle.bg(weight: FontWeight? = null, lineBreak: LineBreak = LineBreak.Heading) =
+        copy(fontFamily = Sofia, localeList = locale, fontWeight = weight ?: fontWeight, lineBreak = lineBreak,
+            hyphens = if (lineBreak == LineBreak.Paragraph) Hyphens.Auto else Hyphens.None)
     copy(
         displayLarge = displayLarge.bg(FontWeight.Bold),
         displayMedium = displayMedium.bg(FontWeight.Bold),
@@ -86,6 +95,8 @@ private val AppTypography = Typography().run {
         labelSmall = labelSmall.bg(FontWeight.SemiBold).copy(fontSize = 12.sp, letterSpacing = 0.4.sp),
     )
 }
+
+private val Typographies = Lang.entries.associateWith(::appTypography)
 
 /** Big numbers: stopwatch, distance, pace. */
 val NumberStyle = TextStyle(fontFamily = SofiaNumbers, fontWeight = FontWeight.SemiBold, localeList = Bulgarian, fontFeatureSettings = "tnum, lnum")
@@ -198,6 +209,6 @@ fun RitamTheme(mode: ThemeMode = ThemeMode.DARK, content: @Composable () -> Unit
         )
     }
     CompositionLocalProvider(LocalRitam provides colors) {
-        MaterialTheme(colorScheme = scheme, typography = AppTypography, shapes = AppShapes, content = content)
+        MaterialTheme(colorScheme = scheme, typography = Typographies.getValue(I18n.lang), shapes = AppShapes, content = content)
     }
 }

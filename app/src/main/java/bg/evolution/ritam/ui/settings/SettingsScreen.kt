@@ -50,6 +50,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -69,7 +72,12 @@ import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.BuildConfig
 import bg.evolution.ritam.core.Phrases
 import bg.evolution.ritam.core.ThemeMode
-import bg.evolution.ritam.core.VoiceGender
+import bg.evolution.ritam.core.AppLanguage
+import bg.evolution.ritam.core.IntroStyle
+import bg.evolution.ritam.core.VoicePreset
+import bg.evolution.ritam.core.isEnglish
+import bg.evolution.ritam.ui.components.ChoiceRow
+import bg.evolution.ritam.ui.components.VoicePicker
 import bg.evolution.ritam.sensors.HeartRateState
 import bg.evolution.ritam.ui.NavPillSpace
 import bg.evolution.ritam.ui.components.AuroraBackground
@@ -84,9 +92,10 @@ import bg.evolution.ritam.ui.theme.RunAccent
 import bg.evolution.ritam.update.UpdateState
 import bg.evolution.ritam.voice.VoiceState
 import kotlinx.coroutines.launch
+import bg.evolution.ritam.core.tr
 
 @Composable
-fun SettingsScreen(graph: AppGraph, onPair: () -> Unit) {
+fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Unit = {}) {
     val s by graph.settings.flow.collectAsStateWithLifecycle()
     val voice by graph.voice.state.collectAsStateWithLifecycle()
     val hr by graph.heartRate.state.collectAsStateWithLifecycle()
@@ -123,89 +132,88 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit) {
                 .padding(horizontal = 20.dp)
                 .padding(top = 12.dp, bottom = NavPillSpace + 40.dp),
         ) {
-            Text("Настройки", style = MaterialTheme.typography.headlineLarge, color = c.text)
+            Text(tr("Настройки", "Settings"), style = MaterialTheme.typography.headlineLarge, color = c.text)
             Spacer(Modifier.height(16.dp))
 
-            SectionTitle("Глас")
+            SectionTitle(tr("Глас", "Voice"))
             GlassCard(Modifier.fillMaxWidth().animateContentSize()) {
-                SwitchRow("Гласови съобщения", "Време, разстояние, темпо и интервали на глас", s.voiceEnabled) { v -> scope.launch { repo.setVoiceEnabled(v) } }
+                SwitchRow(tr("Гласови съобщения", "Voice announcements"), tr("Време, разстояние, темпо и интервали", "Time, distance, pace and intervals"), s.voiceEnabled) { v -> scope.launch { repo.setVoiceEnabled(v) } }
                 Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Segmented(
-                        listOf("Женски", "Мъжки"),
-                        if (s.voiceGender == VoiceGender.MALE) 1 else 0,
-                        { scope.launch { repo.setVoiceGender(if (it == 1) VoiceGender.MALE else VoiceGender.FEMALE) } },
-                        accent,
-                        Modifier.weight(1f),
+                VoicePicker(
+                    selected = s.voice,
+                    speaking = voice.speakingVoice,
+                    onPick = { v ->
+                        scope.launch { repo.setVoice(v) }
+                        graph.voice.preview(Phrases.TEST, v)
+                    },
+                )
+                if (!isEnglish && s.voice != VoicePreset.MARIA && s.ttsVoice == null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        tr(
+                            "Телефонът има един български глас. Елена, Петър и Георги се получават от него, като се сменят височината и тембърът, затова са малко по-бавни при първото изречение.",
+                            "",
+                        ),
+                        style = MaterialTheme.typography.bodySmall, color = c.muted,
                     )
-                    Spacer(Modifier.width(10.dp))
-                    Box(
-                        Modifier.size(46.dp).clip(CircleShape).background(Brush.linearGradient(listOf(accent.main, accent.deep)))
-                            .clickable { graph.voice.preview(Phrases.TEST) },
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.AutoMirrored.Rounded.VolumeUp, "Изпробвай", tint = Color.White) }
-                }
-                if (s.voiceGender == VoiceGender.MALE && voice.status == VoiceState.Status.READY && !voice.realMaleVoice) {
-                    Spacer(Modifier.height(6.dp))
-                    Text("Българският глас на телефона е женски; мъжкият звучи по-ниско. Ако инсталирате друг двигател с мъжки български глас, той ще се избере сам.", style = MaterialTheme.typography.bodySmall, color = c.muted)
                 }
                 Spacer(Modifier.height(12.dp))
-                SliderRow("Скорост на говора", s.speechRate, 0.6f..1.6f, "%.1f×".format(s.speechRate)) { v -> scope.launch { repo.setSpeechRate(v) } }
-                SliderRow("Тембър", s.pitchAdjust, 0.7f..1.3f, if (s.pitchAdjust < 0.97f) "по-нисък" else if (s.pitchAdjust > 1.03f) "по-висок" else "обичаен") { v -> scope.launch { repo.setPitchAdjust(v) } }
+                SliderRow(tr("Скорост на говора", "Speaking rate"), s.speechRate, 0.6f..1.6f, "%.1f×".format(bg.evolution.ritam.core.I18n.locale, s.speechRate)) { v -> scope.launch { repo.setSpeechRate(v) } }
+                SliderRow(tr("Височина на гласа", "Pitch"), s.pitchAdjust, 0.7f..1.3f, if (s.pitchAdjust < 0.97f) tr("по-ниска", "lower") else if (s.pitchAdjust > 1.03f) tr("по-висока", "higher") else tr("обичайна", "normal")) { v -> scope.launch { repo.setPitchAdjust(v) } }
                 Spacer(Modifier.height(4.dp))
                 VoiceStatusLine(voice) { runCatching { context.startActivity(graph.voice.installDataIntent()) } }
-                LinkRow("Говорен двигател", voice.engines.firstOrNull { it.packageName == voice.engine }?.label ?: if (s.ttsEngine == null) "Автоматично" else s.ttsEngine!!) {
+                LinkRow(tr("Говорен двигател", "Speech engine"), voice.engines.firstOrNull { it.packageName == voice.engine }?.label ?: if (s.ttsEngine == null) tr("Автоматично", "Automatic") else s.ttsEngine!!) {
                     graph.voice.warmUp(); pickEngine = true
                 }
                 if (voice.voices.size > 1) {
-                    LinkRow("Глас", voice.voices.firstOrNull { it.name == (s.ttsVoice ?: voice.voice) }?.label ?: "Автоматично") { pickVoice = true }
+                    LinkRow(tr("Глас", "Voice"), voice.voices.firstOrNull { it.name == (s.ttsVoice ?: voice.voice) }?.label ?: tr("Автоматично", "Automatic")) { pickVoice = true }
                 }
             }
 
             Spacer(Modifier.height(18.dp))
-            SectionTitle("Какво да казва")
+            SectionTitle(tr("Какво да казва", "What the voice says"))
             GlassCard(Modifier.fillMaxWidth()) {
                 val sp = s.speech
                 fun save(n: bg.evolution.ritam.core.SpeechContent) = scope.launch { repo.setSpeech(n) }
-                SwitchRow("Общо време", "„Време от старта: …“", sp.total) { save(sp.copy(total = it)) }
-                SwitchRow("Време на отсечката", "„Последните 500 метра за …“", sp.split) { save(sp.copy(split = it)) }
-                SwitchRow("Средно темпо", "минути на километър", sp.pace) { save(sp.copy(pace = it)) }
-                SwitchRow("Разстояние", "при съобщенията за време", sp.distance) { save(sp.copy(distance = it)) }
-                SwitchRow("Пулс", "когато има свързан пулсомер или часовник", sp.heartRate) { save(sp.copy(heartRate = it)) }
-                SwitchRow("Крачки и каденс", "при бягане и ходене", sp.steps) { save(sp.copy(steps = it)) }
-                SwitchRow("Скокове", "при въже", sp.jumps) { save(sp.copy(jumps = it)) }
+                SwitchRow(tr("Общо време", "Total time"), tr("„Време от старта: …“", "“Time: …”"), sp.total) { save(sp.copy(total = it)) }
+                SwitchRow(tr("Време на отсечката", "Split time"), tr("„Последните 500 метра за …“", "“Last 500 metres in …”"), sp.split) { save(sp.copy(split = it)) }
+                SwitchRow(tr("Средно темпо", "Avg pace"), tr("минути на километър", "minutes per kilometre"), sp.pace) { save(sp.copy(pace = it)) }
+                SwitchRow(tr("Разстояние", "Distance"), tr("при съобщенията за време", "with the time announcements"), sp.distance) { save(sp.copy(distance = it)) }
+                SwitchRow(tr("Пулс", "Heart rate"), tr("когато има свързан пулсомер или часовник", "when a heart rate sensor or watch is connected"), sp.heartRate) { save(sp.copy(heartRate = it)) }
+                SwitchRow(tr("Крачки и каденс", "Steps and cadence"), tr("при бягане и ходене", "when running and walking"), sp.steps) { save(sp.copy(steps = it)) }
+                SwitchRow(tr("Скокове", "Jumps"), tr("при въже", "with the jump rope"), sp.jumps) { save(sp.copy(jumps = it)) }
             }
 
             Spacer(Modifier.height(18.dp))
-            SectionTitle("Тренировка")
+            SectionTitle(tr("Тренировка", "Workout"))
             GlassCard(Modifier.fillMaxWidth()) {
-                Text("Обратно броене преди старт", style = MaterialTheme.typography.bodyLarge, color = c.text)
+                Text(tr("Обратно броене преди старт", "Countdown before the start"), style = MaterialTheme.typography.bodyLarge, color = c.text)
                 Spacer(Modifier.height(8.dp))
-                ChoiceRow(listOf(0, 3, 5, 10), s.countdownSec, { if (it == 0) "Без" else "$it с" }, { v -> scope.launch { repo.setCountdown(v) } }, accent)
+                ChoiceRow(listOf(0, 3, 5, 10), s.countdownSec, { if (it == 0) tr("Без", "None") else tr("$it с", "$it s") }, { v -> scope.launch { repo.setCountdown(v) } }, accent)
                 Spacer(Modifier.height(10.dp))
-                SwitchRow("Звукови сигнали", "Мелодия при старт, смяна на интервал и 3-2-1", s.chimes) { v -> scope.launch { repo.setChimes(v) } }
-                SwitchRow("Вибрация", "При смяна на интервал и обратно броене", s.vibrate) { v -> scope.launch { repo.setVibrate(v) } }
-                SwitchRow("Автоматична пауза", "При бягане: спира часовника, когато спрете (светофар)", s.autoPause) { v -> scope.launch { repo.setAutoPause(v) } }
-                SwitchRow("Екранът да не изгасва", "По време на тренировка (харчи повече батерия)", s.keepScreenOn) { v -> scope.launch { repo.setKeepScreenOn(v) } }
+                SwitchRow(tr("Звукови сигнали", "Sound signals"), tr("Мелодия при старт, смяна на интервал и 3-2-1", "A tune at the start, at interval changes and 3-2-1"), s.chimes) { v -> scope.launch { repo.setChimes(v) } }
+                SwitchRow(tr("Вибрация", "Vibration"), tr("При смяна на интервал и обратно броене", "At interval changes and in the countdown"), s.vibrate) { v -> scope.launch { repo.setVibrate(v) } }
+                SwitchRow(tr("Автоматична пауза", "Auto pause"), tr("При бягане: спира часовника, когато спреш (светофар)", "When running: stops the clock while you stand still (traffic lights)"), s.autoPause) { v -> scope.launch { repo.setAutoPause(v) } }
+                SwitchRow(tr("Екранът да не изгасва", "Keep the screen on"), tr("По време на тренировка (харчи повече батерия)", "During a workout (uses more battery)"), s.keepScreenOn) { v -> scope.launch { repo.setKeepScreenOn(v) } }
                 Spacer(Modifier.height(10.dp))
-                Text("Допуск за цел на темпото", style = MaterialTheme.typography.bodyLarge, color = c.text)
-                Text("Докъде темпото се смята за добро, преди гласът да каже „по-бързо“ или „по-бавно“", style = MaterialTheme.typography.bodySmall, color = c.muted)
+                Text(tr("Допуск на целевото темпо", "Pace target tolerance"), style = MaterialTheme.typography.bodyLarge, color = c.text)
+                Text(tr("Докъде темпото се смята за добро, преди гласът да каже „по-бързо“ или „по-бавно“", "How far off the pace may be before the voice says “speed up” or “slow down”"), style = MaterialTheme.typography.bodySmall, color = c.muted)
                 Spacer(Modifier.height(8.dp))
-                ChoiceRow(listOf(5, 10, 15, 20), s.paceToleranceSec, { "±$it с" }, { v -> scope.launch { repo.setPaceTolerance(v) } }, accent)
+                ChoiceRow(listOf(5, 10, 15, 20), s.paceToleranceSec, { tr("±$it с", "±$it s") }, { v -> scope.launch { repo.setPaceTolerance(v) } }, accent)
             }
 
             Spacer(Modifier.height(18.dp))
-            SectionTitle("Въже")
+            SectionTitle(tr("Въже", "Jump rope"))
             GlassCard(Modifier.fillMaxWidth()) {
-                SwitchRow("Брояч на скокове", "Телефонът в джоба или на лента на ръката", s.jumpCounter) { v -> scope.launch { repo.setJumpCounter(v) } }
+                SwitchRow(tr("Брояч на скокове", "Jump counter"), tr("Телефонът в джоба или на лента на ръката", "Phone in a pocket or on an armband"), s.jumpCounter) { v -> scope.launch { repo.setJumpCounter(v) } }
                 Spacer(Modifier.height(8.dp))
-                Text("Чувствителност", style = MaterialTheme.typography.bodyLarge, color = c.text)
+                Text(tr("Чувствителност", "Sensitivity"), style = MaterialTheme.typography.bodyLarge, color = c.text)
                 Spacer(Modifier.height(8.dp))
-                Segmented(listOf("Ниска", "Средна", "Висока"), s.jumpSensitivity, { v -> scope.launch { repo.setJumpSensitivity(v) } }, accent)
+                Segmented(listOf(tr("Ниска", "Low"), tr("Средна", "Medium"), tr("Висока", "High")), s.jumpSensitivity, { v -> scope.launch { repo.setJumpSensitivity(v) } }, accent)
             }
 
             Spacer(Modifier.height(18.dp))
-            SectionTitle("Часовник и пулсомер")
+            SectionTitle(tr("Часовник и пулсомер", "Watch and heart rate sensor"))
             GlassCard(Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFFFF4D6D).copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
@@ -213,12 +221,12 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit) {
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(s.hrName ?: "Няма свързано устройство", style = MaterialTheme.typography.titleSmall, color = c.text)
+                        Text(s.hrName ?: tr("Няма свързано устройство", "No device connected"), style = MaterialTheme.typography.titleSmall, color = c.text)
                         Text(
                             when {
-                                s.hrAddress == null -> "Пулс на живо от часовник или колан по Bluetooth"
-                                hr.connection == HeartRateState.Connection.CONNECTED -> "Свързан · ${hr.bpm ?: "–"} уд/мин"
-                                else -> "Свързва се сам при старт на тренировка"
+                                s.hrAddress == null -> tr("Пулс на живо от часовник или колан по Bluetooth", "Live heart rate from a watch or chest strap over Bluetooth")
+                                hr.connection == HeartRateState.Connection.CONNECTED -> tr("Свързан", "Connected") + " · ${hr.bpm ?: "–"} " + tr("уд/мин", "bpm")
+                                else -> tr("Свързва се сам при старт на тренировка", "Connects by itself when a workout starts")
                             },
                             style = MaterialTheme.typography.bodySmall, color = c.muted,
                         )
@@ -226,8 +234,8 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit) {
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PillButton(if (s.hrAddress == null) "Свържи" else "Смени", accent, onPair)
-                    if (s.hrAddress != null) PillButton("Забрави", null) {
+                    PillButton(if (s.hrAddress == null) tr("Свържи", "Connect") else tr("Смени", "Change"), accent, onPair)
+                    if (s.hrAddress != null) PillButton(tr("Забрави", "Forget"), null) {
                         graph.heartRate.disconnect()
                         scope.launch { repo.setHrDevice(null, null) }
                     }
@@ -241,13 +249,13 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit) {
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(if (watch.connected) watch.name ?: "Wear OS часовник" else "Wear OS часовник", style = MaterialTheme.typography.titleSmall, color = c.text)
+                        Text(if (watch.connected) watch.name ?: tr("Wear OS часовник", "Wear OS watch") else tr("Wear OS часовник", "Wear OS watch"), style = MaterialTheme.typography.titleSmall, color = c.text)
                         Text(
                             when {
-                                !preview && !graph.wear.available -> "Нужни са услугите на Google Play"
-                                watch.connected && watch.heartRate != null -> "Свързан · пулс ${watch.heartRate} уд/мин"
-                                watch.connected -> "Свързан · Ритъм е на часовника"
-                                else -> "Galaxy Watch, Pixel Watch и др. с инсталиран Ритъм"
+                                !preview && !graph.wear.available -> tr("Нужни са услугите на Google Play", "Google Play services are needed")
+                                watch.connected && watch.heartRate != null -> tr("Свързан · пулс ${watch.heartRate} уд/мин", "Connected · heart rate ${watch.heartRate} bpm")
+                                watch.connected -> tr("Свързан · Ритъм е на часовника", "Connected · Ritam is on the watch")
+                                else -> tr("Galaxy Watch, Pixel Watch и др. с инсталиран Ритъм", "Galaxy Watch, Pixel Watch and others with Ritam installed")
                             },
                             style = MaterialTheme.typography.bodySmall, color = c.muted,
                         )
@@ -255,7 +263,7 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit) {
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Часовникът показва тренировката, управлява я (старт, пауза, обиколка, край) и изпраща пулса си към телефона.",
+                    tr("Часовникът показва тренировката, управлява я (старт, пауза, обиколка, край) и изпраща пулса си към телефона.", "The watch shows the workout, controls it (start, pause, lap, finish) and sends its heart rate to the phone."),
                     style = MaterialTheme.typography.bodySmall, color = c.muted,
                 )
                 if (!preview && Build.VERSION.SDK_INT >= 29 && graph.gps.hasPermission() &&
@@ -263,11 +271,11 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit) {
                 ) {
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        "За старт на бягане от часовника при заключен телефон изберете за местоположение „Разрешаване през цялото време“.",
+                        tr("За да пускаш бягане от часовника при заключен телефон, избери за местоположението „Разрешаване през цялото време“.", "To start a run from the watch while the phone is locked, set location access to “Allow all the time”."),
                         style = MaterialTheme.typography.bodySmall, color = c.muted,
                     )
                     Spacer(Modifier.height(8.dp))
-                    PillButton("Разреши", accent) { askBackgroundLocation.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) }
+                    PillButton(tr("Разреши", "Allow"), accent) { askBackgroundLocation.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) }
                 }
             }
 
@@ -276,61 +284,94 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit) {
             GlassCard(Modifier.fillMaxWidth()) {
                 when (hcAvailability) {
                     HealthConnect.Availability.AVAILABLE -> {
-                        SwitchRow("Записвай тренировките", "Google Fit, Samsung Health и други приложения ще ги виждат", s.healthConnect && hcGranted) { v ->
+                        SwitchRow(tr("Записвай тренировките", "Save workouts"), tr("Google Fit, Samsung Health и други приложения ще ги виждат", "Google Fit, Samsung Health and other apps will see them"), s.healthConnect && hcGranted) { v ->
                             if (v) askHc.launch(hc.permissions) else scope.launch { repo.setHealthConnect(false) }
                         }
                         if (s.healthConnect && hcGranted) {
                             Spacer(Modifier.height(6.dp))
-                            PillButton("Изпрати всички досегашни", accent) {
+                            PillButton(tr("Изпрати всички досегашни", "Send all past workouts"), accent) {
                                 scope.launch {
                                     val n = hc.exportAll()
-                                    Toast.makeText(context, "Изпратени тренировки: $n", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, tr("Изпратени тренировки: $n", "Workouts sent: $n"), Toast.LENGTH_SHORT).show()
                                 }
                             }
                         } else if (s.healthConnect) {
-                            Text("Няма разрешение. Включете отново, за да го дадете.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+                            Text(tr("Няма разрешение. Включи отново, за да го дадеш.", "No permission. Turn it on again to grant it."), style = MaterialTheme.typography.bodySmall, color = c.muted)
                         }
                     }
                     HealthConnect.Availability.NEEDS_INSTALL -> {
-                        Text("Записвайте тренировките в Google Fit, Samsung Health и други. На този телефон е нужно приложението Health Connect.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+                        Text(tr("Записвай тренировките в Google Fit, Samsung Health и други. На този телефон е нужно приложението Health Connect.", "Save your workouts to Google Fit, Samsung Health and more. This phone needs the Health Connect app."), style = MaterialTheme.typography.bodySmall, color = c.muted)
                         Spacer(Modifier.height(10.dp))
-                        PillButton("Инсталирай Health Connect", accent) { runCatching { context.startActivity(hc.installIntent()) } }
+                        PillButton(tr("Инсталирай Health Connect", "Install Health Connect"), accent) { runCatching { context.startActivity(hc.installIntent()) } }
                     }
                     HealthConnect.Availability.UNSUPPORTED -> {
-                        Text("Този телефон не поддържа Health Connect (нужен е Android 9 или по-нов). Маршрутите може да изнасяте като GPX от тренировката.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+                        Text(tr("Този телефон не поддържа Health Connect (нужен е Android 9 или по-нов). Маршрута можеш да изнесеш като GPX от тренировката.", "This phone doesn’t support Health Connect (it needs Android 9 or newer). You can still export routes as GPX from a workout."), style = MaterialTheme.typography.bodySmall, color = c.muted)
                     }
                 }
             }
 
             Spacer(Modifier.height(18.dp))
-            SectionTitle("Профил")
+            SectionTitle(tr("Профил", "Profile"))
             GlassCard(Modifier.fillMaxWidth()) {
-                Text("За калориите и пулсовите зони. Не е задължително.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+                Text(tr("За калориите и пулсовите зони. Не е задължително.", "For calories and heart rate zones. Optional."), style = MaterialTheme.typography.bodySmall, color = c.muted)
                 Spacer(Modifier.height(6.dp))
-                NumberRow("Тегло", if (s.weightKg > 0) "${s.weightKg} кг" else "—", { scope.launch { repo.setProfile((if (s.weightKg == 0) 70 else s.weightKg - 1).coerceAtLeast(0), s.age) } }) {
+                NumberRow(tr("Тегло", "Weight"), if (s.weightKg > 0) tr("${s.weightKg} кг", "${s.weightKg} kg") else "—", { scope.launch { repo.setProfile((if (s.weightKg == 0) 70 else s.weightKg - 1).coerceAtLeast(0), s.age) } }) {
                     scope.launch { repo.setProfile(if (s.weightKg == 0) 70 else (s.weightKg + 1).coerceAtMost(250), s.age) }
                 }
-                NumberRow("Години", if (s.age > 0) "${s.age}" else "—", { scope.launch { repo.setProfile(s.weightKg, (if (s.age == 0) 30 else s.age - 1).coerceAtLeast(0)) } }) {
+                NumberRow(tr("Години", "Age"), if (s.age > 0) "${s.age}" else "—", { scope.launch { repo.setProfile(s.weightKg, (if (s.age == 0) 30 else s.age - 1).coerceAtLeast(0)) } }) {
                     scope.launch { repo.setProfile(s.weightKg, if (s.age == 0) 30 else (s.age + 1).coerceAtMost(100)) }
                 }
-                if (s.age > 0) Text("Максимален пулс ≈ ${s.maxHeartRate} уд/мин", style = MaterialTheme.typography.bodySmall, color = c.muted)
+                if (s.age > 0) Text(tr("Максимален пулс ≈ ${s.maxHeartRate} уд/мин", "Maximum heart rate ≈ ${s.maxHeartRate} bpm"), style = MaterialTheme.typography.bodySmall, color = c.muted)
             }
 
             Spacer(Modifier.height(18.dp))
-            SectionTitle("Външен вид")
+            SectionTitle(tr("Език", "Language"))
             GlassCard(Modifier.fillMaxWidth()) {
-                Segmented(listOf("Система", "Светла", "Тъмна", "Черна"), s.theme.ordinal, { scope.launch { repo.setTheme(ThemeMode.entries[it]) } }, accent)
+                Segmented(
+                    listOf(tr("Система", "System"), "Български", "English"),
+                    s.language.ordinal,
+                    { scope.launch { repo.setLanguage(AppLanguage.entries[it]) } },
+                    accent,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    tr("За екраните и за гласа. „Система“ следва езика на телефона.", "For the screens and the voice. “System” follows your phone’s language."),
+                    style = MaterialTheme.typography.bodySmall, color = c.muted,
+                )
+            }
+
+            Spacer(Modifier.height(18.dp))
+            SectionTitle(tr("Външен вид", "Appearance"))
+            GlassCard(Modifier.fillMaxWidth()) {
+                Segmented(listOf(tr("Система", "System"), tr("Светла", "Light"), tr("Тъмна", "Dark"), tr("Черна", "Black")), s.theme.ordinal, { scope.launch { repo.setTheme(ThemeMode.entries[it]) } }, accent)
+                Spacer(Modifier.height(18.dp))
+                Text(tr("Анимация при отваряне", "Opening animation"), style = MaterialTheme.typography.labelLarge, color = c.muted)
+                Spacer(Modifier.height(10.dp))
+                IntroPreview(s.intro, Modifier.fillMaxWidth().height(230.dp))
+                Spacer(Modifier.height(12.dp))
+                ChoiceRow(IntroStyle.entries, s.intro, { it.title }, { scope.launch { repo.setIntro(it) } }, accent)
+            }
+
+            Spacer(Modifier.height(18.dp))
+            SectionTitle(tr("Въведение", "Introduction"))
+            GlassCard(Modifier.fillMaxWidth()) {
+                Text(
+                    tr("Първите стъпки: какво може приложението и обиколка на основния екран.", "The first steps: what the app can do and a tour of the main screen."),
+                    style = MaterialTheme.typography.bodySmall, color = c.muted,
+                )
+                Spacer(Modifier.height(10.dp))
+                PillButton(tr("Покажи въведението отново", "Show the introduction again"), accent, onReplayIntro)
             }
 
             if (!preview) {
                 val pm = context.getSystemService(PowerManager::class.java)
                 if (pm != null && !pm.isIgnoringBatteryOptimizations(context.packageName)) {
                     Spacer(Modifier.height(18.dp))
-                    SectionTitle("Батерия")
+                    SectionTitle(tr("Батерия", "Battery"))
                     GlassCard(Modifier.fillMaxWidth()) {
-                        Text("Някои телефони спират приложенията при заключен екран. Разрешете работа без ограничение, за да не изпускате съобщения.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+                        Text(tr("Някои телефони спират приложенията при заключен екран. Разреши работа без ограничение, за да не изпускаш съобщения.", "Some phones stop apps while the screen is locked. Allow unrestricted battery use so you don’t miss announcements."), style = MaterialTheme.typography.bodySmall, color = c.muted)
                         Spacer(Modifier.height(10.dp))
-                        PillButton("Без ограничение", accent) {
+                        PillButton(tr("Без ограничение", "Unrestricted"), accent) {
                             runCatching { context.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))) }
                         }
                     }
@@ -338,36 +379,36 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit) {
             }
 
             Spacer(Modifier.height(18.dp))
-            SectionTitle("Приложение")
+            SectionTitle(tr("Приложение", "App"))
             GlassCard(Modifier.fillMaxWidth()) {
-                Text("Ритъм ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleSmall, color = c.text)
+                Text(tr("Ритъм ${BuildConfig.VERSION_NAME}", "Ritam ${BuildConfig.VERSION_NAME}"), style = MaterialTheme.typography.titleSmall, color = c.text)
                 Text(
                     when (update) {
-                        UpdateState.Checking -> "Проверка за нова версия…"
-                        UpdateState.UpToDate -> "Имате последната версия."
-                        is UpdateState.Downloading -> "Изтегля се нова версия…"
-                        is UpdateState.ReadyToInstall -> "Нова версия е готова за инсталиране."
-                        is UpdateState.Failed -> "Няма връзка с GitHub или още няма публикувана версия."
-                        else -> "Новите версии идват от GitHub и се инсталират с едно докосване."
+                        UpdateState.Checking -> tr("Проверка за нова версия…", "Checking for a new version…")
+                        UpdateState.UpToDate -> tr("Имаш последната версия.", "You have the latest version.")
+                        is UpdateState.Downloading -> tr("Изтегля се нова версия…", "Downloading a new version…")
+                        is UpdateState.ReadyToInstall -> tr("Нова версия е готова за инсталиране.", "A new version is ready to install.")
+                        is UpdateState.Failed -> tr("Няма връзка с GitHub или още няма публикувана версия.", "Can’t reach GitHub, or no version has been published yet.")
+                        else -> tr("Новите версии идват от GitHub и се инсталират с едно докосване.", "New versions come from GitHub and install with one tap.")
                     },
                     style = MaterialTheme.typography.bodySmall, color = c.muted,
                 )
                 Spacer(Modifier.height(10.dp))
-                SwitchRow("Автоматично обновяване", "Проверка при отваряне", s.autoUpdate) { v -> scope.launch { repo.setAutoUpdate(v) } }
+                SwitchRow(tr("Автоматично обновяване", "Automatic updates"), tr("Проверка при отваряне", "Check when the app opens"), s.autoUpdate) { v -> scope.launch { repo.setAutoUpdate(v) } }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (update is UpdateState.ReadyToInstall) PillButton("Инсталирай", accent) { graph.updates.install() }
-                    else PillButton("Провери сега", accent) { graph.updates.checkNow() }
+                    if (update is UpdateState.ReadyToInstall) PillButton(tr("Инсталирай", "Install"), accent) { graph.updates.install() }
+                    else PillButton(tr("Провери сега", "Check now"), accent) { graph.updates.checkNow() }
                 }
                 Spacer(Modifier.height(10.dp))
-                Text("Шрифт: Sofia Sans (SIL Open Font License).", style = MaterialTheme.typography.bodySmall, color = c.faint)
+                Text(tr("Шрифт: Sofia Sans (SIL Open Font License).", "Font: Sofia Sans (SIL Open Font License)."), style = MaterialTheme.typography.bodySmall, color = c.faint)
             }
         }
     }
 
     if (pickEngine) {
         ChoiceDialog(
-            title = "Говорен двигател",
-            options = listOf<Pair<String?, String>>(null to "Автоматично (с български)") + voice.engines.map { it.packageName to it.label },
+            title = tr("Говорен двигател", "Speech engine"),
+            options = listOf<Pair<String?, String>>(null to tr("Автоматично (с български)", "Automatic")) + voice.engines.map { it.packageName to it.label },
             selected = s.ttsEngine,
             onPick = { scope.launch { repo.setTtsEngine(it) } },
             onDismiss = { pickEngine = false },
@@ -375,8 +416,8 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit) {
     }
     if (pickVoice) {
         ChoiceDialog(
-            title = "Глас",
-            options = listOf<Pair<String?, String>>(null to "Автоматично") + voice.voices.map { it.name to it.label },
+            title = tr("Глас", "Voice"),
+            options = listOf<Pair<String?, String>>(null to tr("Автоматично", "Automatic")) + voice.voices.map { it.name to it.label },
             selected = s.ttsVoice,
             onPick = { scope.launch { repo.setTtsVoice(it) }; graph.voice.preview(Phrases.TEST) },
             onDismiss = { pickVoice = false },
@@ -388,18 +429,18 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit) {
 private fun VoiceStatusLine(voice: VoiceState, onInstall: () -> Unit) {
     val c = LocalRitam.current
     val (text, color) = when (voice.status) {
-        VoiceState.Status.READY -> "Българският глас е готов" to Color(0xFF34D399)
-        VoiceState.Status.LOADING -> "Зареждане на гласа…" to c.muted
-        VoiceState.Status.NO_BULGARIAN -> "Няма изтеглен български глас — докоснете, за да го изтеглите" to Color(0xFFFBBF24)
-        VoiceState.Status.NO_ENGINE -> "Няма говорен двигател — инсталирайте „Говорни услуги на Google“" to Color(0xFFF87171)
-        VoiceState.Status.IDLE -> "Гласът се зарежда при първото съобщение" to c.muted
+        VoiceState.Status.READY -> tr("Гласът е готов", "The voice is ready") to Color(0xFF34D399)
+        VoiceState.Status.LOADING -> tr("Зареждане на гласа…", "Loading the voice…") to c.muted
+        VoiceState.Status.NO_LANGUAGE -> tr("Няма изтеглен български глас — докосни, за да го изтеглиш", "No English voice is downloaded — tap to download one") to Color(0xFFFBBF24)
+        VoiceState.Status.NO_ENGINE -> tr("Няма говорен двигател — инсталирай „Говорни услуги на Google“", "No speech engine — install “Speech Services by Google”") to Color(0xFFF87171)
+        VoiceState.Status.IDLE -> tr("Гласът се зарежда при първото съобщение", "The voice loads with the first announcement") to c.muted
     }
     Text(
         text,
         style = MaterialTheme.typography.bodySmall,
         color = color,
         modifier = Modifier.padding(vertical = 6.dp).then(
-            if (voice.status == VoiceState.Status.NO_BULGARIAN || voice.status == VoiceState.Status.NO_ENGINE) Modifier.clickable(onClick = onInstall) else Modifier,
+            if (voice.status == VoiceState.Status.NO_LANGUAGE || voice.status == VoiceState.Status.NO_ENGINE) Modifier.clickable(onClick = onInstall) else Modifier,
         ),
     )
 }
@@ -504,6 +545,31 @@ private fun ChoiceDialog(title: String, options: List<Pair<String?, String>>, se
                 }
             }
         },
-        confirmButton = { TextButton(onDismiss) { Text("Затвори") } },
+        confirmButton = { TextButton(onDismiss) { Text(tr("Затвори", "Close")) } },
     )
+}
+
+/** The chosen opening animation, playing over and over in a small phone-shaped window. */
+@Composable
+private fun IntroPreview(style: IntroStyle, modifier: Modifier) {
+    val context = LocalContext.current
+    val painter = remember { bg.evolution.ritam.ui.brand.IntroPainter(context) }
+    painter.wordmark = bg.evolution.ritam.core.trPlain("Ритъм", "Ritam")
+    // Its own clock, from the frames, starting over when the style changes.
+    var elapsed by remember(style) { androidx.compose.runtime.mutableLongStateOf(0L) }
+    LaunchedEffect(style) {
+        val start = androidx.compose.runtime.withFrameMillis { it }
+        while (true) androidx.compose.runtime.withFrameMillis { elapsed = it - start }
+    }
+    val shape = RoundedCornerShape(22.dp)
+    Box(modifier.clip(shape).background(Color(0xFF0B0C10)).border(1.dp, Color.White.copy(alpha = 0.08f), shape), contentAlignment = Alignment.Center) {
+        if (style == IntroStyle.NONE) {
+            bg.evolution.ritam.ui.onboarding.BeatingLogo(90.dp, active = false)
+        } else {
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                val ms = (elapsed % (style.durationMs + 700)).coerceAtMost(style.exitAtMs + 150)
+                drawIntoCanvas { painter.draw(it.nativeCanvas, size.width, size.height, style, ms, logoSize = size.height * 0.36f) }
+            }
+        }
+    }
 }

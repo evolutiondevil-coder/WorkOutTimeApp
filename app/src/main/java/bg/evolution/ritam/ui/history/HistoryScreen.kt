@@ -67,6 +67,7 @@ import bg.evolution.ritam.ui.theme.RopeAccent
 import bg.evolution.ritam.ui.theme.RunAccent
 import bg.evolution.ritam.ui.theme.accentOf
 import java.time.LocalDate
+import bg.evolution.ritam.core.tr
 
 @Composable
 fun HistoryScreen(graph: AppGraph, onOpen: (Long) -> Unit) {
@@ -87,7 +88,7 @@ fun HistoryContent(workouts: List<WorkoutEntity>, fastestKm: SplitEntity?, onOpe
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = NavPillSpace + 40.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item { Text("Дневник", style = MaterialTheme.typography.headlineLarge, color = c.text, modifier = Modifier.padding(bottom = 6.dp)) }
+            item { Text(tr("Дневник", "Journal"), style = MaterialTheme.typography.headlineLarge, color = c.text, modifier = Modifier.padding(bottom = 6.dp)) }
             item { WeekCard(stats) }
             if (workouts.isNotEmpty()) item { Records(stats, fastestKm) }
             if (workouts.isEmpty()) item { Empty() }
@@ -99,7 +100,7 @@ fun HistoryContent(workouts: List<WorkoutEntity>, fastestKm: SplitEntity?, onOpe
     }
 }
 
-private val DayLetters = listOf("П", "В", "С", "Ч", "П", "С", "Н")
+private val DayLetters: List<String> get() = if (bg.evolution.ritam.core.isEnglish) listOf("M", "T", "W", "T", "F", "S", "S") else listOf("П", "В", "С", "Ч", "П", "С", "Н")
 
 @Composable
 private fun WeekCard(stats: Stats) {
@@ -107,12 +108,12 @@ private fun WeekCard(stats: Stats) {
     val max = (stats.weekMinutes.maxOrNull() ?: 0).coerceAtLeast(30)
     val today = LocalDate.now().dayOfWeek.value - 1
     GlassCard(Modifier.fillMaxWidth()) {
-        Text("Тази седмица", style = MaterialTheme.typography.titleMedium, color = c.text)
+        Text(tr("Тази седмица", "This week"), style = MaterialTheme.typography.titleMedium, color = c.text)
         Spacer(Modifier.height(4.dp))
         Row {
-            Summary("${stats.weekCount}", "тренировки", Modifier.weight(1f))
-            Summary(Fmt.km(stats.weekDistanceM, 1), "км", Modifier.weight(1f))
-            Summary("${stats.weekActiveMs / 60_000}", "минути", Modifier.weight(1f))
+            Summary("${stats.weekCount}", tr("тренировки", "workouts"), Modifier.weight(1f))
+            Summary(Fmt.km(stats.weekDistanceM, 1), tr("км", "km"), Modifier.weight(1f))
+            Summary("${stats.weekActiveMs / 60_000}", tr("минути", "minutes"), Modifier.weight(1f))
         }
         Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth().height(120.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
@@ -151,14 +152,14 @@ private fun Summary(value: String, label: String, modifier: Modifier) {
 @Composable
 private fun Records(stats: Stats, fastestKm: SplitEntity?) {
     val items = buildList {
-        fastestKm?.let { add(Record(Icons.Rounded.Bolt, "Най-бърз км", Fmt.clock(it.durationMs), Color(0xFF34D399))) }
-        if (stats.longestRunM > 0) add(Record(Icons.Rounded.Route, "Най-дълго бягане", Fmt.km(stats.longestRunM) + " км", RunAccent.main))
-        if (stats.mostJumps > 0) add(Record(Icons.Rounded.EmojiEvents, "Най-много скокове", Fmt.int(stats.mostJumps), RopeAccent.main))
-        add(Record(Icons.Rounded.Timer, "Най-дълга тренировка", Fmt.clock(stats.longestMs), Color(0xFF38BDF8)))
-        add(Record(Icons.Rounded.LocalFireDepartment, "Поредни дни", "${stats.streakDays}", Color(0xFFFF8A2A)))
+        fastestKm?.let { add(Record(Icons.Rounded.Bolt, tr("Най-бърз км", "Fastest km"), Fmt.clock(it.durationMs), Color(0xFF34D399))) }
+        if (stats.longestRunM > 0) add(Record(Icons.Rounded.Route, tr("Най-дълго бягане", "Longest run"), Fmt.km(stats.longestRunM) + tr(" км", " km"), RunAccent.main))
+        if (stats.mostJumps > 0) add(Record(Icons.Rounded.EmojiEvents, tr("Най-много скокове", "Most jumps"), Fmt.int(stats.mostJumps), RopeAccent.main))
+        add(Record(Icons.Rounded.Timer, tr("Най-дълга тренировка", "Longest workout"), Fmt.clock(stats.longestMs), Color(0xFF38BDF8)))
+        add(Record(Icons.Rounded.LocalFireDepartment, tr("Поредни дни", "Day streak"), "${stats.streakDays}", Color(0xFFFF8A2A)))
     }
     Column {
-        SectionTitle("Лични рекорди", Modifier.padding(top = 10.dp))
+        SectionTitle(tr("Лични рекорди", "Personal bests"), Modifier.padding(top = 10.dp))
         Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items.forEach { r -> RecordCard(r) }
         }
@@ -192,7 +193,7 @@ private fun WorkoutRow(w: WorkoutEntity, onClick: () -> Unit) {
             ActivityBadge(w.activity, accent, size = 46.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(w.program ?: w.activity.title, style = MaterialTheme.typography.titleMedium, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(w.program?.let(bg.evolution.ritam.core.IntervalProgram::displayName) ?: w.activity.title, style = MaterialTheme.typography.titleMedium, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("${Fmt.dayShort(w.startedAt)} · ${Fmt.time(w.startedAt)}", style = MaterialTheme.typography.bodySmall, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.width(10.dp))
@@ -205,15 +206,15 @@ private fun WorkoutRow(w: WorkoutEntity, onClick: () -> Unit) {
 }
 
 private fun mainValue(w: WorkoutEntity): String = when {
-    w.activity.usesGps && w.distanceM >= 10 -> Fmt.km(w.distanceM) + " км"
-    w.jumps > 0 -> Fmt.int(w.jumps) + " скока"
+    w.activity.usesGps && w.distanceM >= 10 -> Fmt.km(w.distanceM) + tr(" км", " km")
+    w.jumps > 0 -> Fmt.int(w.jumps) + tr(" скока", " jumps")
     else -> Fmt.clock(w.activeMs)
 }
 
 private fun secondValue(w: WorkoutEntity): String = when {
-    w.activity.usesGps && w.distanceM >= 50 -> Fmt.clock(w.activeMs) + " · " + Fmt.pace((w.activeMs / 1000.0) / w.distanceM * 1000) + " /км"
+    w.activity.usesGps && w.distanceM >= 50 -> Fmt.clock(w.activeMs) + " · " + Fmt.pace((w.activeMs / 1000.0) / w.distanceM * 1000) + tr(" /км", " /km")
     w.jumps > 0 -> Fmt.clock(w.activeMs)
-    w.rounds > 0 -> "${w.roundsDone} от ${w.rounds} кръга"
+    w.rounds > 0 -> tr("${w.roundsDone} от ${w.rounds} кръга", "${w.roundsDone} of ${w.rounds} rounds")
     else -> w.activity.title
 }
 
@@ -225,8 +226,8 @@ private fun Empty() {
             ActivityType.entries.forEach { ActivityBadge(it, accentOf(it), size = 46.dp) }
         }
         Spacer(Modifier.height(16.dp))
-        Text("Още нямаш тренировки", style = MaterialTheme.typography.titleMedium, color = c.text)
-        Text("Всяка завършена тренировка се запазва тук с времето, разстоянието, отсечките и маршрута.", style = MaterialTheme.typography.bodyMedium, color = c.muted)
+        Text(tr("Още нямаш тренировки", "No workouts yet"), style = MaterialTheme.typography.titleMedium, color = c.text)
+        Text(tr("Всяка завършена тренировка се запазва тук с времето, разстоянието, отсечките и маршрута.", "Every finished workout is saved here with its time, distance, splits and route."), style = MaterialTheme.typography.bodyMedium, color = c.muted)
     }
 }
 

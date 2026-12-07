@@ -14,6 +14,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -27,7 +28,9 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +43,14 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
+import bg.evolution.ritam.core.I18n
+import bg.evolution.ritam.core.IntroStyle
+import bg.evolution.ritam.ui.brand.LaunchIntro
+import bg.evolution.ritam.ui.onboarding.LocalTour
+import bg.evolution.ritam.ui.onboarding.TourOverlay
+import bg.evolution.ritam.ui.onboarding.TourState
+import bg.evolution.ritam.ui.onboarding.WelcomeScreen
+import kotlinx.coroutines.launch
 import bg.evolution.ritam.sensors.GpsState
 import bg.evolution.ritam.ui.history.HistoryScreen
 import bg.evolution.ritam.ui.history.WorkoutDetailScreen
@@ -77,16 +88,26 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         val graph = AppGraph.get(this)
+        // The phone's language may have changed while the app was away (when set to automatic).
+        I18n.lang = I18n.resolve(graph.settings.current.language)
         graph.updates.checkOnStart()
         if (savedInstanceState == null) readStart(intent)
+        // The launch animation plays when the app is opened, not after a rotation or from the watch.
+        val playIntro = savedInstanceState == null && startRequest.value == null && !graph.workout.inProgress
         setContent {
             val settings by graph.settings.flow.collectAsStateWithLifecycle()
-            val dark = isDarkTheme(settings.theme)
+            var introDone by rememberSaveable { mutableStateOf(!playIntro || settings.intro == IntroStyle.NONE) }
+            val dark = isDarkTheme(settings.theme) || !introDone
             LaunchedEffect(dark) {
                 val style = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                 enableEdgeToEdge(style, style)
             }
-            RitamTheme(settings.theme) { RitamRoot(graph, startRequest.value) { startRequest.value = null } }
+            RitamTheme(settings.theme) {
+                Box(Modifier.fillMaxSize()) {
+                    RitamRoot(graph, startRequest.value, onStartHandled = { startRequest.value = null }, introPlaying = !introDone)
+                    if (!introDone) LaunchIntro(settings.intro, onFinished = { introDone = true })
+                }
+            }
         }
     }
 
@@ -104,10 +125,15 @@ sealed interface Overlay {
 }
 
 @Composable
-fun RitamRoot(graph: AppGraph, startRequest: ActivityType? = null, onStartHandled: () -> Unit = {}) {
+fun RitamRoot(graph: AppGraph, startRequest: ActivityType? = null, onStartHandled: () -> Unit = {}, introPlaying: Boolean = false) {
     val context = LocalContext.current
     val live by graph.workout.state.collectAsStateWithLifecycle()
+    val settings by graph.settings.flow.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
+    val tour = remember { TourState() }
+    // First run: the welcome pages, then the tour of the home screen.
+    var welcomeSeen by rememberSaveable { mutableStateOf(false) }
     val stack = remember { mutableStateListOf<Overlay>() }
     var pendingStart by remember { mutableStateOf<ActivityType?>(null) }
 
@@ -157,6 +183,13 @@ fun RitamRoot(graph: AppGraph, startRequest: ActivityType? = null, onStartHandle
 
     BackHandler(enabled = stack.isNotEmpty() && !live.isLive) { stack.removeAt(stack.lastIndex) }
 
+    val onboarding = !settings.onboardingDone && route == "tabs"
+    val showWelcome = onboarding && !welcomeSeen
+    val showTour = onboarding && welcomeSeen && !introPlaying
+    LaunchedEffect(showTour) { if (showTour) tab = Tab.HOME }
+
+    CompositionLocalProvider(LocalTour provides tour) {
+    Box(Modifier.fillMaxSize()) {
     AnimatedContent(
         targetState = route,
         transitionSpec = {
@@ -189,9 +222,24 @@ fun RitamRoot(graph: AppGraph, startRequest: ActivityType? = null, onStartHandle
                     onTab = { tab = it },
                     home = { HomeScreen(graph, onStart = ::start, onOpenWorkout = { stack += Overlay.Detail(it) }) },
                     history = { HistoryScreen(graph, onOpen = { stack += Overlay.Detail(it) }) },
-                    settings = { SettingsScreen(graph, onPair = { stack += Overlay.Pairing }) },
+                    settings = {
+                        SettingsScreen(graph, onPair = { stack += Overlay.Pairing }, onReplayIntro = {
+                            welcomeSeen = false
+                            tab = Tab.HOME
+                            scope.launch { graph.settings.setOnboardingDone(false) }
+                        })
+                    },
                 )
             }
         }
+    }
+
+    AnimatedVisibility(showWelcome, enter = fadeIn(tween(400)), exit = fadeOut(tween(450)) + scaleOut(tween(450), targetScale = 1.04f)) {
+        WelcomeScreen(graph, onDone = { welcomeSeen = true })
+    }
+    if (showTour) {
+        TourOverlay(tour, onFinish = { scope.launch { graph.settings.setOnboardingDone(true) } })
+    }
+    }
     }
 }

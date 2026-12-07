@@ -9,8 +9,10 @@ import kotlin.math.roundToInt
 
 val BG: Locale = Locale.forLanguageTag("bg-BG")
 
-/** Numbers and times as shown on screen (Bulgarian decimal comma). */
+/** Numbers and times as shown on screen, in the app's language (Bulgarian has a decimal comma). */
 object Fmt {
+    private val loc: Locale get() = I18n.locale
+
     /** "4:05", "12:34", "1:02:03". */
     fun clock(ms: Long): String {
         val total = (ms.coerceAtLeast(0) / 1000)
@@ -28,11 +30,17 @@ object Fmt {
 
     /** "2,35" kilometres. */
     fun km(meters: Double, decimals: Int = 2): String =
-        String.format(BG, "%.${decimals}f", meters / 1000.0)
+        String.format(loc, "%.${decimals}f", meters / 1000.0)
 
     /** "850 м" below a kilometre, otherwise "2,35 км". */
     fun distance(meters: Double): String =
-        if (meters < 1000) "${meters.roundToInt()} м" else "${km(meters)} км"
+        if (meters < 1000) "${meters.roundToInt()} $unitM" else "${km(meters)} $unitKm"
+
+    val unitM: String get() = tr("м", "m")
+    val unitKm: String get() = tr("км", "km")
+    val unitKmh: String get() = tr("км/ч", "km/h")
+    val unitPace: String get() = tr("мин/км", "min/km")
+    val unitMin: String get() = tr("мин", "min")
 
     /** Pace in min:sec per kilometre, "5:12"; "–:––" when unknown. */
     fun pace(secPerKm: Double?): String {
@@ -43,7 +51,7 @@ object Fmt {
 
     /** Speed in km/h, "11,4". */
     fun speedKmh(secPerKm: Double?): String =
-        if (secPerKm == null || secPerKm <= 0) "–" else String.format(BG, "%.1f", 3600.0 / secPerKm)
+        if (secPerKm == null || secPerKm <= 0) "–" else String.format(loc, "%.1f", 3600.0 / secPerKm)
 
     /** A compact duration for lists: "45 мин", "1 ч 05 мин", "38 с". */
     fun durationShort(ms: Long): String {
@@ -51,29 +59,37 @@ object Fmt {
         val h = total / 3600
         val m = (total % 3600) / 60
         return when {
-            h > 0 -> "%d ч %02d мин".format(h, m)
-            m > 0 -> "$m мин"
-            else -> "$total с"
+            h > 0 -> tr("%d ч %02d мин", "%d h %02d min").format(h, m)
+            m > 0 -> "$m " + tr("мин", "min")
+            else -> "$total " + tr("с", "s")
         }
     }
 
-    /** "1 234" with a thin space as the thousands separator. */
-    fun int(n: Int): String = String.format(BG, "%,d", n).replace(' ', ' ').replace(' ', ' ')
+    /** "1 234" with a narrow space as the thousands separator ("1,234" in English). */
+    fun int(n: Int): String =
+        if (isEnglish) String.format(Locale.UK, "%,d", n) else String.format(BG, "%,d", n).replace('\u00A0', '\u202F').replace(' ', '\u202F')
 
-    private val dayFormat = DateTimeFormatter.ofPattern("EEEE, d MMMM", BG)
-    private val dayYearFormat = DateTimeFormatter.ofPattern("d MMMM yyyy", BG)
-    private val shortDayFormat = DateTimeFormatter.ofPattern("EEE, d MMM", BG)
-    private val shortDayYearFormat = DateTimeFormatter.ofPattern("d MMM yyyy", BG)
-    private val timeFormat = DateTimeFormatter.ofPattern("HH:mm", BG)
-    private val monthFormat = DateTimeFormatter.ofPattern("LLLL yyyy", BG)
+    private class Formats(locale: Locale) {
+        val day: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE, d MMMM", locale)
+        val dayYear: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMMM yyyy", locale)
+        val shortDay: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, d MMM", locale)
+        val shortDayYear: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", locale)
+        val time: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", locale)
+        val month: DateTimeFormatter = DateTimeFormatter.ofPattern("LLLL yyyy", locale)
+    }
+
+    private val formats = Lang.entries.associateWith { Formats(it.locale) }
+    private val f: Formats get() = formats.getValue(I18n.lang)
+    private val todayText: String get() = tr("Днес", "Today")
+    private val yesterdayText: String get() = tr("Вчера", "Yesterday")
 
     fun day(epochMs: Long, zone: ZoneId = ZoneId.systemDefault()): String {
         val date = Instant.ofEpochMilli(epochMs).atZone(zone).toLocalDate()
         val today = LocalDate.now(zone)
         return when (date) {
-            today -> "Днес"
-            today.minusDays(1) -> "Вчера"
-            else -> if (date.year == today.year) dayFormat.format(date).capitalizeFirst() else dayYearFormat.format(date)
+            today -> todayText
+            today.minusDays(1) -> yesterdayText
+            else -> if (date.year == today.year) f.day.format(date).capitalizeFirst() else f.dayYear.format(date)
         }
     }
 
@@ -82,31 +98,33 @@ object Fmt {
         val date = Instant.ofEpochMilli(epochMs).atZone(zone).toLocalDate()
         val today = LocalDate.now(zone)
         return when (date) {
-            today -> "Днес"
-            today.minusDays(1) -> "Вчера"
-            else -> if (date.year == today.year) shortDayFormat.format(date).capitalizeFirst() else shortDayYearFormat.format(date)
+            today -> todayText
+            today.minusDays(1) -> yesterdayText
+            else -> if (date.year == today.year) f.shortDay.format(date).capitalizeFirst() else f.shortDayYear.format(date)
         }
     }
 
     fun time(epochMs: Long, zone: ZoneId = ZoneId.systemDefault()): String =
-        timeFormat.format(Instant.ofEpochMilli(epochMs).atZone(zone))
+        f.time.format(Instant.ofEpochMilli(epochMs).atZone(zone))
 
     fun month(epochMs: Long, zone: ZoneId = ZoneId.systemDefault()): String =
-        monthFormat.format(Instant.ofEpochMilli(epochMs).atZone(zone)).capitalizeFirst()
+        f.month.format(Instant.ofEpochMilli(epochMs).atZone(zone)).capitalizeFirst()
 
     /** Label of a "tell me every …" time choice. */
     fun timeStep(sec: Int): String = when {
-        sec == 0 -> "Изкл."
-        sec < 60 -> "$sec с"
-        sec % 60 == 0 -> "${sec / 60} мин"
+        sec == 0 -> off
+        sec < 60 -> "$sec " + tr("с", "s")
+        sec % 60 == 0 -> "${sec / 60} " + tr("мин", "min")
         else -> "%d:%02d".format(sec / 60, sec % 60)
     }
 
     fun distanceStep(m: Int): String = when {
-        m == 0 -> "Изкл."
-        m < 1000 -> "$m м"
-        else -> "${m / 1000} км"
+        m == 0 -> off
+        m < 1000 -> "$m $unitM"
+        else -> "${m / 1000} $unitKm"
     }
 
-    fun jumpStep(n: Int): String = if (n == 0) "Изкл." else "$n"
+    fun jumpStep(n: Int): String = if (n == 0) off else "$n"
+
+    private val off: String get() = tr("Изкл.", "Off")
 }

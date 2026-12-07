@@ -7,12 +7,19 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
+import bg.evolution.ritam.core.AppLanguage
+import bg.evolution.ritam.core.I18n
+import bg.evolution.ritam.core.Lang
 import bg.evolution.ritam.core.AnnounceSettings
 import bg.evolution.ritam.core.PaceZone
 import bg.evolution.ritam.core.IntervalProgram
@@ -28,6 +35,10 @@ import bg.evolution.ritam.sensors.RoutePoint
 import bg.evolution.ritam.ui.history.HistoryScreen
 import bg.evolution.ritam.ui.history.WorkoutDetailContent
 import bg.evolution.ritam.ui.home.HomeScreen
+import bg.evolution.ritam.ui.onboarding.LocalTour
+import bg.evolution.ritam.ui.onboarding.TourOverlay
+import bg.evolution.ritam.ui.onboarding.TourState
+import bg.evolution.ritam.ui.onboarding.WelcomeScreen
 import bg.evolution.ritam.ui.settings.SettingsScreen
 import bg.evolution.ritam.ui.theme.RitamTheme
 import bg.evolution.ritam.ui.workout.WorkoutActions
@@ -36,6 +47,7 @@ import bg.evolution.ritam.workout.LiveWorkout
 import bg.evolution.ritam.workout.WorkoutStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -68,14 +80,30 @@ class ScreenshotTest {
         graph.settings.resetAll()
         graph.settings.dismissBatteryTip()
         withContext { graph.database.clearAllTables() }
+        I18n.lang = Lang.BG
+    }
+
+    @After
+    fun bulgarianAgain() {
+        runBlocking { graph.settings.setLanguage(AppLanguage.AUTO) }
+        I18n.lang = Lang.BG
+    }
+
+    private fun english() {
+        runBlocking { graph.settings.setLanguage(AppLanguage.EN) }
+        I18n.lang = Lang.EN
     }
 
     private fun <T> withContext(block: suspend () -> T): T = runBlocking(Dispatchers.IO) { block() }
 
-    private fun shot(name: String, theme: ThemeMode = ThemeMode.DARK, advanceMs: Long = 1_500, content: @Composable () -> Unit) {
+    private fun shot(name: String, theme: ThemeMode = ThemeMode.DARK, advanceMs: Long = 1_500, scrollToEnd: Boolean = false, content: @Composable () -> Unit) {
         compose.mainClock.autoAdvance = false
         compose.setContent { RitamTheme(theme) { Box(Modifier.fillMaxSize()) { content() } } }
         compose.mainClock.advanceTimeBy(advanceMs)
+        if (scrollToEnd) repeat(4) {
+            compose.onRoot().performTouchInput { swipeUp(startY = bottom * 0.6f, endY = top + 10f, durationMillis = 120) }
+            compose.mainClock.advanceTimeBy(1_500)
+        }
         val root = compose.activity.window.decorView
         val bmp = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
         root.draw(Canvas(bmp))
@@ -228,11 +256,11 @@ class ScreenshotTest {
 
     @Test fun historyEmpty() { shot("12-history-empty", ThemeMode.LIGHT) { HistoryScreen(graph) {} } }
 
-    @Test fun settings() { shot("13-settings") { SettingsScreen(graph) {} } }
+    @Test fun settings() { shot("13-settings") { SettingsScreen(graph, onPair = {}) } }
 
     // Whole pages, to review everything below the fold too.
-    @Test @Config(qualifiers = "bg-w411dp-h3000dp-xxhdpi")
-    fun settingsFull() { shot("15-settings-full") { SettingsScreen(graph) {} } }
+    @Test @Config(qualifiers = "bg-w411dp-h4200dp-xxhdpi")
+    fun settingsFull() { shot("15-settings-full") { SettingsScreen(graph, onPair = {}) } }
 
     @Test @Config(qualifiers = "bg-w411dp-h1900dp-xxhdpi")
     fun homeRunFull() {
@@ -240,5 +268,86 @@ class ScreenshotTest {
         shot("16-home-run-full") { HomeScreen(graph, {}, {}) }
     }
 
+    /** The end of the home screen: the last card must clear the start button and the navigation. */
+    @Test fun homeRunEnd() {
+        seed()
+        shot("17-home-run-end", scrollToEnd = true) { Tabs(Tab.HOME, {}, { HomeScreen(graph, {}, {}) }, {}, {}) }
+    }
+
+    @Test @Config(qualifiers = NARROW)
+    fun homeRopeEndNarrow() {
+        runBlocking { graph.settings.setLastActivity(ActivityType.ROPE) }
+        shot("17-home-rope-end-narrow", scrollToEnd = true) { Tabs(Tab.HOME, {}, { HomeScreen(graph, {}, {}) }, {}, {}) }
+    }
+
     @Test fun tabsBar() { seed(); shot("14-tabs") { Tabs(Tab.HOME, {}, { HomeScreen(graph, {}, {}) }, {}, {}) } }
+
+    // ---- the first-run guide ------------------------------------------------------------------
+
+    @Test fun welcome1() { shot("20-welcome-1", advanceMs = 2_500) { WelcomeScreen(graph, {}, startPage = 0) } }
+    @Test fun welcome2() { shot("20-welcome-2", advanceMs = 2_500) { WelcomeScreen(graph, {}, startPage = 1) } }
+    @Test fun welcome3() { shot("20-welcome-3", advanceMs = 2_500) { WelcomeScreen(graph, {}, startPage = 2) } }
+    @Test fun welcome4() { shot("20-welcome-4", advanceMs = 2_500) { WelcomeScreen(graph, {}, startPage = 3) } }
+
+    @Test @Config(qualifiers = NARROW)
+    fun welcome3Narrow() { shot("20-welcome-3-narrow", advanceMs = 2_500) { WelcomeScreen(graph, {}, startPage = 2) } }
+
+    private fun tourShot(name: String, step: Int) {
+        seed()
+        val tour = TourState()
+        shot(name, advanceMs = 3_000) {
+            CompositionLocalProvider(LocalTour provides tour) {
+                Tabs(Tab.HOME, {}, { HomeScreen(graph, {}, {}) }, {}, {})
+                TourOverlay(tour, onFinish = {}, startIndex = step)
+            }
+        }
+    }
+
+    @Test fun tour1() { tourShot("21-tour-1-activities", 0) }
+    @Test fun tour2() { tourShot("21-tour-2-mode", 1) }
+    @Test fun tour3() { tourShot("21-tour-3-voice", 2) }
+    @Test fun tour4() { tourShot("21-tour-4-start", 3) }
+    @Test fun tour5() { tourShot("21-tour-5-journal", 4) }
+    @Test fun tour6() { tourShot("21-tour-6-settings", 5) }
+
+    // ---- English -----------------------------------------------------------------------------
+
+    @Test fun englishHome() {
+        english()
+        seed()
+        runBlocking { graph.settings.setAnnounce(ActivityType.RUN, AnnounceSettings.defaultFor(ActivityType.RUN).copy(targetPaceSec = 330)) }
+        shot("30-en-home") { Tabs(Tab.HOME, {}, { HomeScreen(graph, {}, {}) }, {}, {}) }
+    }
+
+    @Test fun englishRope() {
+        english()
+        runBlocking { graph.settings.setLastActivity(ActivityType.ROPE) }
+        shot("31-en-home-rope", ThemeMode.LIGHT) { HomeScreen(graph, {}, {}) }
+    }
+
+    @Test fun englishWorkout() {
+        english()
+        val now = SystemClock.elapsedRealtime() + 1_500
+        val ticker = mutableLongStateOf(now)
+        val p = IntervalProgram.PRESETS[1]
+        val phases = p.phases()
+        val live = LiveWorkout(
+            workoutId = 1, activity = ActivityType.ROPE, status = WorkoutStatus.RUNNING, program = p, phases = phases,
+            phaseIndex = 4, accumulatedMs = 0, runningSince = now - (phases[4].startMs + 18_300), jumps = 342, jumpRate = 118,
+            jumpCounter = true, kcal = 52,
+        )
+        shot("32-en-workout-rope") { WorkoutContent(live, "Round 3 of 10. Go!", GpsStatus(), noActions, ticker) }
+    }
+
+    @Test fun englishSummary() { english(); shot("33-en-summary", advanceMs = 4_000) { WorkoutDetailContent(detail(), fresh = true, onClose = {}, onDelete = {}) } }
+
+    @Test fun englishHistory() { english(); seed(); shot("34-en-history") { HistoryScreen(graph) {} } }
+
+    @Test @Config(qualifiers = "bg-w411dp-h4200dp-xxhdpi")
+    fun englishSettingsFull() { english(); shot("35-en-settings-full") { SettingsScreen(graph, onPair = {}) } }
+
+    @Test fun englishWelcome() { english(); shot("36-en-welcome-1", advanceMs = 2_500) { WelcomeScreen(graph, {}, startPage = 0) } }
+    @Test fun englishWelcome3() { english(); shot("36-en-welcome-3", advanceMs = 2_500) { WelcomeScreen(graph, {}, startPage = 2) } }
+
+    @Test fun englishTour() { english(); tourShot("37-en-tour-3-voice", 2) }
 }

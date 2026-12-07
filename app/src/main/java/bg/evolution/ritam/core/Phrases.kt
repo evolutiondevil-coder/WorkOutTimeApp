@@ -3,7 +3,7 @@ package bg.evolution.ritam.core
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
-/** What the coach may add to an announcement, from Settings → "Какво да казва". */
+/** What the coach may add to an announcement, from Settings → "What the voice says". */
 data class SpeechContent(
     val total: Boolean = true,
     val split: Boolean = true,
@@ -25,13 +25,45 @@ data class SpeechStats(
     val jumps: Int = 0,
 )
 
+/** Everything the voice coach says, in one language. */
+interface SpeechPhrases {
+    fun duration(ms: Long): String
+    fun elapsed(ms: Long): String
+    fun distance(meters: Double): String
+    fun distanceRounded(meters: Double): String = distance(((meters / 10).roundToInt() * 10).toDouble())
+    fun pace(secPerKm: Double): String
+    fun distanceMark(markM: Int, stepM: Int, totalMs: Long, splitMs: Long, stats: SpeechStats, content: SpeechContent): String
+    fun timeMark(stats: SpeechStats, type: ActivityType, content: SpeechContent): String
+    fun jumpMark(jumps: Int, stats: SpeechStats, content: SpeechContent): String
+    fun workStart(round: Int, rounds: Int, type: ActivityType): String
+    fun restStart(durationMs: Long, type: ActivityType): String
+    fun warmupStart(durationMs: Long): String
+    fun cooldownStart(durationMs: Long): String
+    fun lap(index: Int, lapMs: Long, lapM: Double, withDistance: Boolean): String
+    fun finished(stats: SpeechStats, type: ActivityType, programDone: Boolean): String
+    fun paceShort(secPerKm: Double): String
+    fun paceAdvice(zone: PaceZone, paceSecPerKm: Double): String
+    fun countdown(n: Int): String
+    val HALFWAY: String
+    val START: String
+    val PAUSE: String
+    val AUTO_PAUSE: String
+    val RESUME: String
+    val GPS_LOST: String
+    val HR_LOST: String
+    val TEST: String
+}
+
+/** The coach's sentences in the app's current language. */
+val Phrases: SpeechPhrases get() = if (isEnglish) EnPhrases else BgPhrases
+
 /**
  * Builds the sentences the voice coach says, in natural Bulgarian with every number written out
  * in words of the right gender.
  */
-object Phrases {
+object BgPhrases : SpeechPhrases {
     /** "един час, пет минути и десет секунди"; "нула секунди" for zero. */
-    fun duration(ms: Long): String {
+    override fun duration(ms: Long): String {
         val total = (ms.coerceAtLeast(0) / 1000.0).roundToLong()
         val h = (total / 3600).toInt()
         val m = ((total % 3600) / 60).toInt()
@@ -50,14 +82,14 @@ object Phrases {
     }
 
     /** "Измина една минута." / "Изминаха две минути и тридесет секунди." */
-    fun elapsed(ms: Long): String {
+    override fun elapsed(ms: Long): String {
         val d = duration(ms)
         val single = d == "една минута" || d == "един час" || d == "една секунда"
         return (if (single) "Измина " else "Изминаха ") + d + "."
     }
 
     /** "петстотин метра", "един километър", "два километра и петстотин метра". */
-    fun distance(meters: Double): String {
+    override fun distance(meters: Double): String {
         val m = meters.roundToInt().coerceAtLeast(0)
         val km = m / 1000
         val rest = m % 1000
@@ -68,11 +100,8 @@ object Phrases {
         }
     }
 
-    /** Distance rounded to 10 m, for "how far so far" mentions. */
-    fun distanceRounded(meters: Double): String = distance(((meters / 10).roundToInt() * 10).toDouble())
-
     /** "пет минути и дванадесет секунди на километър". */
-    fun pace(secPerKm: Double): String = duration((secPerKm * 1000).roundToLong()) + " на километър"
+    override fun pace(secPerKm: Double): String = duration((secPerKm * 1000).roundToLong()) + " на километър"
 
     /** "Последният километър" / "Последните петстотин метра". */
     private fun lastSegment(stepM: Int): String =
@@ -83,7 +112,7 @@ object Phrases {
      * the last segment took, e.g. "Един километър. Време от старта: пет минути и дванадесет
      * секунди. Последните петстотин метра за две минути и тридесет и пет секунди."
      */
-    fun distanceMark(markM: Int, stepM: Int, totalMs: Long, splitMs: Long, stats: SpeechStats, content: SpeechContent): String =
+    override fun distanceMark(markM: Int, stepM: Int, totalMs: Long, splitMs: Long, stats: SpeechStats, content: SpeechContent): String =
         buildString {
             append(distance(markM.toDouble()).capitalizeFirst()).append('.')
             if (content.total) append(" Време от старта: ").append(duration(totalMs)).append('.')
@@ -95,7 +124,7 @@ object Phrases {
         }
 
     /** The announcement every N seconds: "Изминаха пет минути. Разстояние: ..." */
-    fun timeMark(stats: SpeechStats, type: ActivityType, content: SpeechContent): String = buildString {
+    override fun timeMark(stats: SpeechStats, type: ActivityType, content: SpeechContent): String = buildString {
         append(elapsed(stats.activeMs))
         if (type.usesGps && content.distance && stats.distanceM >= 10) {
             append(" Разстояние: ").append(distanceRounded(stats.distanceM)).append('.')
@@ -110,7 +139,7 @@ object Phrases {
     }
 
     /** "Сто скока за една минута и десет секунди." */
-    fun jumpMark(jumps: Int, stats: SpeechStats, content: SpeechContent): String = buildString {
+    override fun jumpMark(jumps: Int, stats: SpeechStats, content: SpeechContent): String = buildString {
         append(BgNumbers.count(jumps, Noun.JUMP).capitalizeFirst())
         if (content.total) append(" за ").append(duration(stats.activeMs))
         append('.')
@@ -126,7 +155,7 @@ object Phrases {
     }
 
     /** Start of a work phase: "Трети кръг от десет. Старт!" / "Последен кръг! Старт!" */
-    fun workStart(round: Int, rounds: Int, type: ActivityType): String {
+    override fun workStart(round: Int, rounds: Int, type: ActivityType): String {
         val go = if (type.usesGps) "Бързо!" else "Старт!"
         return when {
             rounds <= 1 -> go
@@ -136,24 +165,24 @@ object Phrases {
     }
 
     /** "Почивка. Тридесет секунди." / "Бавно. Една минута." */
-    fun restStart(durationMs: Long, type: ActivityType): String =
+    override fun restStart(durationMs: Long, type: ActivityType): String =
         type.restLabel + ". " + duration(durationMs).capitalizeFirst() + "."
 
-    fun warmupStart(durationMs: Long): String = "Загрявка. " + duration(durationMs).capitalizeFirst() + "."
+    override fun warmupStart(durationMs: Long): String = "Загрявка. " + duration(durationMs).capitalizeFirst() + "."
 
-    fun cooldownStart(durationMs: Long): String = "Разпускане. " + duration(durationMs).capitalizeFirst() + "."
+    override fun cooldownStart(durationMs: Long): String = "Разпускане. " + duration(durationMs).capitalizeFirst() + "."
 
-    const val HALFWAY = "Половината!"
+    override val HALFWAY = "Половината!"
 
     /** Manual lap: "Трета обиколка: една минута и пет секунди." */
-    fun lap(index: Int, lapMs: Long, lapM: Double, withDistance: Boolean): String = buildString {
+    override fun lap(index: Int, lapMs: Long, lapM: Double, withDistance: Boolean): String = buildString {
         append(BgNumbers.ordinal(index, Gender.FEMININE).capitalizeFirst()).append(" обиколка: ").append(duration(lapMs))
         if (withDistance && lapM >= 10) append(", ").append(distanceRounded(lapM))
         append('.')
     }
 
     /** Spoken at the end, with the main numbers of the workout. */
-    fun finished(stats: SpeechStats, type: ActivityType, programDone: Boolean): String = buildString {
+    override fun finished(stats: SpeechStats, type: ActivityType, programDone: Boolean): String = buildString {
         append(if (programDone) "Браво! Тренировката приключи." else "Тренировката приключи.")
         append(" Общо време: ").append(duration(stats.activeMs)).append('.')
         if (type.usesGps && stats.distanceM >= 10) {
@@ -166,7 +195,7 @@ object Phrases {
     /**
      * A pace the way runners say it, rounded to 5 s: "пет и тридесет" (5:30), "шест минути" (6:00).
      */
-    fun paceShort(secPerKm: Double): String {
+    override fun paceShort(secPerKm: Double): String {
         val total = PaceCoach.round5(secPerKm)
         val m = total / 60
         val s = total % 60
@@ -174,19 +203,19 @@ object Phrases {
     }
 
     /** "По-бързо. Темпо шест и пет." / "По-бавно. Темпо четири и петдесет." / "Добро темпо." */
-    fun paceAdvice(zone: PaceZone, paceSecPerKm: Double): String = when (zone) {
+    override fun paceAdvice(zone: PaceZone, paceSecPerKm: Double): String = when (zone) {
         PaceZone.SLOW -> "По-бързо. Темпо " + paceShort(paceSecPerKm) + "."
         PaceZone.FAST -> "По-бавно. Темпо " + paceShort(paceSecPerKm) + "."
         PaceZone.ON_TARGET -> "Добро темпо."
     }
 
-    fun countdown(n: Int): String = BgNumbers.words(n, Gender.NEUTER).capitalizeFirst()
+    override fun countdown(n: Int): String = BgNumbers.words(n, Gender.NEUTER).capitalizeFirst()
 
-    const val START = "Старт!"
-    const val PAUSE = "Пауза."
-    const val AUTO_PAUSE = "Автоматична пауза."
-    const val RESUME = "Продължаваме."
-    const val GPS_LOST = "Няма GPS сигнал."
-    const val HR_LOST = "Връзката с пулсомера е прекъсната."
-    const val TEST = "Здравей! Аз съм твоят треньор. Ще ти казвам времето, разстоянието и темпото."
+    override val START = "Старт!"
+    override val PAUSE = "Пауза."
+    override val AUTO_PAUSE = "Автоматична пауза."
+    override val RESUME = "Продължаваме."
+    override val GPS_LOST = "Няма GPS сигнал."
+    override val HR_LOST = "Връзката с пулсомера е прекъсната."
+    override val TEST = "Здравей! Аз съм твоят треньор. Ще ти казвам времето, разстоянието и темпото."
 }

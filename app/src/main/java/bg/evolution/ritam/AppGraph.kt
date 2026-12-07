@@ -2,6 +2,7 @@ package bg.evolution.ritam
 
 import android.app.Application
 import android.content.Context
+import bg.evolution.ritam.core.I18n
 import bg.evolution.ritam.data.AppDatabase
 import bg.evolution.ritam.data.SettingsRepository
 import bg.evolution.ritam.data.WorkoutRepository
@@ -22,7 +23,7 @@ import kotlinx.coroutines.launch
 class AppGraph private constructor(val context: Context) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val database = AppDatabase.create(context)
-    val settings = SettingsRepository(context, scope)
+    val settings = SettingsRepository(context, scope).also { I18n.lang = I18n.resolve(it.current.language) }
     val repository = WorkoutRepository(database.workouts())
     val voice = VoiceCoach(context, settings.flow, scope)
     val gps = GpsTracker(context)
@@ -33,6 +34,8 @@ class AppGraph private constructor(val context: Context) {
     val wear = WearBridge(this)
 
     init {
+        // The language follows Settings (or the phone, when set to automatic).
+        scope.launch { settings.flow.collect { I18n.lang = I18n.resolve(it.language) } }
         // A workout that was still open when the app was closed by force is kept and closed now.
         scope.launch { if (!workout.inProgress) repository.closeUnfinished() }
         wear.start()

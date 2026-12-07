@@ -8,7 +8,7 @@
 
     <style name="Theme.Ritam.Splash" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/night</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_blank</item>
         <item name="postSplashScreenTheme">@style/Theme.Ritam</item>
     </style>
 </resources>

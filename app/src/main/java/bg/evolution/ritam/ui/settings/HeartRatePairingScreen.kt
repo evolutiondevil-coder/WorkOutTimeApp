@@ -53,6 +53,7 @@ import bg.evolution.ritam.ui.components.SectionTitle
 import bg.evolution.ritam.ui.theme.LocalRitam
 import bg.evolution.ritam.ui.theme.RunAccent
 import kotlinx.coroutines.launch
+import bg.evolution.ritam.core.tr
 
 private val Heart = Color(0xFFFF4D6D)
 
@@ -85,32 +86,36 @@ fun HeartRatePairingScreen(graph: AppGraph, onClose: () -> Unit) {
         ) {
             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(44.dp).clip(CircleShape).background(c.text.copy(alpha = 0.08f)).clickable(onClick = onClose), contentAlignment = Alignment.Center) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад", tint = c.text)
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, tr("Назад", "Back"), tint = c.text)
                 }
             }
             Spacer(Modifier.height(12.dp))
-            Text("Часовник и пулсомер", style = MaterialTheme.typography.headlineMedium, color = c.text)
+            Text(tr("Часовник и пулсомер", "Watch and heart rate sensor"), style = MaterialTheme.typography.headlineMedium, color = c.text)
             Spacer(Modifier.height(6.dp))
             Text(
-                "Пулсът идва на живо по Bluetooth. Подходящи са гръдни колани (Polar, Garmin, Wahoo, Decathlon) и часовници, " +
-                    "които излъчват пулса си: Garmin („Излъчване на пулса“), Polar, Coros, Suunto, Amazfit и Huawei („Излъчване на пулс“).",
+                tr(
+                    "Пулсът идва на живо по Bluetooth. Подходящи са гръдни колани (Polar, Garmin, Wahoo, Decathlon) и часовници, " +
+                        "които излъчват пулса си: Garmin („Излъчване на пулса“), Polar, Coros, Suunto, Amazfit и Huawei („Излъчване на пулс“).",
+                    "Heart rate comes live over Bluetooth. Chest straps work (Polar, Garmin, Wahoo, Decathlon), and so do watches " +
+                        "that broadcast their heart rate: Garmin (“Broadcast Heart Rate”), Polar, Coros, Suunto, Amazfit and Huawei.",
+                ),
                 style = MaterialTheme.typography.bodyMedium, color = c.muted,
             )
             Spacer(Modifier.height(20.dp))
             Radar(scanning)
             Spacer(Modifier.height(16.dp))
             if (!hrm.supported) {
-                Text("Този телефон няма Bluetooth LE.", color = c.muted)
+                Text(tr("Този телефон няма Bluetooth LE.", "This phone has no Bluetooth LE."), color = c.muted)
             } else if (!hrm.enabled) {
-                Text("Bluetooth е изключен. Включете го и опитайте отново.", color = c.muted)
+                Text(tr("Bluetooth е изключен. Включи го и опитай отново.", "Bluetooth is off. Turn it on and try again."), color = c.muted)
             }
-            SectionTitle(if (scanning) "Търсене…" else "Намерени устройства")
+            SectionTitle(if (scanning) tr("Търсене…", "Searching…") else tr("Намерени устройства", "Devices found"))
             if (found.isEmpty() && !scanning) {
                 GlassCard(Modifier.fillMaxWidth()) {
-                    Text("Нищо не е намерено.", style = MaterialTheme.typography.titleSmall, color = c.text)
-                    Text("Сложете колана (той се включва при допир с кожата) или пуснете излъчването на пулса в часовника.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+                    Text(tr("Нищо не е намерено.", "Nothing found."), style = MaterialTheme.typography.titleSmall, color = c.text)
+                    Text(tr("Сложи колана (той се включва при допир с кожата) или пусни излъчването на пулса в часовника.", "Put on the strap (it turns on when it touches your skin) or turn on heart rate broadcast on your watch."), style = MaterialTheme.typography.bodySmall, color = c.muted)
                     Spacer(Modifier.height(10.dp))
-                    PillButton("Търси отново", RunAccent) { hrm.scan() }
+                    PillButton(tr("Търси отново", "Search again"), RunAccent) { hrm.scan() }
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -137,22 +142,22 @@ private fun DeviceRow(d: FoundDevice, selected: Boolean, state: HeartRateState, 
             Column(Modifier.weight(1f)) {
                 Text(d.name, style = MaterialTheme.typography.titleSmall, color = c.text)
                 val sub = when {
-                    selected && state.connection == HeartRateState.Connection.CONNECTED -> "Свързан · ${state.bpm ?: "–"} уд/мин"
-                    selected && state.connection == HeartRateState.Connection.CONNECTING -> "Свързване…"
-                    selected -> "Избран"
-                    else -> "Сигнал ${signal(d.rssi)}"
+                    selected && state.connection == HeartRateState.Connection.CONNECTED -> tr("Свързан", "Connected") + " · ${state.bpm ?: "–"} " + tr("уд/мин", "bpm")
+                    selected && state.connection == HeartRateState.Connection.CONNECTING -> tr("Свързване…", "Connecting…")
+                    selected -> tr("Избран", "Selected")
+                    else -> tr("Сигнал ${signal(d.rssi)}", "Signal ${signal(d.rssi)}")
                 }
                 Text(sub, style = MaterialTheme.typography.bodySmall, color = if (selected) Heart else c.muted)
             }
-            if (selected) PillButton("Избран", RunAccent.copy(main = Heart, deep = Color(0xFF9D174D))) {}
+            if (selected) PillButton(tr("Избран", "Selected"), RunAccent.copy(main = Heart, deep = Color(0xFF9D174D))) {}
         }
     }
 }
 
 private fun signal(rssi: Int) = when {
-    rssi > -60 -> "отличен"
-    rssi > -75 -> "добър"
-    else -> "слаб"
+    rssi > -60 -> tr("отличен", "excellent")
+    rssi > -75 -> tr("добър", "good")
+    else -> tr("слаб", "weak")
 }
 
 /** Expanding circles while scanning. */

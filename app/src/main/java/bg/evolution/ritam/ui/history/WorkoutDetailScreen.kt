@@ -99,6 +99,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.random.Random
+import bg.evolution.ritam.core.tr
 
 /** What can be done with a saved workout besides looking at it; null actions are not offered. */
 class ExportActions(
@@ -119,16 +120,16 @@ fun WorkoutDetailScreen(graph: AppGraph, id: Long, fresh: Boolean, onClose: () -
 
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(Gpx.MIME)) { uri ->
         val d = detail
-        if (uri != null && d != null) scope.launch { toast(if (GpxFiles.save(context, uri, d)) "GPX файлът е запазен" else "Файлът не беше запазен") }
+        if (uri != null && d != null) scope.launch { toast(if (GpxFiles.save(context, uri, d)) tr("GPX файлът е запазен", "GPX file saved") else tr("Файлът не беше запазен", "The file was not saved")) }
     }
     val hc = graph.healthConnect
     suspend fun sendToHealthConnect() {
         toast(
             when (hc.export(id)) {
-                HealthConnect.Outcome.SAVED -> "Записано в Health Connect"
-                HealthConnect.Outcome.NO_PERMISSION -> "Разрешете Health Connect в Настройки"
-                HealthConnect.Outcome.UNAVAILABLE -> "Health Connect не е наличен"
-                HealthConnect.Outcome.FAILED -> "Не успях да запиша в Health Connect"
+                HealthConnect.Outcome.SAVED -> tr("Записано в Health Connect", "Saved to Health Connect")
+                HealthConnect.Outcome.NO_PERMISSION -> tr("Разреши Health Connect в Настройки", "Allow Health Connect in Settings")
+                HealthConnect.Outcome.UNAVAILABLE -> tr("Health Connect не е наличен", "Health Connect is not available")
+                HealthConnect.Outcome.FAILED -> tr("Записът в Health Connect не успя", "Couldn’t save to Health Connect")
             },
         )
     }
@@ -178,17 +179,17 @@ fun WorkoutDetailContent(d: WorkoutDetail, fresh: Boolean, onClose: () -> Unit, 
                 .padding(bottom = if (fresh) 120.dp else 24.dp),
         ) {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconCircle(Icons.AutoMirrored.Rounded.ArrowBack, "Назад", onClose)
+                IconCircle(Icons.AutoMirrored.Rounded.ArrowBack, tr("Назад", "Back"), onClose)
                 Spacer(Modifier.weight(1f))
                 if (exports.any) {
                     ExportMenu(exports)
                     Spacer(Modifier.width(10.dp))
                 }
-                IconCircle(Icons.Rounded.DeleteOutline, "Изтрий") { confirmDelete = true }
+                IconCircle(Icons.Rounded.DeleteOutline, tr("Изтрий", "Delete")) { confirmDelete = true }
             }
             Spacer(Modifier.height(10.dp))
             if (fresh) {
-                Text("Браво!", style = MaterialTheme.typography.displaySmall, color = c.text)
+                Text(tr("Браво!", "Well done!"), style = MaterialTheme.typography.displaySmall, color = c.text)
                 Text(cheer(w.activity, w.activeMs), style = MaterialTheme.typography.bodyLarge, color = c.muted)
                 Spacer(Modifier.height(18.dp))
             }
@@ -196,7 +197,7 @@ fun WorkoutDetailContent(d: WorkoutDetail, fresh: Boolean, onClose: () -> Unit, 
                 ActivityBadge(w.activity, accent, size = 48.dp)
                 Spacer(Modifier.width(12.dp))
                 Column {
-                    Text(w.program ?: w.activity.title, style = MaterialTheme.typography.titleLarge, color = c.text)
+                    Text(w.program?.let(bg.evolution.ritam.core.IntervalProgram::displayName) ?: w.activity.title, style = MaterialTheme.typography.titleLarge, color = c.text)
                     Text("${Fmt.day(w.startedAt)} · ${Fmt.time(w.startedAt)}", style = MaterialTheme.typography.bodyMedium, color = c.muted)
                 }
             }
@@ -206,24 +207,24 @@ fun WorkoutDetailContent(d: WorkoutDetail, fresh: Boolean, onClose: () -> Unit, 
             Tiles(d)
             if (d.route.size >= 2) {
                 Spacer(Modifier.height(22.dp))
-                SectionTitle("Маршрут")
+                SectionTitle(tr("Маршрут", "Route"))
                 GlassCard(Modifier.fillMaxWidth(), padding = androidx.compose.foundation.layout.PaddingValues(10.dp)) {
                     RouteCanvas(d.route, accent, Modifier.fillMaxWidth().aspectRatio(1.3f))
                 }
             }
             if (d.kilometres.isNotEmpty()) {
                 Spacer(Modifier.height(22.dp))
-                SectionTitle("По километри")
+                SectionTitle(tr("По километри", "Kilometre splits"))
                 SplitsCard(d.kilometres, accent, perKm = true)
             }
             if (d.laps.isNotEmpty()) {
                 Spacer(Modifier.height(22.dp))
-                SectionTitle("Обиколки")
+                SectionTitle(tr("Обиколки", "Laps"))
                 SplitsCard(d.laps, accent, perKm = false)
             }
             if (d.heartRate.size >= 3) {
                 Spacer(Modifier.height(22.dp))
-                SectionTitle("Пулс")
+                SectionTitle(tr("Пулс", "Heart rate"))
                 GlassCard(Modifier.fillMaxWidth()) {
                     HeartChart(d.heartRate, Modifier.fillMaxWidth().height(150.dp))
                 }
@@ -244,51 +245,51 @@ fun WorkoutDetailContent(d: WorkoutDetail, fresh: Boolean, onClose: () -> Unit, 
                     modifier = Modifier.fillMaxWidth().height(60.dp).clip(RoundedCornerShape(50)),
                     size = 60.dp,
                     background = Brush.horizontalGradient(listOf(accent.main, accent.deep)),
-                ) { Text("Готово", style = MaterialTheme.typography.titleMedium, color = Color.White) }
+                ) { Text(tr("Готово", "Done"), style = MaterialTheme.typography.titleMedium, color = Color.White) }
             }
         }
     }
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("Да изтрия ли тренировката?") },
-            text = { Text("Изтритата тренировка не може да бъде върната.") },
-            confirmButton = { TextButton({ confirmDelete = false; onDelete() }) { Text("Изтрий") } },
-            dismissButton = { TextButton({ confirmDelete = false }) { Text("Отказ") } },
+            title = { Text(tr("Да изтрия ли тренировката?", "Delete this workout?")) },
+            text = { Text(tr("Изтритата тренировка не може да бъде върната.", "A deleted workout can’t be restored.")) },
+            confirmButton = { TextButton({ confirmDelete = false; onDelete() }) { Text(tr("Изтрий", "Delete")) } },
+            dismissButton = { TextButton({ confirmDelete = false }) { Text(tr("Отказ", "Cancel")) } },
         )
     }
 }
 
 private fun cheer(type: ActivityType, ms: Long): String = when {
-    ms >= 45 * 60_000 -> "Страхотна дълга тренировка."
-    type == ActivityType.RUN -> "Още едно бягане в дневника."
-    type == ActivityType.ROPE -> "Въжето е отметнато за днес."
-    else -> "Тренировката е запазена."
+    ms >= 45 * 60_000 -> tr("Страхотна дълга тренировка.", "A great long workout.")
+    type == ActivityType.RUN -> tr("Още едно бягане в дневника.", "One more run in the journal.")
+    type == ActivityType.ROPE -> tr("Въжето е отметнато за днес.", "Rope done for today.")
+    else -> tr("Тренировката е запазена.", "Workout saved.")
 }
 
 @Composable
 private fun ExportMenu(exports: ExportActions) {
     var open by remember { mutableStateOf(false) }
     Box {
-        IconCircle(Icons.Rounded.IosShare, "Износ") { open = true }
+        IconCircle(Icons.Rounded.IosShare, tr("Износ", "Export")) { open = true }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             exports.shareGpx?.let { action ->
                 DropdownMenuItem(
-                    text = { Text("Сподели маршрута (GPX)") },
+                    text = { Text(tr("Сподели маршрута (GPX)", "Share the route (GPX)")) },
                     leadingIcon = { Icon(Icons.Rounded.Share, null) },
                     onClick = { open = false; action() },
                 )
             }
             exports.saveGpx?.let { action ->
                 DropdownMenuItem(
-                    text = { Text("Запази GPX файл (за Strava)") },
+                    text = { Text(tr("Запази GPX файл (за Strava)", "Save a GPX file (for Strava)")) },
                     leadingIcon = { Icon(Icons.Rounded.Download, null) },
                     onClick = { open = false; action() },
                 )
             }
             exports.healthConnect?.let { action ->
                 DropdownMenuItem(
-                    text = { Text("Изпрати в Health Connect") },
+                    text = { Text(tr("Изпрати в Health Connect", "Send to Health Connect")) },
                     leadingIcon = { Icon(Icons.Rounded.Favorite, null) },
                     onClick = { open = false; action() },
                 )
@@ -321,13 +322,13 @@ private fun Hero(d: WorkoutDetail, accent: Accent) {
     val time = countUp(w.activeMs.toFloat())
     Row(verticalAlignment = Alignment.Bottom) {
         Column(Modifier.weight(1f)) {
-            Text("ВРЕМЕ", style = MaterialTheme.typography.labelSmall, color = c.muted)
+            Text(tr("ВРЕМЕ", "TIME"), style = MaterialTheme.typography.labelSmall, color = c.muted)
             Text(Fmt.clock(time.toLong()), style = NumberStyle.copy(fontSize = 64.sp, lineHeight = 64.sp), color = c.text)
         }
         val (label, value, unit) = when {
-            w.activity.usesGps -> Triple("РАЗСТОЯНИЕ", Fmt.km(countUp(w.distanceM.toFloat()).toDouble()), "км")
-            w.jumps > 0 -> Triple("СКОКОВЕ", Fmt.int(countUp(w.jumps.toFloat()).roundToInt()), "")
-            w.rounds > 0 -> Triple("КРЪГОВЕ", "${w.roundsDone}/${w.rounds}", "")
+            w.activity.usesGps -> Triple(tr("РАЗСТОЯНИЕ", "DISTANCE"), Fmt.km(countUp(w.distanceM.toFloat()).toDouble()), tr("км", "km"))
+            w.jumps > 0 -> Triple(tr("СКОКОВЕ", "JUMPS"), Fmt.int(countUp(w.jumps.toFloat()).roundToInt()), "")
+            w.rounds > 0 -> Triple(tr("КРЪГОВЕ", "ROUNDS"), "${w.roundsDone}/${w.rounds}", "")
             else -> Triple("", "", "")
         }
         if (label.isNotEmpty()) {
@@ -349,19 +350,19 @@ private fun Tiles(d: WorkoutDetail) {
     val tiles = buildList {
         if (w.activity.usesGps && w.distanceM >= 50) {
             val pace = (w.activeMs / 1000.0) / w.distanceM * 1000
-            add(Triple("Средно темпо", Fmt.pace(pace), "/км"))
-            add(Triple("Скорост", Fmt.speedKmh(pace), "км/ч"))
+            add(Triple(tr("Средно темпо", "Avg pace"), Fmt.pace(pace), tr("/км", "/km")))
+            add(Triple(tr("Скорост", "Speed"), Fmt.speedKmh(pace), tr("км/ч", "km/h")))
         }
         if (w.steps > 0) {
-            add(Triple("Крачки", Fmt.int(w.steps), null))
-            if (minutes > 1) add(Triple("Каденс", "${(w.steps / minutes).roundToInt()}", "кр/мин"))
+            add(Triple(tr("Крачки", "Steps"), Fmt.int(w.steps), null))
+            if (minutes > 1) add(Triple(tr("Каденс", "Cadence"), "${(w.steps / minutes).roundToInt()}", tr("кр/мин", "spm")))
         }
-        if (w.jumps > 0 && minutes > 0.5) add(Triple("Скокове/мин", "${(w.jumps / minutes).roundToInt()}", null))
-        if (w.rounds > 0 && w.activity.usesGps) add(Triple("Кръгове", "${w.roundsDone}/${w.rounds}", null))
-        w.avgHr?.let { add(Triple("Среден пулс", "$it", "уд/мин")) }
-        w.maxHr?.let { add(Triple("Макс. пулс", "$it", "уд/мин")) }
-        w.kcal?.let { add(Triple("Калории", "$it", "ккал")) }
-        if (d.laps.isNotEmpty()) add(Triple("Обиколки", "${d.laps.size}", null))
+        if (w.jumps > 0 && minutes > 0.5) add(Triple(tr("Скокове/мин", "Jumps/min"), "${(w.jumps / minutes).roundToInt()}", null))
+        if (w.rounds > 0 && w.activity.usesGps) add(Triple(tr("Кръгове", "Rounds"), "${w.roundsDone}/${w.rounds}", null))
+        w.avgHr?.let { add(Triple(tr("Среден пулс", "Avg heart rate"), "$it", tr("уд/мин", "bpm"))) }
+        w.maxHr?.let { add(Triple(tr("Макс. пулс", "Max heart rate"), "$it", tr("уд/мин", "bpm"))) }
+        w.kcal?.let { add(Triple(tr("Калории", "Calories"), "$it", tr("ккал", "kcal"))) }
+        if (d.laps.isNotEmpty()) add(Triple(tr("Обиколки", "Laps"), "${d.laps.size}", null))
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         tiles.chunked(2).forEach { row ->
@@ -434,7 +435,7 @@ private fun SplitsCard(splits: List<Split>, accent: Accent, perKm: Boolean) {
         splits.forEachIndexed { i, s ->
             val best = s == fastest && splits.size > 1
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (perKm) "${s.index} км" else "${s.index}.", style = MaterialTheme.typography.labelLarge, color = c.muted, modifier = Modifier.width(50.dp))
+                Text(if (perKm) tr("${s.index} км", "km ${s.index}") else "${s.index}.", style = MaterialTheme.typography.labelLarge, color = c.muted, modifier = Modifier.width(50.dp))
                 val f by animateFloatAsState(s.durationMs.toFloat() / slowest, tween(800 + i * 60), label = "split")
                 Box(Modifier.weight(1f).height(10.dp).clip(RoundedCornerShape(50)).background(c.text.copy(alpha = 0.06f))) {
                     Box(
@@ -446,7 +447,7 @@ private fun SplitsCard(splits: List<Split>, accent: Accent, perKm: Boolean) {
                     )
                 }
                 Spacer(Modifier.width(10.dp))
-                if (best) Icon(Icons.Rounded.Bolt, "Най-бърз", tint = Color(0xFF34D399), modifier = Modifier.size(16.dp))
+                if (best) Icon(Icons.Rounded.Bolt, tr("Най-бърз", "Fastest"), tint = Color(0xFF34D399), modifier = Modifier.size(16.dp))
                 Text(
                     if (perKm) Fmt.pace(s.durationMs / 1000.0 / (s.segmentM.coerceAtLeast(1.0) / 1000.0)) else Fmt.clock(s.durationMs),
                     style = NumberStyle.copy(fontSize = 22.sp),
@@ -456,7 +457,7 @@ private fun SplitsCard(splits: List<Split>, accent: Accent, perKm: Boolean) {
                 )
             }
         }
-        if (perKm) Text("темпо за всеки километър (мин/км)", style = MaterialTheme.typography.labelSmall, color = c.faint)
+        if (perKm) Text(tr("темпо за всеки километър (мин/км)", "pace for each kilometre (min/km)"), style = MaterialTheme.typography.labelSmall, color = c.faint)
     }
 }
 

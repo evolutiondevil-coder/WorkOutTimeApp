@@ -28,6 +28,7 @@ import bg.evolution.ritam.ui.components.GlassCard
 import bg.evolution.ritam.ui.theme.FreeAccent
 import bg.evolution.ritam.ui.theme.LocalRitam
 import bg.evolution.ritam.ui.theme.RitamTheme
+import bg.evolution.ritam.core.tr
 
 /** What Ritam does with Health Connect; opened from Health Connect's own permission screens. */
 class HealthPrivacyActivity : ComponentActivity() {
@@ -44,7 +45,7 @@ class HealthPrivacyActivity : ComponentActivity() {
                     Column(
                         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(20.dp),
                     ) {
-                        Text("Ритъм и Health Connect", style = MaterialTheme.typography.headlineMedium, color = c.text)
+                        Text(tr("Ритъм и Health Connect", "Ritam and Health Connect"), style = MaterialTheme.typography.headlineMedium, color = c.text)
                         Spacer(Modifier.height(16.dp))
                         GlassCard(Modifier.fillMaxWidth()) {
                             for ((title, text) in POINTS) {
@@ -54,7 +55,7 @@ class HealthPrivacyActivity : ComponentActivity() {
                             }
                         }
                         Spacer(Modifier.height(12.dp))
-                        TextButton(onClick = { finish() }) { Text("Затвори") }
+                        TextButton(onClick = { finish() }) { Text(tr("Затвори", "Close")) }
                     }
                 }
             }
@@ -63,10 +64,10 @@ class HealthPrivacyActivity : ComponentActivity() {
 
     private companion object {
         val POINTS = listOf(
-            "Какво записва" to "Завършените тренировки: вид, начало и край, разстояние, крачки, пулс, калории и маршрута при бягане и ходене.",
-            "Какво чете" to "Нищо. Ритъм само записва в Health Connect и не чете данни от него.",
-            "Къде отиват данните" to "Остават на телефона, в Health Connect. Ритъм няма сървър и не изпраща данните никъде.",
-            "Как да спрете" to "Изключете Health Connect в Настройки на Ритъм или отнемете разрешенията от Health Connect. Изтриването на тренировка в Ритъм я изтрива и от Health Connect.",
+            tr("Какво записва", "What it writes") to tr("Завършените тренировки: вид, начало и край, разстояние, крачки, пулс, калории и маршрута при бягане и ходене.", "Finished workouts: type, start and end, distance, steps, heart rate, calories, and the route of runs and walks."),
+            tr("Какво чете", "What it reads") to tr("Нищо. Ритъм само записва в Health Connect и не чете данни от него.", "Nothing. Ritam only writes to Health Connect and never reads from it."),
+            tr("Къде отиват данните", "Where the data goes") to tr("Остават на телефона, в Health Connect. Ритъм няма сървър и не изпраща данните никъде.", "It stays on the phone, in Health Connect. Ritam has no server and sends your data nowhere."),
+            tr("Как да спреш", "How to stop") to tr("Изключи Health Connect в Настройки на Ритъм или отнеми разрешенията от Health Connect. Изтриването на тренировка в Ритъм я изтрива и от Health Connect.", "Turn off Health Connect in Ritam’s Settings, or remove the permissions in Health Connect. Deleting a workout in Ritam also deletes it from Health Connect."),
         )
     }
 }
