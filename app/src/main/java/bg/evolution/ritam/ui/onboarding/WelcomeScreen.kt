@@ -101,8 +101,8 @@ private const val PAGES = 4
  * the home screen starts.
  */
 @Composable
-fun WelcomeScreen(graph: AppGraph, onDone: () -> Unit, startPage: Int = 0) {
-    val pager = rememberPagerState(initialPage = startPage) { PAGES }
+fun WelcomeScreen(graph: AppGraph, onDone: () -> Unit, startPage: Int = 0, startOffset: Float = 0f) {
+    val pager = rememberPagerState(initialPage = startPage, initialPageOffsetFraction = startOffset) { PAGES }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val accent = when (pager.currentPage) {
@@ -169,10 +169,15 @@ fun WelcomeScreen(graph: AppGraph, onDone: () -> Unit, startPage: Int = 0) {
 }
 
 /** Pages slide with a little depth: the one leaving shrinks and fades. */
+/**
+ * The swipe between pages: the page being left shrinks a little and drifts more slowly than the
+ * finger, while the next one comes in the same way. A page is seen only while it is moving:
+ * when the pager rests, the pages beside the current one are fully hidden.
+ */
 private fun Modifier.pageMotion(pager: PagerState, page: Int): Modifier = graphicsLayer {
     val offset = (pager.currentPage - page) + pager.currentPageOffsetFraction
     val a = abs(offset).coerceIn(0f, 1f)
-    alpha = 1f - 0.6f * a
+    alpha = 1f - a
     val s = 1f - 0.08f * a
     scaleX = s
     scaleY = s

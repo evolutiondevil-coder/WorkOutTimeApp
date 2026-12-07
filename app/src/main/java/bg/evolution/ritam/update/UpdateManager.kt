@@ -8,6 +8,7 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import bg.evolution.ritam.BuildConfig
@@ -82,16 +83,42 @@ class UpdateManager(
 
     val currentVersion: String get() = BuildConfig.VERSION_NAME
 
-    /** Called when the app is opened: check and, if there's something new, download it. */
-    fun checkOnStart() {
+    /** True while something must not be interrupted (a workout): no update is installed then. */
+    var busy: () -> Boolean = { false }
+
+    private val _lastChecked = MutableStateFlow<Long?>(null)
+
+    /** When GitHub last answered (wall-clock time), for Settings. */
+    val lastChecked: StateFlow<Long?> = _lastChecked.asStateFlow()
+
+    private var lastAttempt = 0L
+
+    /**
+     * Called every time the app comes to the screen: checks GitHub when the app is opened and
+     * again when it returns after a while, and downloads anything new in the background.
+     */
+    fun checkIfDue() {
         if (!supported || !settings.current.autoUpdate) return
+        val now = SystemClock.elapsedRealtime()
+        if (lastAttempt != 0L && now - lastAttempt < CHECK_EVERY_MS) return
+        lastAttempt = now
         check(userInitiated = false)
     }
 
     /** "Check for updates" button. */
     fun checkNow() {
         if (!supported) return
+        lastAttempt = SystemClock.elapsedRealtime()
         check(userInitiated = true)
+    }
+
+    /**
+     * Back in the app after allowing it to install updates: carry on with the install the user
+     * already asked for.
+     */
+    fun resumeAfterPermission() {
+        val s = _state.value
+        if (s is UpdateState.Failed && s.reason == UpdateState.Reason.PERMISSION && canInstall() && ready?.file?.exists() == true) install()
     }
 
     private fun check(userInitiated: Boolean) {
@@ -108,6 +135,7 @@ class UpdateManager(
                 _state.value = if (userInitiated) UpdateState.Failed(UpdateState.Reason.NETWORK) else UpdateState.Idle
                 return@launch
             }
+            _lastChecked.value = System.currentTimeMillis()
             if (release == null) {
                 _state.value = if (userInitiated) UpdateState.Failed(UpdateState.Reason.NOT_FOUND) else UpdateState.Idle
                 return@launch
@@ -121,7 +149,39 @@ class UpdateManager(
         }
     }
 
-    private fun fetchLatest(): ReleaseInfo? {
+    /**
+     * The newest release. GitHub lets a phone ask its API only 60 times an hour per network
+     * address, and on mobile networks many phones share one; when the API refuses, the public
+     * "latest release" page says the same thing without the limit.
+     */
+    private fun fetchLatest(): ReleaseInfo? = try {
+        fetchFromApi()
+    } catch (e: ApiRefused) {
+        Log.i(TAG, "GitHub API refused (${e.message}), using the release page")
+        fetchFromPage()
+    }
+
+    private class ApiRefused(code: Int) : IOException("HTTP $code")
+
+    private fun fetchFromPage(): ReleaseInfo? {
+        val repo = BuildConfig.UPDATE_REPO
+        val conn = (URL("https://github.com/$repo/releases/latest").openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 15_000
+            instanceFollowRedirects = false
+            setRequestProperty("User-Agent", "Ritam-Android")
+        }
+        try {
+            val code = conn.responseCode
+            if (code == HttpURLConnection.HTTP_NOT_FOUND) return null
+            if (code !in 300..399) throw IOException("HTTP $code")
+            return releaseFromLatestPage(conn.getHeaderField("Location") ?: return null, repo, BuildConfig.UPDATE_TAG_PREFIX)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun fetchFromApi(): ReleaseInfo? {
         val url = URL("https://api.github.com/repos/${BuildConfig.UPDATE_REPO}/releases?per_page=20")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
@@ -133,6 +193,7 @@ class UpdateManager(
             when (conn.responseCode) {
                 HttpURLConnection.HTTP_OK -> Unit
                 HttpURLConnection.HTTP_NOT_FOUND -> return null // no release yet, or the repository is private
+                HttpURLConnection.HTTP_FORBIDDEN, 429 -> throw ApiRefused(conn.responseCode)
                 else -> throw IOException("HTTP ${conn.responseCode}")
             }
             val body = conn.inputStream.bufferedReader().use { it.readText() }
@@ -237,6 +298,8 @@ class UpdateManager(
     /** Hands the downloaded APK to the system installer. */
     fun install() {
         val pending = ready?.takeIf { it.file.exists() } ?: return
+        // Installing closes the app, and with it a running workout.
+        if (busy()) return
         if (!canInstall()) {
             // The user first has to allow this app to install updates; they tap "Install" again afterwards.
             _state.value = UpdateState.Failed(UpdateState.Reason.PERMISSION, pending.release)
@@ -284,6 +347,9 @@ class UpdateManager(
         }
     }
 
+    /** An APK this app downloaded and hasn't deleted yet. */
+    fun downloadedUpdate(): File? = dir.listFiles()?.firstOrNull { it.name.endsWith(".apk") }
+
     /** Deletes downloaded APKs (after a successful update or when they're outdated). */
     fun cleanup(keep: File?) {
         dir.listFiles()?.filter { it != keep }?.forEach { it.delete() }
@@ -291,6 +357,55 @@ class UpdateManager(
 
     companion object {
         private const val TAG = "Updates"
+
+        /** How often to look again while the app stays open in the background. */
+        const val CHECK_EVERY_MS = 30 * 60_000L
+
+        /**
+         * The release that ".../releases/latest" redirects to, e.g. ".../releases/tag/v1.4.0".
+         * The APK's address follows from the tag, because every release names it Ritam-<version>.apk.
+         * Its size isn't known here; the signature check still guards the download.
+         */
+        fun releaseFromLatestPage(location: String, repo: String, prefix: String): ReleaseInfo? {
+            val tag = location.substringAfter("/releases/tag/", "").substringBefore('?').substringBefore('#').trimEnd('/')
+            if (tag.isBlank() || !tag.startsWith(prefix)) return null
+            val version = tag.removePrefix(prefix).removePrefix("v")
+            if (version.isBlank() || !version.first().isDigit()) return null
+            return ReleaseInfo(
+                version = version,
+                notes = "",
+                apkUrl = "https://github.com/$repo/releases/download/$tag/Ritam-$version.apk",
+                apkSize = 0,
+                pageUrl = "https://github.com/$repo/releases/tag/$tag",
+            )
+        }
+
+        /**
+         * The main points of a release's notes for the update screen: the bullet list before the
+         * installation part, each as (title, first sentence). "- **Four voices:** Maria and…"
+         * becomes ("Four voices", "Maria and…").
+         */
+        fun highlights(notes: String, max: Int = 4): List<Pair<String?, String>> {
+            val out = mutableListOf<Pair<String?, String>>()
+            for (raw in notes.lines()) {
+                val line = raw.trim()
+                // The bullets end where the installation steps begin.
+                if (out.isNotEmpty() && line.startsWith("**") && !line.startsWith("**Ритъм")) break
+                if (!line.startsWith("- ") && !line.startsWith("* ")) continue
+                val item = line.drop(2).trim()
+                val m = Regex("""^\*\*(.+?)\*\*:?\s*(.*)$""").find(item)
+                val (title, text) = if (m != null) {
+                    m.groupValues[1].trim().trimEnd(':').trim() to m.groupValues[2]
+                } else null to item
+                val clean = text.replace("**", "").replace("`", "").trim()
+                val sentence = Regex("""^(.+?[.!?])(\s|$)""").find(clean)?.groupValues?.get(1) ?: clean
+                if (title == null && sentence.isBlank()) continue
+                // Under its own title the sentence stands alone, so it starts with a capital.
+                out += title to sentence.replaceFirstChar { it.uppercase() }
+                if (out.size == max) break
+            }
+            return out
+        }
 
         /** The newest published release whose tag starts with [prefix] and that has an APK. */
         fun newest(json: String, prefix: String): ReleaseInfo? {

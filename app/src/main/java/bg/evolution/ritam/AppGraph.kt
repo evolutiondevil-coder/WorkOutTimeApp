@@ -36,6 +36,8 @@ class AppGraph private constructor(val context: Context) {
     init {
         // The language follows Settings (or the phone, when set to automatic).
         scope.launch { settings.flow.collect { I18n.lang = I18n.resolve(it.language) } }
+        // Installing an update closes the app, so it waits until the workout is over.
+        updates.busy = { workout.inProgress }
         // A workout that was still open when the app was closed by force is kept and closed now.
         scope.launch { if (!workout.inProgress) repository.closeUnfinished() }
         wear.start()

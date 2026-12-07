@@ -41,6 +41,9 @@ import bg.evolution.ritam.ui.onboarding.TourState
 import bg.evolution.ritam.ui.onboarding.WelcomeScreen
 import bg.evolution.ritam.ui.settings.SettingsScreen
 import bg.evolution.ritam.ui.theme.RitamTheme
+import bg.evolution.ritam.ui.update.UpdateSheet
+import bg.evolution.ritam.update.ReleaseInfo
+import bg.evolution.ritam.update.UpdateState
 import bg.evolution.ritam.ui.workout.WorkoutActions
 import bg.evolution.ritam.ui.workout.WorkoutContent
 import bg.evolution.ritam.workout.LiveWorkout
@@ -309,6 +312,39 @@ class ScreenshotTest {
     @Test fun tour4() { tourShot("21-tour-4-start", 3) }
     @Test fun tour5() { tourShot("21-tour-5-journal", 4) }
     @Test fun tour6() { tourShot("21-tour-6-settings", 5) }
+
+    // The welcome pages resting (nothing of the pages beside) and halfway through a swipe.
+    @Test fun welcomeSwipe() { shot("20-welcome-swipe", advanceMs = 2_500) { WelcomeScreen(graph, {}, startPage = 1, startOffset = 0.35f) } }
+
+    // ---- a new version ------------------------------------------------------------------------
+
+    /** The update screen with the notes this version is released with. */
+    private fun release() = ReleaseInfo(
+        version = "1.4.0",
+        notes = File("../release/RELEASE_NOTES.md").readText(),
+        apkUrl = "https://github.com/o/r/releases/download/v1.4.0/Ritam-1.4.0.apk",
+        apkSize = 1,
+        pageUrl = "https://github.com/o/r/releases/tag/v1.4.0",
+    )
+
+    private fun updateShot(name: String, state: UpdateState) {
+        seed()
+        shot(name, advanceMs = 2_000) {
+            Tabs(Tab.HOME, {}, { HomeScreen(graph, {}, {}) }, {}, {})
+            UpdateSheet(state, "1.3.0", onUpdate = {}, onLater = {}, onAllowInstalls = {})
+        }
+    }
+
+    @Test fun updateReady() { updateShot("40-update", UpdateState.ReadyToInstall(release(), File("update.apk"))) }
+
+    @Test fun updatePermission() { updateShot("41-update-permission", UpdateState.Failed(UpdateState.Reason.PERMISSION, release())) }
+
+    @Test fun updateInstalling() { updateShot("42-update-installing", UpdateState.Installing(release())) }
+
+    @Test @Config(qualifiers = NARROW)
+    fun updateNarrow() { updateShot("43-update-narrow", UpdateState.ReadyToInstall(release(), File("update.apk"))) }
+
+    @Test fun updateEnglish() { english(); updateShot("44-en-update", UpdateState.ReadyToInstall(release(), File("update.apk"))) }
 
     // ---- English -----------------------------------------------------------------------------
 

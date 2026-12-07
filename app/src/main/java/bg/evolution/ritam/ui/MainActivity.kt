@@ -5,6 +5,10 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import kotlinx.coroutines.delay
+import bg.evolution.ritam.update.UpdateState
+import bg.evolution.ritam.ui.update.release
+import bg.evolution.ritam.ui.update.UpdateSheet
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -90,7 +94,6 @@ class MainActivity : ComponentActivity() {
         val graph = AppGraph.get(this)
         // The phone's language may have changed while the app was away (when set to automatic).
         I18n.lang = I18n.resolve(graph.settings.current.language)
-        graph.updates.checkOnStart()
         if (savedInstanceState == null) readStart(intent)
         // The launch animation plays when the app is opened, not after a rotation or from the watch.
         val playIntro = savedInstanceState == null && startRequest.value == null && !graph.workout.inProgress
@@ -111,12 +114,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (WatchApp.isWatch(this)) return
+        val updates = AppGraph.get(this).updates
+        // Every time the app comes to the screen (not only when it starts): look for a new version,
+        // and finish an install that was waiting for the permission to install updates.
+        updates.resumeAfterPermission()
+        updates.checkIfDue()
+    }
+
     companion object {
         const val EXTRA_START = "start"
     }
 }
 
 enum class Tab { HOME, HISTORY, SETTINGS }
+
+/** "Later" on the update screen: offer that version again the next day. */
+private const val LATER_MS = 24 * 3600_000L
 
 /** Screens opened on top of the tabs. */
 sealed interface Overlay {
@@ -188,6 +204,23 @@ fun RitamRoot(graph: AppGraph, startRequest: ActivityType? = null, onStartHandle
     val showTour = onboarding && welcomeSeen && !introPlaying
     LaunchedEffect(showTour) { if (showTour) tab = Tab.HOME }
 
+    // A new version downloaded in the background: offer it once the app is idle on its tabs
+    // (not during a workout, the opening animation or the first-run guide).
+    val update by graph.updates.state.collectAsStateWithLifecycle()
+    var updateSheet by rememberSaveable { mutableStateOf(false) }
+    val canOfferUpdate = route == "tabs" && !onboarding && !introPlaying
+    LaunchedEffect(update, canOfferUpdate) {
+        val ready = update as? UpdateState.ReadyToInstall ?: return@LaunchedEffect
+        val s = graph.settings.current
+        val later = s.updateLater == ready.release.version && System.currentTimeMillis() < s.updateLaterUntil
+        if (canOfferUpdate && !later && !updateSheet) {
+            delay(700)
+            updateSheet = true
+        }
+    }
+    LaunchedEffect(update.release() == null) { if (update.release() == null) updateSheet = false }
+    val showUpdate = updateSheet && route == "tabs"
+
     CompositionLocalProvider(LocalTour provides tour) {
     Box(Modifier.fillMaxSize()) {
     AnimatedContent(
@@ -220,7 +253,12 @@ fun RitamRoot(graph: AppGraph, startRequest: ActivityType? = null, onStartHandle
                 else -> Tabs(
                     tab = tab,
                     onTab = { tab = it },
-                    home = { HomeScreen(graph, onStart = ::start, onOpenWorkout = { stack += Overlay.Detail(it) }) },
+                    home = {
+                        HomeScreen(graph, onStart = ::start, onOpenWorkout = { stack += Overlay.Detail(it) }, onUpdate = {
+                            updateSheet = true
+                            graph.updates.install()
+                        })
+                    },
                     history = { HistoryScreen(graph, onOpen = { stack += Overlay.Detail(it) }) },
                     settings = {
                         SettingsScreen(graph, onPair = { stack += Overlay.Pairing }, onReplayIntro = {
@@ -239,6 +277,22 @@ fun RitamRoot(graph: AppGraph, startRequest: ActivityType? = null, onStartHandle
     }
     if (showTour) {
         TourOverlay(tour, onFinish = { scope.launch { graph.settings.setOnboardingDone(true) } })
+    }
+    AnimatedVisibility(
+        showUpdate,
+        enter = fadeIn(tween(300)) + slideInVertically(tween(420)) { it / 3 },
+        exit = fadeOut(tween(250)) + slideOutVertically(tween(300)) { it / 4 },
+    ) {
+        UpdateSheet(
+            state = update,
+            currentVersion = graph.updates.currentVersion,
+            onUpdate = { graph.updates.install() },
+            onLater = {
+                updateSheet = false
+                update.release()?.let { r -> scope.launch { graph.settings.setUpdateLater(r.version, System.currentTimeMillis() + LATER_MS) } }
+            },
+            onAllowInstalls = { runCatching { context.startActivity(graph.updates.installPermissionIntent()) } },
+        )
     }
     }
     }

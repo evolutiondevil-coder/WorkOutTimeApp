@@ -74,6 +74,7 @@ import bg.evolution.ritam.core.Phrases
 import bg.evolution.ritam.core.ThemeMode
 import bg.evolution.ritam.core.AppLanguage
 import bg.evolution.ritam.core.IntroStyle
+import bg.evolution.ritam.core.Fmt
 import bg.evolution.ritam.core.VoicePreset
 import bg.evolution.ritam.core.isEnglish
 import bg.evolution.ritam.ui.components.ChoiceRow
@@ -100,13 +101,13 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Uni
     val voice by graph.voice.state.collectAsStateWithLifecycle()
     val hr by graph.heartRate.state.collectAsStateWithLifecycle()
     val update by graph.updates.state.collectAsStateWithLifecycle()
+    val lastChecked by graph.updates.lastChecked.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val c = LocalRitam.current
     val accent = RunAccent
     val repo = graph.settings
     var pickEngine by remember { mutableStateOf(false) }
-    var pickVoice by remember { mutableStateOf(false) }
     val preview = LocalInspectionMode.current
     val watch by graph.wear.watch.collectAsStateWithLifecycle()
     val hc = graph.healthConnect
@@ -147,14 +148,19 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Uni
                         graph.voice.preview(Phrases.TEST, v)
                     },
                 )
-                if (!isEnglish && s.voice != VoicePreset.MARIA && s.ttsVoice == null) {
+                if (!isEnglish && s.voice != VoicePreset.MARIA) {
                     Spacer(Modifier.height(8.dp))
+                    val problem = voice.reshapeProblem
                     Text(
-                        tr(
-                            "Телефонът има един български глас. Елена, Петър и Георги се получават от него, като се сменят височината и тембърът, затова са малко по-бавни при първото изречение.",
+                        if (problem == null) tr(
+                            "Телефонът има един български глас. Елена, Петър и Георги се получават от него, като се сменят височината и тембърът, затова първото изречение с тях идва с малко закъснение.",
+                            "",
+                        ) else tr(
+                            "На този телефон тембърът не може да се смени, затова Елена, Петър и Георги се различават само по височина. (Код: $problem)",
                             "",
                         ),
-                        style = MaterialTheme.typography.bodySmall, color = c.muted,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (problem == null) c.muted else Color(0xFFFFB25B),
                     )
                 }
                 Spacer(Modifier.height(12.dp))
@@ -164,9 +170,6 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Uni
                 VoiceStatusLine(voice) { runCatching { context.startActivity(graph.voice.installDataIntent()) } }
                 LinkRow(tr("Говорен двигател", "Speech engine"), voice.engines.firstOrNull { it.packageName == voice.engine }?.label ?: if (s.ttsEngine == null) tr("Автоматично", "Automatic") else s.ttsEngine!!) {
                     graph.voice.warmUp(); pickEngine = true
-                }
-                if (voice.voices.size > 1) {
-                    LinkRow(tr("Глас", "Voice"), voice.voices.firstOrNull { it.name == (s.ttsVoice ?: voice.voice) }?.label ?: tr("Автоматично", "Automatic")) { pickVoice = true }
                 }
             }
 
@@ -385,7 +388,8 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Uni
                 Text(
                     when (update) {
                         UpdateState.Checking -> tr("Проверка за нова версия…", "Checking for a new version…")
-                        UpdateState.UpToDate -> tr("Имаш последната версия.", "You have the latest version.")
+                        UpdateState.UpToDate -> tr("Имаш последната версия.", "You have the latest version.") +
+                            (lastChecked?.let { tr(" Проверено: ", " Checked: ") + Fmt.day(it).lowercase(bg.evolution.ritam.core.I18n.locale) + ", " + Fmt.time(it) + "." } ?: "")
                         is UpdateState.Downloading -> tr("Изтегля се нова версия…", "Downloading a new version…")
                         is UpdateState.ReadyToInstall -> tr("Нова версия е готова за инсталиране.", "A new version is ready to install.")
                         is UpdateState.Failed -> tr("Няма връзка с GitHub или още няма публикувана версия.", "Can’t reach GitHub, or no version has been published yet.")
@@ -394,7 +398,11 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Uni
                     style = MaterialTheme.typography.bodySmall, color = c.muted,
                 )
                 Spacer(Modifier.height(10.dp))
-                SwitchRow(tr("Автоматично обновяване", "Automatic updates"), tr("Проверка при отваряне", "Check when the app opens"), s.autoUpdate) { v -> scope.launch { repo.setAutoUpdate(v) } }
+                SwitchRow(
+                    tr("Автоматично обновяване", "Automatic updates"),
+                    tr("Проверява в GitHub при всяко отваряне и показва новата версия", "Checks GitHub every time the app opens and shows the new version"),
+                    s.autoUpdate,
+                ) { v -> scope.launch { repo.setAutoUpdate(v) } }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (update is UpdateState.ReadyToInstall) PillButton(tr("Инсталирай", "Install"), accent) { graph.updates.install() }
                     else PillButton(tr("Провери сега", "Check now"), accent) { graph.updates.checkNow() }
@@ -412,15 +420,6 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Uni
             selected = s.ttsEngine,
             onPick = { scope.launch { repo.setTtsEngine(it) } },
             onDismiss = { pickEngine = false },
-        )
-    }
-    if (pickVoice) {
-        ChoiceDialog(
-            title = tr("Глас", "Voice"),
-            options = listOf<Pair<String?, String>>(null to tr("Автоматично", "Automatic")) + voice.voices.map { it.name to it.label },
-            selected = s.ttsVoice,
-            onPick = { scope.launch { repo.setTtsVoice(it) }; graph.voice.preview(Phrases.TEST) },
-            onDismiss = { pickVoice = false },
         )
     }
 }

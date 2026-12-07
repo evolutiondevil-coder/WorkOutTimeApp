@@ -55,6 +55,11 @@ data class VoiceState(
     val speaking: String? = null,
     /** The voice that is speaking it. */
     val speakingVoice: VoicePreset? = null,
+    /**
+     * Why the reshaped voices (Elena, Peter, George) could not be made on this phone, if they
+     * couldn't; they then differ from Maria only in pitch.
+     */
+    val reshapeProblem: String? = null,
 ) {
     /** NO_LANGUAGE: the engine has no voice for the app's language (or it isn't downloaded). */
     enum class Status { IDLE, LOADING, READY, NO_LANGUAGE, NO_ENGINE }
@@ -98,6 +103,8 @@ class VoiceCoach(
     private val generation = AtomicInteger(0)
     private val synths = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
     private val cache = LruCache<String, Pcm>(48)
+    /** Reshaping failed this many times in a row with the current engine. */
+    private val reshapeFailures = AtomicInteger(0)
     @Volatile private var track: AudioTrack? = null
     private val voiceDir = File(context.cacheDir, "voice")
 
@@ -145,6 +152,7 @@ class VoiceCoach(
         tts = null
         triedFallback = false
         cache.evictAll()
+        reshapeFailures.set(0)
         open(settings.value.ttsEngine)
     }
 
@@ -230,21 +238,17 @@ class VoiceCoach(
     }
 
     /**
-     * The engine's own voice for [preset], or null when the preset is made by reshaping the
-     * default voice. A voice picked by hand in Settings always wins.
+     * The engine's own voice for [preset] in English, where the engines have several real voices.
+     * Null in Bulgarian: the engines have one woman's voice, and guessing a "man's" voice from its
+     * name turned out to pick that same voice, so every Bulgarian preset but Maria is reshaped.
      */
     private fun realVoiceFor(t: TextToSpeech, preset: VoicePreset): Voice? {
-        val all = languageVoices(t)
-        settings.value.ttsVoice?.let { name -> all.firstOrNull { it.name == name }?.let { return it } }
-        val offline = all.filter { installed(it) && !it.isNetworkConnectionRequired }
-        if (lang == Lang.EN) {
-            ENGLISH[preset].orEmpty().forEach { prefix ->
-                offline.firstOrNull { it.name.startsWith(prefix) }?.let { return it }
-            }
-            return offline.filter { isMale(it) == preset.male }.maxByOrNull { it.quality }
+        if (lang != Lang.EN) return null
+        val offline = languageVoices(t).filter { installed(it) && !it.isNetworkConnectionRequired }
+        ENGLISH[preset].orEmpty().forEach { prefix ->
+            offline.firstOrNull { it.name.startsWith(prefix) }?.let { return it }
         }
-        // A real Bulgarian man's voice, where an engine has one.
-        return if (preset.male) offline.firstOrNull(::isMale) else null
+        return offline.filter { isMale(it) == preset.male }.maxByOrNull { it.quality }
     }
 
     /** The voice to reshape: the best plain voice of the language. */
@@ -262,10 +266,24 @@ class VoiceCoach(
         val real = realVoiceFor(t, preset)
         if (real != null) return Plan(real, shaped = false, pitch = s.pitchAdjust.coerceIn(0.4f, 2f), rate = rate, formant = 1f)
         if (preset == VoicePreset.MARIA) return Plan(baseVoice(t), shaped = false, pitch = s.pitchAdjust.coerceIn(0.4f, 2f), rate = rate, formant = 1f)
+        // Reshaping doesn't work with this engine: at least the pitch tells the voices apart,
+        // without waiting for a sentence that won't come.
+        if (reshapeFailures.get() >= GIVE_UP_AFTER) return plainPlan(t, preset)
         // Reshaped: moving the formants also moves the pitch by the same factor, so the engine is
         // asked only for the rest of the change.
         val pitch = (preset.pitch / preset.formant * s.pitchAdjust).coerceIn(0.4f, 2f)
         return Plan(baseVoice(t), shaped = true, pitch = pitch, rate = rate, formant = preset.formant)
+    }
+
+    /** [preset] said by the engine directly, with only its pitch and pace. */
+    private fun plainPlan(t: TextToSpeech, preset: VoicePreset): Plan {
+        val s = settings.value
+        return Plan(
+            baseVoice(t), shaped = false,
+            pitch = (preset.pitch * s.pitchAdjust).coerceIn(0.4f, 2f),
+            rate = (s.speechRate * preset.rate).coerceIn(0.5f, 2f),
+            formant = 1f,
+        )
     }
 
     private fun applyPlan(t: TextToSpeech, p: Plan) {
@@ -300,6 +318,10 @@ class VoiceCoach(
             shapedQueue.trySend(Request(text, flush, preset, generation.get()))
             return
         }
+        speakNow(t, p, text, preset, flush)
+    }
+
+    private fun speakNow(t: TextToSpeech, p: Plan, text: String, preset: VoicePreset, flush: Boolean) {
         applyPlan(t, p)
         val id = "u" + ids.incrementAndGet()
         synchronized(texts) { texts[id] = text to preset }
@@ -343,17 +365,42 @@ class VoiceCoach(
         synths[id] = finished
         val plan = withContext(Dispatchers.Main) {
             val p = plan(t, preset)
+            if (!p.shaped) return@withContext null
             applyPlan(t, p)
             if (t.synthesizeToFile(text, Bundle(), file, id) == TextToSpeech.SUCCESS) p else null
         }
-        val ok = plan != null && (withTimeoutOrNull(10_000) { finished.await() } ?: false)
+        if (plan == null && !withContext(Dispatchers.Main) { plan(t, preset).shaped }) {
+            // Not a failure: this voice is no longer reshaped (reshaping was given up on).
+            synths.remove(id)
+            return null
+        }
+        val result = if (plan == null) null else withTimeoutOrNull(10_000) { finished.await() }
         synths.remove(id)
-        val raw = if (ok) Wav.read(file) else null
+        val raw = if (result == true) Wav.read(file) else null
+        val size = file.length()
         file.delete()
-        if (raw == null || plan == null) return null
+        if (raw == null || plan == null) {
+            reshapeFailed(
+                when {
+                    plan == null -> "synth"
+                    result == null -> "timeout"
+                    result == false -> "engine"
+                    else -> "wav $size"
+                },
+            )
+            return null
+        }
         val shaped = VoiceShaper.shape(raw, plan.formant)
         cache.put(key, shaped)
+        reshapeFailures.set(0)
+        if (_state.value.reshapeProblem != null) _state.value = _state.value.copy(reshapeProblem = null)
         return shaped
+    }
+
+    private fun reshapeFailed(reason: String) {
+        Log.w(TAG, "Reshaping failed: $reason")
+        reshapeFailures.incrementAndGet()
+        _state.value = _state.value.copy(reshapeProblem = reason)
     }
 
     /** Plays reshaped sentences one after another; a flush or stop skips what is left. */
@@ -361,8 +408,13 @@ class VoiceCoach(
         for (r in shapedQueue) {
             try {
                 if (r.generation != generation.get()) continue
-                val pcm = render(r.text, r.preset) ?: continue
+                val pcm = render(r.text, r.preset)
                 if (r.generation != generation.get()) continue
+                if (pcm == null) {
+                    // Said by the engine at the voice's pitch rather than not at all.
+                    withContext(Dispatchers.Main) { tts?.let { t -> speakNow(t, plainPlan(t, r.preset), r.text, r.preset, flush = false) } }
+                    continue
+                }
                 requestFocus()
                 _state.value = _state.value.copy(speaking = r.text, speakingVoice = r.preset)
                 play(pcm, r.generation)
@@ -483,6 +535,9 @@ class VoiceCoach(
     }
 
     companion object {
+        /** After this many failed sentences in a row the engine's plain voice is used straight away. */
+        private const val GIVE_UP_AFTER = 2
+
         private const val TAG = "VoiceCoach"
         const val GOOGLE_TTS = "com.google.android.tts"
         val BULGARIAN: Locale = Locale.forLanguageTag("bg-BG")

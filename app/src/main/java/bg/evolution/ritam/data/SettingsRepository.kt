@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -65,6 +66,9 @@ data class AppSettings(
     // Look
     val theme: ThemeMode = ThemeMode.DARK,
     val autoUpdate: Boolean = true,
+    /** "Later" on the update screen: that version isn't offered again until [updateLaterUntil]. */
+    val updateLater: String? = null,
+    val updateLaterUntil: Long = 0,
     /** Copy finished workouts to Health Connect. */
     val healthConnect: Boolean = false,
     val batteryTipDismissed: Boolean = false,
@@ -128,6 +132,8 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         val hrName = stringPreferencesKey("hr_name")
         val theme = stringPreferencesKey("theme")
         val autoUpdate = booleanPreferencesKey("auto_update")
+        val updateLater = stringPreferencesKey("update_later")
+        val updateLaterUntil = longPreferencesKey("update_later_until")
         val healthConnect = booleanPreferencesKey("health_connect")
         val batteryTip = booleanPreferencesKey("battery_tip_dismissed")
         fun time(t: ActivityType) = intPreferencesKey("announce_time_${t.name}")
@@ -196,6 +202,8 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
             hrName = p[K.hrName]?.takeIf { it.isNotBlank() },
             theme = p[K.theme]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: d.theme,
             autoUpdate = p[K.autoUpdate] ?: d.autoUpdate,
+            updateLater = p[K.updateLater]?.takeIf { it.isNotBlank() },
+            updateLaterUntil = p[K.updateLaterUntil] ?: 0L,
             healthConnect = p[K.healthConnect] ?: d.healthConnect,
             batteryTipDismissed = p[K.batteryTip] ?: d.batteryTipDismissed,
             language = p[K.language]?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() } ?: d.language,
@@ -248,6 +256,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     suspend fun setHrDevice(address: String?, name: String?) = edit { it[K.hrAddress] = address.orEmpty(); it[K.hrName] = name.orEmpty() }
     suspend fun setTheme(v: ThemeMode) = edit { it[K.theme] = v.name }
     suspend fun setAutoUpdate(v: Boolean) = edit { it[K.autoUpdate] = v }
+    suspend fun setUpdateLater(version: String?, until: Long) = edit { it[K.updateLater] = version.orEmpty(); it[K.updateLaterUntil] = until }
     suspend fun setHealthConnect(v: Boolean) = edit { it[K.healthConnect] = v }
     suspend fun dismissBatteryTip() = edit { it[K.batteryTip] = true }
     suspend fun setLanguage(v: AppLanguage) = edit { it[K.language] = v.name }

@@ -114,7 +114,12 @@ import java.time.LocalTime
 import bg.evolution.ritam.core.tr
 
 @Composable
-fun HomeScreen(graph: AppGraph, onStart: (ActivityType) -> Unit, onOpenWorkout: (Long) -> Unit) {
+fun HomeScreen(
+    graph: AppGraph,
+    onStart: (ActivityType) -> Unit,
+    onOpenWorkout: (Long) -> Unit,
+    onUpdate: () -> Unit = { graph.updates.install() },
+) {
     val s by graph.settings.flow.collectAsStateWithLifecycle()
     val workouts by graph.repository.observeAll().collectAsStateWithLifecycle(emptyList())
     val voice by graph.voice.state.collectAsStateWithLifecycle()
@@ -160,7 +165,7 @@ fun HomeScreen(graph: AppGraph, onStart: (ActivityType) -> Unit, onOpenWorkout: 
             Spacer(Modifier.height(16.dp))
             WeekStrip(stats.weekCount, stats.weekDistanceM, stats.weekActiveMs)
 
-            UpdateBanner(update, onInstall = { graph.updates.install() })
+            UpdateBanner(update, onInstall = onUpdate)
             if (voice.status == VoiceState.Status.NO_LANGUAGE || voice.status == VoiceState.Status.NO_ENGINE) {
                 Spacer(Modifier.height(12.dp))
                 InfoCard(

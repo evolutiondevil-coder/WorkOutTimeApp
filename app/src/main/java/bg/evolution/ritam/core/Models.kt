@@ -48,7 +48,7 @@ enum class VoicePreset(
     val rate: Float,
 ) {
     MARIA(male = false, pitch = 1.0f, formant = 1.0f, rate = 1.0f),
-    ELENA(male = false, pitch = 1.14f, formant = 1.07f, rate = 1.04f),
+    ELENA(male = false, pitch = 1.2f, formant = 1.08f, rate = 1.06f),
     PETAR(male = true, pitch = 0.6f, formant = 0.84f, rate = 1.0f),
     GEORGI(male = true, pitch = 0.5f, formant = 0.79f, rate = 0.94f),
     ;
