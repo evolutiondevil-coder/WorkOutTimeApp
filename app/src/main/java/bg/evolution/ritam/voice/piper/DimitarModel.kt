@@ -35,9 +35,22 @@ class DimitarModel(private val context: Context, private val scope: CoroutineSco
 
     enum class Reason { NETWORK, SPACE, DAMAGED, LOAD }
 
-    private val dir = File(context.filesDir, "voices")
+    // Not in the phone's backup: it would fill the 25 MB an app has there and leave the workouts out.
+    private val dir = File(context.noBackupFilesDir, "voices")
     private val file = File(dir, FILE_NAME)
-    private val _state = MutableStateFlow<State>(if (file.length() == SIZE) State.Ready else State.Missing)
+    private val _state = MutableStateFlow<State>(if (moveFromFiles() || file.length() == SIZE) State.Ready else State.Missing)
+
+    /** 1.5.0 kept the model with the backed-up files; it is moved out of them. */
+    private fun moveFromFiles(): Boolean {
+        val oldDir = File(context.filesDir, "voices")
+        if (!oldDir.exists()) return false
+        val old = File(oldDir, FILE_NAME)
+        dir.mkdirs()
+        val ok = old.length() == SIZE && old.renameTo(file)
+        oldDir.listFiles()?.forEach { it.delete() }
+        oldDir.delete()
+        return ok
+    }
     val state: StateFlow<State> = _state.asStateFlow()
 
     private var job: Job? = null

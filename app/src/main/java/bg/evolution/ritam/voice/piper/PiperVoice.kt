@@ -32,6 +32,8 @@ class PiperVoice(model: File, configJson: String, private val text: PiperText) :
         noiseScale = inference.optDouble("noise_scale", 0.667).toFloat()
         lengthScale = inference.optDouble("length_scale", 1.0).toFloat()
         noiseW = inference.optDouble("noise_w", 0.8).toFloat()
+        // No usage reports to Microsoft (the app also removes ONNX Runtime's start-up reporter).
+        runCatching { env.setTelemetry(false) }
         val options = OrtSession.SessionOptions().apply {
             setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
             setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(1, 4))

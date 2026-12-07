@@ -5,6 +5,9 @@
     <!-- Checking GitHub for a new version of the app. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- ONNX Runtime (the Dimitar voice) asks for this for its usage reports to Microsoft; those
+         are turned off (see the provider below), so the permission isn't needed. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
 
     <!-- Running and walking: distance and pace from GPS, steps from the step counter. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -62,6 +65,13 @@
         android:supportsRtl="false"
         android:theme="@style/Theme.Ritam"
         tools:targetApi="36">
+
+        <!-- ONNX Runtime starts its usage reports to Microsoft at every launch, and loads its
+             36 MB library for it, even when Dimitar isn't used. Ritam sends no usage data. -->
+        <provider
+            android:name="ai.onnxruntime.TelemetryInitializer"
+            android:authorities="${applicationId}.onnxruntime_telemetry_initializer"
+            tools:node="remove" />
 
         <activity
             android:name=".ui.MainActivity"
