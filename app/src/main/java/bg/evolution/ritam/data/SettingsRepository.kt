@@ -224,7 +224,8 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     }
 
     suspend fun setVoiceEnabled(v: Boolean) = edit { it[K.voiceEnabled] = v }
-    suspend fun setVoice(v: VoicePreset) = edit { it[K.voice] = v.name; it[K.pitchAdjust] = 1f }
+    /** The pitch setting stays: it is the user's, on top of whichever voice they pick. */
+    suspend fun setVoice(v: VoicePreset) = edit { it[K.voice] = v.name }
     suspend fun setSpeechRate(v: Float) = edit { it[K.speechRate] = v }
     suspend fun setPitchAdjust(v: Float) = edit { it[K.pitchAdjust] = v }
     suspend fun setTtsEngine(v: String?) = edit { it[K.ttsEngine] = v.orEmpty(); it[K.ttsVoice] = "" }

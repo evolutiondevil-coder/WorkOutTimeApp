@@ -92,6 +92,7 @@ import bg.evolution.ritam.ui.theme.NumberStyle
 import bg.evolution.ritam.ui.theme.RunAccent
 import bg.evolution.ritam.update.UpdateState
 import bg.evolution.ritam.voice.VoiceState
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import bg.evolution.ritam.core.tr
 
@@ -164,8 +165,21 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Uni
                     )
                 }
                 Spacer(Modifier.height(12.dp))
-                SliderRow(tr("Скорост на говора", "Speaking rate"), s.speechRate, 0.6f..1.6f, "%.1f×".format(bg.evolution.ritam.core.I18n.locale, s.speechRate)) { v -> scope.launch { repo.setSpeechRate(v) } }
-                SliderRow(tr("Височина на гласа", "Pitch"), s.pitchAdjust, 0.7f..1.3f, if (s.pitchAdjust < 0.97f) tr("по-ниска", "lower") else if (s.pitchAdjust > 1.03f) tr("по-висока", "higher") else tr("обичайна", "normal")) { v -> scope.launch { repo.setPitchAdjust(v) } }
+                // Letting go of a slider says a sentence with the new setting, so the change is heard.
+                SliderRow(tr("Скорост на говора", "Speaking rate"), s.speechRate, 0.6f..1.6f, { "%.1f×".format(bg.evolution.ritam.core.I18n.locale, it) }) { v ->
+                    scope.launch {
+                        repo.setSpeechRate(v)
+                        repo.flow.first { it.speechRate == v }
+                        graph.voice.preview(Phrases.TEST)
+                    }
+                }
+                SliderRow(tr("Височина на гласа", "Pitch"), s.pitchAdjust, 0.7f..1.3f, { if (it < 0.97f) tr("по-ниска", "lower") else if (it > 1.03f) tr("по-висока", "higher") else tr("обичайна", "normal") }) { v ->
+                    scope.launch {
+                        repo.setPitchAdjust(v)
+                        repo.flow.first { it.pitchAdjust == v }
+                        graph.voice.preview(Phrases.TEST)
+                    }
+                }
                 Spacer(Modifier.height(4.dp))
                 VoiceStatusLine(voice) { runCatching { context.startActivity(graph.voice.installDataIntent()) } }
                 LinkRow(tr("Говорен двигател", "Speech engine"), voice.engines.firstOrNull { it.packageName == voice.engine }?.label ?: if (s.ttsEngine == null) tr("Автоматично", "Automatic") else s.ttsEngine!!) {
@@ -464,13 +478,14 @@ fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boo
 }
 
 @Composable
-private fun SliderRow(title: String, value: Float, range: ClosedFloatingPointRange<Float>, label: String, onChange: (Float) -> Unit) {
+private fun SliderRow(title: String, value: Float, range: ClosedFloatingPointRange<Float>, label: (Float) -> String, onChange: (Float) -> Unit) {
     val c = LocalRitam.current
     var local by remember(value) { mutableStateOf(value) }
     Column(Modifier.padding(vertical = 2.dp)) {
         Row {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = c.text, modifier = Modifier.weight(1f))
-            Text(label, style = MaterialTheme.typography.labelLarge, color = c.muted)
+            // Follows the finger, not only the saved value.
+            Text(label(local), style = MaterialTheme.typography.labelLarge, color = c.muted)
         }
         Slider(
             local, { local = it }, valueRange = range, onValueChangeFinished = { onChange(local) },

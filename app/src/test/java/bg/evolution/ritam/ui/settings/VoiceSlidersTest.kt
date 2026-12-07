@@ -1,0 +1,92 @@
+package bg.evolution.ritam.ui.settings
+
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.test.core.app.ApplicationProvider
+import bg.evolution.ritam.AppGraph
+import bg.evolution.ritam.core.I18n
+import bg.evolution.ritam.core.Lang
+import bg.evolution.ritam.core.VoicePreset
+import bg.evolution.ritam.ui.theme.RitamTheme
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/** The voice sliders in Settings: what you set is what is kept. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "bg-w411dp-h891dp-xxhdpi")
+class VoiceSlidersTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val graph by lazy { AppGraph.get(ApplicationProvider.getApplicationContext()) }
+
+    @Before
+    fun reset() = runBlocking {
+        graph.settings.resetAll()
+        I18n.lang = Lang.BG
+    }
+
+    /** Settings animate forever (the launch preview), so the clock is moved by hand. */
+    private fun show() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent { RitamTheme { SettingsScreen(graph, onPair = {}) } }
+        compose.mainClock.advanceTimeBy(1_000)
+    }
+
+    private fun sliders() = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
+
+    /** Drags the pitch slider most of the way to the right. */
+    private fun raisePitch() {
+        sliders()[1].performTouchInput {
+            down(center)
+            moveTo(centerRight.copy(x = width * 0.85f))
+            up()
+        }
+        compose.mainClock.advanceTimeBy(500)
+    }
+
+    private fun settled(check: () -> Boolean) {
+        val until = System.currentTimeMillis() + 5_000
+        while (!check() && System.currentTimeMillis() < until) {
+            compose.mainClock.advanceTimeBy(100)
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
+    }
+
+    @Test
+    fun draggingThePitchKeepsIt() {
+        show()
+        raisePitch()
+        settled { graph.settings.current.pitchAdjust > 1.1f }
+        assertTrue("pitch ${graph.settings.current.pitchAdjust}", graph.settings.current.pitchAdjust > 1.1f)
+        compose.onAllNodesWithText("висока", substring = true).onFirst().assertExists()
+    }
+
+    @Test
+    fun choosingAVoiceKeepsThePitch() {
+        show()
+        raisePitch()
+        settled { graph.settings.current.pitchAdjust > 1.1f }
+        val pitch = graph.settings.current.pitchAdjust
+        compose.onAllNodesWithText("Петър").onFirst().performClick()
+        compose.mainClock.advanceTimeBy(500)
+        settled { graph.settings.current.voice == VoicePreset.PETAR }
+        assertEquals(VoicePreset.PETAR, graph.settings.current.voice)
+        assertEquals(pitch, graph.settings.current.pitchAdjust, 0.001f)
+    }
+}

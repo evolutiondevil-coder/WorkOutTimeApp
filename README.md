@@ -137,7 +137,7 @@
    adb connect IP:порт
    ```
    ```bash
-   adb install Ritam-1.4.0.apk
+   adb install Ritam-1.4.1.apk
    ```
    Адресите и кода за сдвояване показва часовникът в „Отстраняване на грешки през Wi-Fi“.
 
