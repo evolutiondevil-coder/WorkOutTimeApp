@@ -4,7 +4,13 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -26,6 +32,9 @@ import bg.evolution.ritam.core.IntervalProgram
 import bg.evolution.ritam.core.Split
 import bg.evolution.ritam.core.SplitKind
 import bg.evolution.ritam.core.ThemeMode
+import bg.evolution.ritam.core.VoicePreset
+import bg.evolution.ritam.ui.components.VoicePicker
+import bg.evolution.ritam.voice.piper.DimitarModel
 import bg.evolution.ritam.data.WorkoutDetail
 import bg.evolution.ritam.data.WorkoutEntity
 import bg.evolution.ritam.sensors.GpsState
@@ -345,6 +354,28 @@ class ScreenshotTest {
     fun updateNarrow() { updateShot("43-update-narrow", UpdateState.ReadyToInstall(release(), File("update.apk"))) }
 
     @Test fun updateEnglish() { english(); updateShot("44-en-update", UpdateState.ReadyToInstall(release(), File("update.apk"))) }
+
+    // ---- Dimitar ------------------------------------------------------------------------------
+
+    /** The voice cards while Dimitar isn't on the phone, while he downloads, after a failure, and chosen. */
+    private fun dimitarShot(name: String) = shot(name, advanceMs = 1_000) {
+        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            for (state in listOf(
+                DimitarModel.State.Missing,
+                DimitarModel.State.Downloading(0.42f),
+                DimitarModel.State.Failed(DimitarModel.Reason.NETWORK),
+                DimitarModel.State.Ready,
+            )) {
+                val chosen = if (state == DimitarModel.State.Ready) VoicePreset.DIMITAR else VoicePreset.MARIA
+                VoicePicker(chosen, null, {}, dimitar = state)
+            }
+        }
+    }
+
+    @Test fun voicesDimitar() { dimitarShot("45-voices-dimitar") }
+
+    @Test @Config(qualifiers = NARROW)
+    fun voicesDimitarNarrow() { dimitarShot("45-voices-dimitar-narrow") }
 
     // ---- English -----------------------------------------------------------------------------
 

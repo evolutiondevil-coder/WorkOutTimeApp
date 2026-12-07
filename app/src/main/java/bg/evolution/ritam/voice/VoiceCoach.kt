@@ -20,6 +20,7 @@ import bg.evolution.ritam.core.Phrases
 import bg.evolution.ritam.core.VoicePreset
 import bg.evolution.ritam.core.tr
 import bg.evolution.ritam.data.AppSettings
+import bg.evolution.ritam.voice.piper.DimitarModel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,8 +57,8 @@ data class VoiceState(
     /** The voice that is speaking it. */
     val speakingVoice: VoicePreset? = null,
     /**
-     * Why the reshaped voices (Elena, Peter, George) could not be made on this phone, if they
-     * couldn't; they then differ from Maria only in pitch.
+     * Why Elena could not be reshaped on this phone, if she couldn't; she then differs from Maria
+     * only in pitch.
      */
     val reshapeProblem: String? = null,
 ) {
@@ -70,15 +71,17 @@ data class VoiceState(
  *
  * - Prefers an engine that has the language (on many Samsung phones the default engine has no
  *   Bulgarian, so Google's engine is used automatically when it is installed).
- * - Four voices ([VoicePreset]). English uses real voices of the engine where it has them. The
- *   Bulgarian engine has one woman's voice, so the others are rendered to a file, reshaped with
- *   [VoiceShaper] and played here; short sentences such as the countdown are kept ready.
+ * - The voices ([VoicePreset]). English uses real voices of the engine where it has them. The
+ *   Bulgarian engine has one woman's voice: Elena is made from it (rendered to a file, reshaped
+ *   with [VoiceShaper] and played here), and the man, Dimitar, is a Piper voice that runs on the
+ *   phone ([DimitarModel]). Short sentences such as the countdown are kept ready.
  * - Music and podcasts are lowered (ducked) while the coach speaks, then come back.
  */
 class VoiceCoach(
     private val context: Context,
     private val settings: StateFlow<AppSettings>,
     private val scope: CoroutineScope,
+    private val dimitar: DimitarModel,
 ) {
     private val _state = MutableStateFlow(VoiceState())
     val state: StateFlow<VoiceState> = _state.asStateFlow()
@@ -91,6 +94,8 @@ class VoiceCoach(
     private val inFlight = AtomicInteger(0)
     private val ids = AtomicInteger(0)
     private val texts = HashMap<String, Pair<String, VoicePreset>>()
+    /** Short silences said before a sentence while the music is being lowered. */
+    private val silences = ConcurrentHashMap.newKeySet<String>()
     private val audio = context.getSystemService(AudioManager::class.java)
     private var focus: AudioFocusRequest? = null
 
@@ -131,8 +136,13 @@ class VoiceCoach(
 
     /** Starts the engine early (on the home screen, and when a workout starts) so nothing is late. */
     fun warmUp() {
-        if (tts == null) open(settings.value.ttsEngine) else if (ready) prepareCommon()
+        if (tts == null) open(settings.value.ttsEngine)
+        // Dimitar doesn't wait for the engine: his model loads and the countdown is made now.
+        if (ready || usesDimitar(settings.value.voice)) prepareCommon()
     }
+
+    /** [preset] is Dimitar here and now: Bulgarian, with the model on the phone. */
+    private fun usesDimitar(preset: VoicePreset) = lang == Lang.BG && preset.inLang(lang) == VoicePreset.DIMITAR && dimitar.ready
 
     private fun open(engine: String?) {
         ready = false
@@ -265,7 +275,8 @@ class VoiceCoach(
         val rate = (s.speechRate * preset.rate).coerceIn(0.5f, 2f)
         val real = realVoiceFor(t, preset)
         if (real != null) return Plan(real, shaped = false, pitch = s.pitchAdjust.coerceIn(0.4f, 2f), rate = rate, formant = 1f)
-        if (preset == VoicePreset.MARIA) return Plan(baseVoice(t), shaped = false, pitch = s.pitchAdjust.coerceIn(0.4f, 2f), rate = rate, formant = 1f)
+        // Dimitar before his model is on the phone: Maria speaks meanwhile.
+        if (preset == VoicePreset.MARIA || preset == VoicePreset.DIMITAR) return Plan(baseVoice(t), shaped = false, pitch = s.pitchAdjust.coerceIn(0.4f, 2f), rate = rate, formant = 1f)
         // Reshaping doesn't work with this engine: at least the pitch tells the voices apart,
         // without waiting for a sentence that won't come.
         if (reshapeFailures.get() >= GIVE_UP_AFTER) return plainPlan(t, preset)
@@ -300,9 +311,17 @@ class VoiceCoach(
     }
 
     /** Speaks even when the voice is off in Settings (the "Try it" buttons), in [preset]'s voice. */
-    fun preview(text: String, preset: VoicePreset = settings.value.voice) = say(text, flush = true, preset = preset)
+    fun preview(text: String, preset: VoicePreset = settings.value.voice) = say(text, flush = true, chosen = preset)
 
-    private fun say(text: String, flush: Boolean, preset: VoicePreset) {
+    private fun say(text: String, flush: Boolean, chosen: VoicePreset) {
+        val preset = chosen.inLang(lang)
+        if (usesDimitar(preset)) {
+            // Dimitar needs nothing from the speech engine.
+            if (flush) { tts?.stop(); stopShaped() }
+            shapedWaiting.incrementAndGet()
+            shapedQueue.trySend(Request(text, flush, preset, generation.get()))
+            return
+        }
         val t = tts
         if (t == null || !ready) {
             if (flush) pending.clear()
@@ -325,10 +344,18 @@ class VoiceCoach(
         applyPlan(t, p)
         val id = "u" + ids.incrementAndGet()
         synchronized(texts) { texts[id] = text to preset }
-        requestFocus()
+        val lowering = requestFocus()
         inFlight.incrementAndGet()
         val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1f) }
-        val r = t.speak(text, if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, params, id)
+        var mode = if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+        if (lowering) {
+            // The music has only just been asked to go down: a moment of silence first, so the
+            // first word isn't lost under it.
+            val gap = "g" + ids.incrementAndGet()
+            silences += gap
+            if (t.playSilentUtterance(LEAD_MS, mode, gap) == TextToSpeech.SUCCESS) mode = TextToSpeech.QUEUE_ADD else silences -= gap
+        }
+        val r = t.speak(text, mode, params, id)
         if (r != TextToSpeech.SUCCESS) done(id)
     }
 
@@ -341,9 +368,11 @@ class VoiceCoach(
 
     /** Renders the sentences every workout uses, so the countdown is never late. */
     private fun prepareCommon() {
-        val t = tts ?: return
-        val preset = settings.value.voice
-        if (!plan(t, preset).shaped) return
+        val preset = settings.value.voice.inLang(lang)
+        if (!usesDimitar(preset)) {
+            val t = tts ?: return
+            if (!ready || !plan(t, preset).shaped) return
+        }
         val phrases = buildList {
             for (n in settings.value.countdownSec.coerceIn(0, 10) downTo 1) add(Phrases.countdown(n))
             add(Phrases.START); add(Phrases.PAUSE); add(Phrases.RESUME); add(Phrases.HALFWAY)
@@ -357,6 +386,7 @@ class VoiceCoach(
     private suspend fun render(text: String, preset: VoicePreset): Pcm? {
         val key = cacheKey(text, preset)
         cache.get(key)?.let { return it }
+        if (preset == VoicePreset.DIMITAR) return renderDimitar(text, key)
         val t = tts ?: return null
         voiceDir.mkdirs()
         val id = "s" + ids.incrementAndGet()
@@ -397,6 +427,19 @@ class VoiceCoach(
         return shaped
     }
 
+    /** Dimitar says [text] on the phone; the pitch setting moves his voice like the engine's. */
+    private suspend fun renderDimitar(text: String, key: String): Pcm? = withContext(Dispatchers.Default) {
+        val v = dimitar.voice() ?: return@withContext null
+        val s = settings.value
+        try {
+            val pcm = v.speak(text, rate = s.speechRate * VoicePreset.DIMITAR.rate)
+            VoiceShaper.shape(pcm, s.pitchAdjust.coerceIn(0.5f, 1.6f)).also { cache.put(key, it) }
+        } catch (e: Exception) {
+            Log.w(TAG, "Dimitar failed", e)
+            null
+        }
+    }
+
     private fun reshapeFailed(reason: String) {
         Log.w(TAG, "Reshaping failed: $reason")
         reshapeFailures.incrementAndGet()
@@ -415,7 +458,8 @@ class VoiceCoach(
                     withContext(Dispatchers.Main) { tts?.let { t -> speakNow(t, plainPlan(t, r.preset), r.text, r.preset, flush = false) } }
                     continue
                 }
-                requestFocus()
+                if (requestFocus()) delay(LEAD_MS)
+                if (r.generation != generation.get()) continue
                 _state.value = _state.value.copy(speaking = r.text, speakingVoice = r.preset)
                 play(pcm, r.generation)
             } catch (e: Exception) {
@@ -424,7 +468,7 @@ class VoiceCoach(
                 if (shapedWaiting.decrementAndGet() <= 0) {
                     shapedWaiting.set(0)
                     if (inFlight.get() == 0) {
-                        abandonFocus()
+                        releaseFocusSoon()
                         _state.value = _state.value.copy(speaking = null, speakingVoice = null)
                     }
                 }
@@ -482,7 +526,7 @@ class VoiceCoach(
 
     private val progress = object : UtteranceProgressListener() {
         override fun onStart(utteranceId: String) {
-            if (synths.containsKey(utteranceId)) return
+            if (synths.containsKey(utteranceId) || utteranceId in silences) return
             val said = synchronized(texts) { texts[utteranceId] }
             _state.value = _state.value.copy(speaking = said?.first, speakingVoice = said?.second)
         }
@@ -494,6 +538,7 @@ class VoiceCoach(
     }
 
     private fun finish(id: String, ok: Boolean) {
+        if (silences.remove(id)) return
         val synth = synths[id]
         if (synth != null) synth.complete(ok) else done(id)
     }
@@ -503,21 +548,40 @@ class VoiceCoach(
         if (inFlight.decrementAndGet() <= 0) {
             inFlight.set(0)
             if (shapedWaiting.get() == 0) {
-                abandonFocus()
+                releaseFocusSoon()
                 _state.value = _state.value.copy(speaking = null, speakingVoice = null)
             }
         }
     }
 
+    /**
+     * Asks Android to lower other apps' sound (music, podcasts) while the coach speaks. True if
+     * it wasn't lowered yet, so the coach waits a moment before the first word.
+     */
     @Synchronized
-    private fun requestFocus() {
-        if (focus != null) return
+    private fun requestFocus(): Boolean {
+        releaseJob?.cancel()
+        releaseJob = null
+        if (focus != null) return false
         val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             .setAudioAttributes(attributes)
             .setWillPauseWhenDucked(false)
             .build()
         runCatching { audio?.requestAudioFocus(req) }
         focus = req
+        return true
+    }
+
+    private var releaseJob: kotlinx.coroutines.Job? = null
+
+    /** The music comes back up a little after the last sentence, not between two sentences. */
+    @Synchronized
+    private fun releaseFocusSoon() {
+        releaseJob?.cancel()
+        releaseJob = scope.launch {
+            delay(HOLD_MS)
+            if (inFlight.get() == 0 && shapedWaiting.get() == 0) abandonFocus()
+        }
     }
 
     @Synchronized
@@ -537,6 +601,11 @@ class VoiceCoach(
     companion object {
         /** After this many failed sentences in a row the engine's plain voice is used straight away. */
         private const val GIVE_UP_AFTER = 2
+
+        /** Time for the music to go down before the first word. */
+        private const val LEAD_MS = 250L
+        /** How long the music stays down after a sentence, in case another follows. */
+        private const val HOLD_MS = 700L
 
         private const val TAG = "VoiceCoach"
         const val GOOGLE_TTS = "com.google.android.tts"

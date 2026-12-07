@@ -110,7 +110,7 @@ enum class TourSpot {
             "“Free” is a plain stopwatch. “Intervals” alternates work and rest by a program: Tabata, boxing rounds or your own.",
         )
         VOICE -> tr(
-            "Две жени и двама мъже. Докосни глас, за да го чуеш. Над тях избираш колко често гласът да казва времето и разстоянието.",
+            "Две жени и един мъж. Докосни глас, за да го чуеш. Над тях избираш колко често гласът да казва времето и разстоянието.",
             "Two women and two men. Tap a voice to hear it. Above them, choose how often it tells you your time and distance.",
         )
         START -> tr(

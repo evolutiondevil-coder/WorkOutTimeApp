@@ -447,6 +447,7 @@ private fun VoiceCard(s: AppSettings, type: ActivityType, accent: Accent, graph:
             Text(tr("Кой говори", "Who speaks"), style = MaterialTheme.typography.labelLarge, color = c.muted)
             Spacer(Modifier.height(8.dp))
             val speaking by graph.voice.state.collectAsStateWithLifecycle()
+            val dimitarState by graph.dimitar.state.collectAsStateWithLifecycle()
             VoicePicker(
                 selected = s.voice,
                 speaking = speaking.speakingVoice,
@@ -454,6 +455,8 @@ private fun VoiceCard(s: AppSettings, type: ActivityType, accent: Accent, graph:
                     scope.launch { graph.settings.setVoice(v) }
                     graph.voice.preview(samplePhrase(type, a.timeEverySec, a.distanceEveryM), v)
                 },
+                dimitar = dimitarState,
+                onDownloadDimitar = { graph.downloadDimitar() },
             )
         }
         if (!s.voiceEnabled) {

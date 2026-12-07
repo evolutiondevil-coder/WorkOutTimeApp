@@ -49,8 +49,12 @@ enum class VoicePreset(
 ) {
     MARIA(male = false, pitch = 1.0f, formant = 1.0f, rate = 1.0f),
     ELENA(male = false, pitch = 1.2f, formant = 1.08f, rate = 1.06f),
+    /** English only: a real man's voice of the engine. */
     PETAR(male = true, pitch = 0.6f, formant = 0.84f, rate = 1.0f),
+    /** English only: a real man's voice of the engine. */
     GEORGI(male = true, pitch = 0.5f, formant = 0.79f, rate = 0.94f),
+    /** Bulgarian only: Piper's voice "dimitar", a real man's voice that runs on the phone. */
+    DIMITAR(male = true, pitch = 1.0f, formant = 1.0f, rate = 1.0f),
     ;
 
     val title: String get() = when (this) {
@@ -58,6 +62,7 @@ enum class VoicePreset(
         ELENA -> tr("Елена", "Elena")
         PETAR -> tr("Петър", "Peter")
         GEORGI -> tr("Георги", "George")
+        DIMITAR -> tr("Димитър", "Dimitar")
     }
 
     val description: String get() = when (this) {
@@ -65,6 +70,23 @@ enum class VoicePreset(
         ELENA -> tr("Енергичен", "Bright")
         PETAR -> tr("Ясен", "Clear")
         GEORGI -> tr("Дълбок", "Deep")
+        DIMITAR -> tr("Истински мъжки", "Real male")
+    }
+
+    /** This voice in [lang]: a man's voice of the other language becomes that language's man. */
+    fun inLang(lang: Lang): VoicePreset = when {
+        lang == Lang.BG && (this == PETAR || this == GEORGI) -> DIMITAR
+        lang == Lang.EN && this == DIMITAR -> PETAR
+        else -> this
+    }
+
+    companion object {
+        /**
+         * The voices offered in [lang]. Bulgarian has two women made from the phone's voice and
+         * Dimitar; the men made from a woman's voice didn't sound like men, so they are gone.
+         */
+        fun choices(lang: Lang): List<VoicePreset> =
+            if (lang == Lang.BG) listOf(MARIA, ELENA, DIMITAR) else listOf(MARIA, ELENA, PETAR, GEORGI)
     }
 }
 

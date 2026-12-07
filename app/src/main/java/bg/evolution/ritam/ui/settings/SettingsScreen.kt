@@ -76,6 +76,7 @@ import bg.evolution.ritam.core.AppLanguage
 import bg.evolution.ritam.core.IntroStyle
 import bg.evolution.ritam.core.Fmt
 import bg.evolution.ritam.core.VoicePreset
+import bg.evolution.ritam.voice.piper.DimitarModel
 import bg.evolution.ritam.core.isEnglish
 import bg.evolution.ritam.ui.components.ChoiceRow
 import bg.evolution.ritam.ui.components.VoicePicker
@@ -141,6 +142,7 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Uni
             GlassCard(Modifier.fillMaxWidth().animateContentSize()) {
                 SwitchRow(tr("Гласови съобщения", "Voice announcements"), tr("Време, разстояние, темпо и интервали", "Time, distance, pace and intervals"), s.voiceEnabled) { v -> scope.launch { repo.setVoiceEnabled(v) } }
                 Spacer(Modifier.height(12.dp))
+                val dimitarState by graph.dimitar.state.collectAsStateWithLifecycle()
                 VoicePicker(
                     selected = s.voice,
                     speaking = voice.speakingVoice,
@@ -148,21 +150,35 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Uni
                         scope.launch { repo.setVoice(v) }
                         graph.voice.preview(Phrases.TEST, v)
                     },
+                    dimitar = dimitarState,
+                    onDownloadDimitar = { graph.downloadDimitar() },
                 )
-                if (!isEnglish && s.voice != VoicePreset.MARIA) {
+                if (!isEnglish && s.voice == VoicePreset.ELENA) {
                     Spacer(Modifier.height(8.dp))
                     val problem = voice.reshapeProblem
                     Text(
                         if (problem == null) tr(
-                            "Телефонът има един български глас. Елена, Петър и Георги се получават от него, като се сменят височината и тембърът, затова първото изречение с тях идва с малко закъснение.",
+                            "Телефонът има един български глас. Елена се получава от него, като се сменят височината и тембърът, затова първото изречение с нея идва с малко закъснение.",
                             "",
                         ) else tr(
-                            "На този телефон тембърът не може да се смени, затова Елена, Петър и Георги се различават само по височина. (Код: $problem)",
+                            "На този телефон тембърът не може да се смени, затова Елена се различава от Мария само по височина. (Код: $problem)",
                             "",
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = if (problem == null) c.muted else Color(0xFFFFB25B),
                     )
+                }
+                if (!isEnglish && dimitarState == DimitarModel.State.Ready) {
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            tr("Димитър е на телефона и говори и без интернет. Заема ${DimitarModel.SIZE_MB} MB.", ""),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = c.muted,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { graph.deleteDimitar() }) { Text(tr("Изтрий", "Delete")) }
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
                 // Letting go of a slider says a sentence with the new setting, so the change is heard.

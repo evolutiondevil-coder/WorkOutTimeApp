@@ -245,9 +245,10 @@ private fun VoicesPage(graph: AppGraph) {
         Spacer(Modifier.height(24.dp))
         Headline(
             tr("Избери глас", "Choose a voice"),
-            tr("Две жени и двама мъже. Докосни глас, за да го чуеш. Можеш да го смениш по всяко време.", "Two women and two men. Tap a voice to hear it. You can change it any time."),
+            tr("Две жени и един мъж. Докосни глас, за да го чуеш. Можеш да го смениш по всяко време.", "Two women and two men. Tap a voice to hear it. You can change it any time."),
         )
         Spacer(Modifier.height(22.dp))
+        val dimitarState by graph.dimitar.state.collectAsStateWithLifecycle()
         VoicePicker(
             selected = s.voice,
             speaking = voice.speakingVoice,
@@ -255,6 +256,8 @@ private fun VoicesPage(graph: AppGraph) {
                 scope.launch { graph.settings.setVoice(v) }
                 graph.voice.preview(Phrases.TEST, v)
             },
+            dimitar = dimitarState,
+            onDownloadDimitar = { graph.downloadDimitar() },
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(24.dp))

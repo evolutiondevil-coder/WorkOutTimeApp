@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,11 +30,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,7 +57,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import bg.evolution.ritam.core.I18n
 import bg.evolution.ritam.core.VoicePreset
+import bg.evolution.ritam.core.tr
+import bg.evolution.ritam.voice.piper.DimitarModel
 import bg.evolution.ritam.ui.theme.LocalRitam
 import kotlin.math.PI
 import kotlin.math.sin
@@ -59,11 +71,15 @@ fun voiceColors(v: VoicePreset): Pair<Color, Color> = when (v) {
     VoicePreset.ELENA -> Color(0xFFFFB25B) to Color(0xFFFF5E3A)
     VoicePreset.PETAR -> Color(0xFF5BC8FF) to Color(0xFF3B6CFF)
     VoicePreset.GEORGI -> Color(0xFF9B8CFF) to Color(0xFF4F46E5)
+    VoicePreset.DIMITAR -> Color(0xFF5BC8FF) to Color(0xFF3B6CFF)
 }
 
 /**
- * The four voices as cards in a 2 × 2 grid. Tapping a card picks the voice and lets it speak;
- * the card that is speaking shows a moving sound wave.
+ * The voices of the app's language as cards, two to a row. Tapping a card picks the voice and lets
+ * it speak; the card that is speaking shows a moving sound wave.
+ *
+ * Dimitar is downloaded the first time he is tapped (after asking); his card shows how far the
+ * download is.
  */
 @Composable
 fun VoicePicker(
@@ -71,22 +87,62 @@ fun VoicePicker(
     speaking: VoicePreset?,
     onPick: (VoicePreset) -> Unit,
     modifier: Modifier = Modifier,
+    dimitar: DimitarModel.State = DimitarModel.State.Ready,
+    onDownloadDimitar: () -> Unit = {},
 ) {
+    val lang = I18n.lang
+    val current = selected.inLang(lang)
+    var ask by remember { mutableStateOf(false) }
     BoxWithConstraints(modifier) {
         // On narrow phones the cards get smaller avatars so the descriptions still fit.
         val compact = maxWidth < 320.dp
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            VoicePreset.entries.chunked(2).forEach { row ->
+            VoicePreset.choices(lang).chunked(2).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    row.forEach { v -> VoiceCard(v, v == selected, v == speaking, compact, Modifier.weight(1f)) { onPick(v) } }
+                    row.forEach { v ->
+                        val download = if (v == VoicePreset.DIMITAR && dimitar != DimitarModel.State.Ready) dimitar else null
+                        VoiceCard(v, v == current && download == null, v == speaking?.inLang(lang), compact, download, Modifier.weight(1f)) {
+                            when (download) {
+                                null -> onPick(v)
+                                is DimitarModel.State.Downloading -> Unit
+                                is DimitarModel.State.Failed -> if (download.reason != DimitarModel.Reason.LOAD) onDownloadDimitar()
+                                else -> ask = true
+                            }
+                        }
+                    }
                 }
             }
         }
     }
+    if (ask) {
+        AlertDialog(
+            onDismissRequest = { ask = false },
+            title = { Text(tr("Гласът Димитър", "The Dimitar voice")) },
+            text = {
+                Text(tr(
+                    "Истински мъжки глас, който работи на телефона, и без интернет. Изтегля се веднъж: ${DimitarModel.SIZE_MB} MB, най-добре през Wi-Fi.",
+                    "A real man’s voice that runs on the phone, even offline. It is downloaded once: ${DimitarModel.SIZE_MB} MB, best over Wi-Fi.",
+                ))
+            },
+            confirmButton = { TextButton(onClick = { ask = false; onDownloadDimitar() }) { Text(tr("Изтегли", "Download")) } },
+            dismissButton = { TextButton(onClick = { ask = false }) { Text(tr("Не сега", "Not now")) } },
+        )
+    }
+}
+
+/** What Dimitar's card says while he isn't on the phone. */
+private fun downloadLabel(state: DimitarModel.State): String = when (state) {
+    is DimitarModel.State.Downloading -> tr("Изтегля се… ${(state.progress * 100).toInt()}%", "Downloading… ${(state.progress * 100).toInt()}%")
+    is DimitarModel.State.Failed -> when (state.reason) {
+        DimitarModel.Reason.SPACE -> tr("Няма място. Нужни са 80 MB", "No room. 80 MB needed")
+        DimitarModel.Reason.LOAD -> tr("Не върви на този телефон", "Doesn’t run on this phone")
+        else -> tr("Не се изтегли. Опитай пак", "Download failed. Try again")
+    }
+    else -> tr("Изтегли · ${DimitarModel.SIZE_MB} MB", "Download · ${DimitarModel.SIZE_MB} MB")
 }
 
 @Composable
-private fun VoiceCard(voice: VoicePreset, selected: Boolean, speaking: Boolean, compact: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun VoiceCard(voice: VoicePreset, selected: Boolean, speaking: Boolean, compact: Boolean, download: DimitarModel.State?, modifier: Modifier, onClick: () -> Unit) {
     val c = LocalRitam.current
     val haptic = LocalHapticFeedback.current
     val (light, deep) = voiceColors(voice)
@@ -120,7 +176,27 @@ private fun VoiceCard(voice: VoicePreset, selected: Boolean, speaking: Boolean, 
         Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
         Column(Modifier.weight(1f)) {
             Text(voice.title, style = MaterialTheme.typography.titleSmall, color = c.text, maxLines = 1)
-            Text(voice.description, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                if (download != null) downloadLabel(download) else voice.description,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                color = if (download is DimitarModel.State.Failed) Color(0xFFFFB25B) else c.muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (download is DimitarModel.State.Downloading) {
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { download.progress },
+                    color = light,
+                    trackColor = c.text.copy(alpha = 0.1f),
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                )
+            }
+        }
+        if (download != null && download !is DimitarModel.State.Downloading && !compact) {
+            Icon(Icons.Rounded.Download, null, tint = light, modifier = Modifier.size(18.dp))
         }
         if (selected && !speaking && !compact) Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, tint = light, modifier = Modifier.size(18.dp))
     }

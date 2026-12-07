@@ -83,10 +83,10 @@ class VoiceSlidersTest {
         raisePitch()
         settled { graph.settings.current.pitchAdjust > 1.1f }
         val pitch = graph.settings.current.pitchAdjust
-        compose.onAllNodesWithText("Петър").onFirst().performClick()
+        compose.onAllNodesWithText("Елена").onFirst().performClick()
         compose.mainClock.advanceTimeBy(500)
-        settled { graph.settings.current.voice == VoicePreset.PETAR }
-        assertEquals(VoicePreset.PETAR, graph.settings.current.voice)
+        settled { graph.settings.current.voice == VoicePreset.ELENA }
+        assertEquals(VoicePreset.ELENA, graph.settings.current.voice)
         assertEquals(pitch, graph.settings.current.pitchAdjust, 0.001f)
     }
 }
