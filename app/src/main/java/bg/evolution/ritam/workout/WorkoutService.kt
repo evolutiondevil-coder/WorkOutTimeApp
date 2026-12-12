@@ -20,6 +20,7 @@ import androidx.core.content.ContextCompat
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.R
 import bg.evolution.ritam.core.Fmt
+import bg.evolution.ritam.core.breathTitle
 import bg.evolution.ritam.core.PhaseKind
 import bg.evolution.ritam.ui.MainActivity
 import bg.evolution.ritam.ui.theme.accentArgb
@@ -143,6 +144,8 @@ class WorkoutService : Service() {
                     PhaseKind.REST -> s.activity.restLabel
                     PhaseKind.WARMUP -> tr("Загрявка", "Warm-up")
                     PhaseKind.COOLDOWN -> tr("Разпускане", "Cool-down")
+                    PhaseKind.CLEANSE -> phase.kind.breathTitle
+                    else -> phase.kind.breathTitle + tr(" · цикъл ${phase.round} от ${s.rounds}", " · cycle ${phase.round} of ${s.rounds}")
                 }
                 tr("$label · общо ${Fmt.clock(active)}", "$label · total ${Fmt.clock(active)}")
             }
@@ -171,7 +174,7 @@ class WorkoutService : Service() {
                 } else {
                     b.setWhen(wallNow - active)
                 }
-                b.addAction(0, tr("Пауза", "Paused"), action(ACTION_PAUSE))
+                b.addAction(0, tr("Пауза", "Pause"), action(ACTION_PAUSE))
                 if (phase == null) b.addAction(0, tr("Обиколка", "Lap"), action(ACTION_LAP))
             }
             WorkoutStatus.PAUSED -> {
@@ -181,8 +184,7 @@ class WorkoutService : Service() {
             }
             else -> b.setShowWhen(false)
         }
-        s.program?.takeIf { phase != null }?.let { p ->
-            val total = p.totalSec
+        (s.breath?.totalSec ?: s.program?.totalSec)?.takeIf { phase != null }?.let { total ->
             if (total > 0) b.setProgress(total, (active / 1000).toInt().coerceAtMost(total), false)
         }
         return b.build()

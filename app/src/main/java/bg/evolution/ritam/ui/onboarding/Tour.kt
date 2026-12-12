@@ -91,6 +91,25 @@ import kotlin.math.roundToInt
 enum class TourSpot {
     ACTIVITIES, MODE, VOICE, START, JOURNAL, SETTINGS;
 
+    /** The title, for the home screen as it is: with breathing chosen, two spots are its own. */
+    fun title(breath: Boolean): String = when {
+        breath && this == MODE -> tr("Упражнение за дишане", "Breathing exercise")
+        breath && this == VOICE -> tr("Подсказки", "Cues")
+        else -> title
+    }
+
+    fun text(breath: Boolean): String = when {
+        breath && this == MODE -> tr(
+            "4-7-8 на д-р Андрю Уайл, кутия или свое. Под тях настройваш секундите и колко цикъла да направиш.",
+            "Dr. Andrew Weil’s 4-7-8, box or your own. Below them, set the seconds and how many cycles to do.",
+        )
+        breath && this == VOICE -> tr(
+            "Глас, тонове или тишина: така разбираш кога да вдишаш, задържиш и издишаш. Докосни глас, за да го чуеш.",
+            "A voice, tones or silence: that’s how you know when to breathe in, hold and breathe out. Tap a voice to hear it.",
+        )
+        else -> text
+    }
+
     val title: String get() = when (this) {
         ACTIVITIES -> tr("Избери тренировка", "Pick a workout")
         MODE -> tr("Свободно или интервали", "Free or intervals")
@@ -102,8 +121,8 @@ enum class TourSpot {
 
     val text: String get() = when (this) {
         ACTIVITIES -> tr(
-            "Бягането и ходенето мерят разстоянието с GPS. При въжето телефонът брои скоковете, а хронометърът е за всичко останало.",
-            "Running and walking measure the distance with GPS. With the jump rope the phone counts your jumps, and the stopwatch is for everything else.",
+            "Бягането и ходенето мерят разстоянието с GPS. При въжето телефонът брои скоковете, хронометърът е за всичко останало, а дишането — за спокойствие.",
+            "Running and walking measure the distance with GPS. With the jump rope the phone counts your jumps, the stopwatch is for everything else, and breathing is for calm.",
         )
         MODE -> tr(
             "„Свободно“ е обикновен хронометър. „Интервали“ редува работа и почивка по програма: Табата, боксови рундове или твоя собствена.",
@@ -157,7 +176,7 @@ fun Modifier.tourSpot(spot: TourSpot, roomBelowPx: Float = 0f): Modifier = compo
  * ring circles, with a card that says what it is. Tap anywhere to go on.
  */
 @Composable
-fun TourOverlay(tour: TourState, onFinish: () -> Unit, modifier: Modifier = Modifier, startIndex: Int = 0) {
+fun TourOverlay(tour: TourState, onFinish: () -> Unit, modifier: Modifier = Modifier, startIndex: Int = 0, breath: Boolean = false) {
     val c = LocalRitam.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -288,11 +307,11 @@ fun TourOverlay(tour: TourState, onFinish: () -> Unit, modifier: Modifier = Modi
                     .padding(18.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(s.title, style = MaterialTheme.typography.titleMedium, color = c.text, modifier = Modifier.weight(1f))
+                    Text(s.title(breath), style = MaterialTheme.typography.titleMedium, color = c.text, modifier = Modifier.weight(1f))
                     Text("${i + 1}/${spots.size}", style = MaterialTheme.typography.labelMedium, color = c.faint)
                 }
                 Spacer(Modifier.height(6.dp))
-                Text(s.text, style = MaterialTheme.typography.bodyMedium, color = c.muted)
+                Text(s.text(breath), style = MaterialTheme.typography.bodyMedium, color = c.muted)
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.weight(1f)) {

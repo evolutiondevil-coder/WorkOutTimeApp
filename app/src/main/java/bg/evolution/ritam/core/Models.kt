@@ -10,6 +10,8 @@ enum class ActivityType(
     WALK(usesGps = true, countsSteps = true, countsJumps = false),
     ROPE(usesGps = false, countsSteps = false, countsJumps = true),
     FREE(usesGps = false, countsSteps = false, countsJumps = false),
+    /** Breathing exercises ([BreathPattern]): breathing in, holding and breathing out, timed. */
+    BREATH(usesGps = false, countsSteps = false, countsJumps = false),
     ;
 
     val title: String get() = when (this) {
@@ -17,6 +19,7 @@ enum class ActivityType(
         WALK -> tr("Ходене", "Walk")
         ROPE -> tr("Въже", "Jump rope")
         FREE -> tr("Хронометър", "Stopwatch")
+        BREATH -> tr("Дишане", "Breathing")
     }
 
     val subtitle: String get() = when (this) {
@@ -24,6 +27,7 @@ enum class ActivityType(
         WALK -> tr("GPS, крачки", "GPS, steps")
         ROPE -> tr("Интервали, скокове", "Intervals, jumps")
         FREE -> tr("Всякакъв спорт", "Any workout")
+        BREATH -> tr("4-7-8, кутия или свое", "4-7-8, box or your own")
     }
 
     /** What the two interval phases are called for this activity. */
@@ -136,6 +140,7 @@ data class AnnounceSettings(
             ActivityType.WALK -> AnnounceSettings(timeEverySec = 0, distanceEveryM = 1000)
             ActivityType.ROPE -> AnnounceSettings(timeEverySec = 60, jumpsEvery = 0)
             ActivityType.FREE -> AnnounceSettings(timeEverySec = 60)
+            ActivityType.BREATH -> AnnounceSettings(timeEverySec = 0)
         }
     }
 }
@@ -201,7 +206,138 @@ data class IntervalProgram(
     }
 }
 
-enum class PhaseKind { WARMUP, WORK, REST, COOLDOWN }
+enum class PhaseKind(
+    /** A phase of a breathing exercise rather than of an interval workout. */
+    val breath: Boolean = false,
+) {
+    WARMUP, WORK, REST, COOLDOWN,
+    /** Breathing out fully once, before the cycles (4-7-8). */
+    CLEANSE(breath = true),
+    INHALE(breath = true),
+    /** Holding the breath with the lungs full. */
+    HOLD_IN(breath = true),
+    EXHALE(breath = true),
+    /** Holding with the lungs empty. */
+    HOLD_OUT(breath = true),
+}
+
+/** What the screen says during a breathing phase. */
+val PhaseKind.breathTitle: String get() = when (this) {
+    PhaseKind.CLEANSE -> tr("Издишай докрай", "Breathe out fully")
+    PhaseKind.INHALE -> tr("Вдишай", "Breathe in")
+    PhaseKind.HOLD_IN, PhaseKind.HOLD_OUT -> tr("Задръж", "Hold")
+    PhaseKind.EXHALE -> tr("Издишай", "Breathe out")
+    else -> ""
+}
+
+/** The breathing exercises. */
+enum class BreathTechnique(val key: String) {
+    /**
+     * Dr. Andrew Weil's 4-7-8: breathe out fully through the mouth, then cycles of breathing in
+     * through the nose for 4 s, holding for 7 and breathing out through the mouth for 8.
+     */
+    RELAX("478"),
+    /** Box breathing: in, hold, out, hold, all the same length, like the sides of a square. */
+    BOX("box"),
+    /** In, hold, out, hold, each as long as the user wants. */
+    OWN("own"),
+    ;
+
+    val title: String get() = when (this) {
+        RELAX -> "4-7-8"
+        BOX -> tr("Кутия", "Box")
+        OWN -> tr("Свое", "Your own")
+    }
+}
+
+/** How the breathing exercise is guided: spoken words, soft tones, or neither (vibration only). */
+enum class BreathCue { VOICE, TONES, SILENT }
+
+/**
+ * A breathing exercise: [cycles] times in, hold, out, hold (a hold of 0 is left out), after
+ * breathing out fully once for [cleanseSec] (0 = not).
+ */
+data class BreathPattern(
+    val technique: BreathTechnique,
+    val inhaleSec: Int,
+    val holdInSec: Int,
+    val exhaleSec: Int,
+    val holdOutSec: Int,
+    val cycles: Int,
+    val cleanseSec: Int = 0,
+) {
+    val cycleSec: Int get() = inhaleSec + holdInSec + exhaleSec + holdOutSec
+    val totalSec: Int get() = cleanseSec + cycles * cycleSec
+
+    /** The counts as people write them: "4-7-8", "4-4-4-4", "4-2-6-0". */
+    val counts: String get() = when (technique) {
+        BreathTechnique.RELAX -> listOf(inhaleSec, holdInSec, exhaleSec)
+        else -> listOf(inhaleSec, holdInSec, exhaleSec, holdOutSec)
+    }.joinToString("-")
+
+    /** What a finished exercise is saved as, in any language: "478:4-7-8". */
+    val saved: String get() = "${technique.key}:$counts"
+
+    /** The phases in order, with their start time on the exercise clock. */
+    fun phases(): List<Phase> {
+        val out = ArrayList<Phase>(cycles * 4 + 1)
+        var t = 0L
+        fun add(kind: PhaseKind, cycle: Int, sec: Int) {
+            if (sec <= 0) return
+            out += Phase(kind, cycle, t, sec * 1000L)
+            t += sec * 1000L
+        }
+        add(PhaseKind.CLEANSE, 0, cleanseSec)
+        for (c in 1..cycles) {
+            add(PhaseKind.INHALE, c, inhaleSec)
+            add(PhaseKind.HOLD_IN, c, holdInSec)
+            add(PhaseKind.EXHALE, c, exhaleSec)
+            add(PhaseKind.HOLD_OUT, c, holdOutSec)
+        }
+        return out
+    }
+
+    /** Every cue the voice says in this exercise, so it can have them ready. */
+    fun cues(): List<String> = phases().map { Phrases.breath(it.kind, technique, it.round <= 1) }.distinct()
+
+    companion object {
+        /** Dr. Weil advises 4 cycles at first and no more than 8 even after a month. */
+        const val RELAX_MAX_CYCLES = 8
+        const val MAX_CYCLES = 99
+        const val MAX_PHASE_SEC = 30
+
+        fun relax(cycles: Int = 4, cleanseSec: Int = 4) =
+            BreathPattern(BreathTechnique.RELAX, 4, 7, 8, 0, cycles.coerceIn(1, RELAX_MAX_CYCLES), cleanseSec.coerceIn(0, 10))
+
+        fun box(sideSec: Int = 4, cycles: Int = 10): BreathPattern {
+            val side = sideSec.coerceIn(2, MAX_PHASE_SEC)
+            return BreathPattern(BreathTechnique.BOX, side, side, side, side, cycles.coerceIn(1, MAX_CYCLES))
+        }
+
+        fun own(inhaleSec: Int = 4, holdInSec: Int = 2, exhaleSec: Int = 6, holdOutSec: Int = 2, cycles: Int = 10) = BreathPattern(
+            BreathTechnique.OWN,
+            inhaleSec.coerceIn(1, MAX_PHASE_SEC), holdInSec.coerceIn(0, MAX_PHASE_SEC),
+            exhaleSec.coerceIn(1, MAX_PHASE_SEC), holdOutSec.coerceIn(0, MAX_PHASE_SEC),
+            cycles.coerceIn(1, MAX_CYCLES),
+        )
+
+        /** A saved exercise ("box:4-4-4-4") as a title in the current language. */
+        fun displayName(saved: String): String {
+            val key = saved.substringBefore(':')
+            val counts = saved.substringAfter(':', "")
+            return when (BreathTechnique.entries.firstOrNull { it.key == key }) {
+                BreathTechnique.RELAX -> tr("Дишане 4-7-8", "4-7-8 breathing")
+                BreathTechnique.BOX -> tr("Кутия $counts", "Box $counts")
+                BreathTechnique.OWN -> tr("Дишане $counts", "Breathing $counts")
+                null -> saved
+            }
+        }
+    }
+}
+
+/** The title of what a saved workout followed: an interval program or a breathing exercise. */
+fun programTitle(activity: ActivityType, saved: String): String =
+    if (activity == ActivityType.BREATH) BreathPattern.displayName(saved) else IntervalProgram.displayName(saved)
 
 data class Phase(val kind: PhaseKind, val round: Int, val startMs: Long, val durationMs: Long) {
     val endMs: Long get() = startMs + durationMs

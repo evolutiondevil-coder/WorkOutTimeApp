@@ -42,8 +42,27 @@ espeakbridge.initialize(str(ESPEAK_DATA_DIR))
 espeakbridge.set_voice("bg")
 
 
+# espeak-ng stresses a few of the coach's words on the wrong syllable: these are said the way
+# Bulgarians say them (задръ́ж, докра́й, ци́къла, ди́шането).
+STRESS_FIXES = {
+    "zˈadrəʃ": "zɐdrˈəʃ",
+    "dˈokrɐj": "dokrˈaj",
+    "tsikˈəɫɐ": "tsˈikəɫɐ",
+    "dˌiʃanˈeto": "dˈiʃɐneto",
+}
+
+
 def espeak(text):
-    return [(re.sub(r"\([^)]+\)", "", p), t, e) for p, t, e in espeakbridge.get_phonemes(text)]
+    out = []
+    for p, t, e in espeakbridge.get_phonemes(text):
+        p = re.sub(r"\([^)]+\)", "", p)
+        out.append((" ".join(STRESS_FIXES.get(w, w) for w in p.split(" ")), t, e))
+    return out
+
+
+def fixed(text):
+    """Whether espeak-ng's own reading of [text] differs from ours by a stress fix."""
+    return any(w in STRESS_FIXES for p, _, _ in espeakbridge.get_phonemes(text) for w in re.sub(r"\([^)]+\)", "", p).split(" "))
 
 
 def clauses(text):
@@ -155,7 +174,9 @@ def main():
     clusters = {tuple(c) for c in config.get("vowel_clusters", [])}
     phonemizer = EspeakPhonemizer()
     with open(TEST_DATA / "dimitar-ids.tsv", "w", encoding="utf-8") as f:
-        for t in sample[:: max(1, len(sample) // 25)]:
+        # Piper reads these with espeak-ng itself, so the sentences with a stress fix are left out.
+        plain = [t for t in sample if not fixed(t)]
+        for t in plain[:: max(1, len(plain) // 25)]:
             ids = [phonemes_to_ids(s, config["phoneme_id_map"]) for s in phonemizer.phonemize("bg", t, vowel_clusters=clusters)]
             f.write(t + "\t" + " | ".join(",".join(map(str, s)) for s in ids) + "\n")
 

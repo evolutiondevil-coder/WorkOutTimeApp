@@ -25,6 +25,12 @@ enum class Sound(val notes: List<Pair<Double, Int>>, val gain: Float) {
     MARK(listOf(1047.0 to 0), 0.45f),
     /** Workout complete: major arpeggio. */
     FINISH(listOf(523.0 to 0, 659.0 to 120, 784.0 to 240, 1047.0 to 360), 0.65f),
+    /** Breathing: breathe in, a slow low rise. */
+    BREATH_IN(listOf(392.0 to 0, 523.0 to 220), 0.42f),
+    /** Breathing: hold, one soft note. */
+    BREATH_HOLD(listOf(587.0 to 0), 0.3f),
+    /** Breathing: breathe out, a slow fall. */
+    BREATH_OUT(listOf(523.0 to 0, 392.0 to 220), 0.42f),
 }
 
 class Chime(private val context: Context) {
@@ -92,6 +98,10 @@ class Haptics(context: Context) {
     fun tick() = vibrate(longArrayOf(0, 40))
     fun phase() = vibrate(longArrayOf(0, 120, 90, 120))
     fun finish() = vibrate(longArrayOf(0, 200, 100, 200, 100, 400))
+    /** Breathing, felt in the pocket: in is one short buzz, hold two taps, out one long buzz. */
+    fun breathIn() = vibrate(longArrayOf(0, 80))
+    fun breathHold() = vibrate(longArrayOf(0, 30, 90, 30))
+    fun breathOut() = vibrate(longArrayOf(0, 260))
 
     private fun vibrate(pattern: LongArray) {
         val v = vibrator ?: return

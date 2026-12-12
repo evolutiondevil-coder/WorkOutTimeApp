@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Loop
@@ -101,9 +102,20 @@ private val KINDS = listOf(
     Kind("WALK", tr("Ходене", "Walk"), Color(0xFFFFB020), Color(0xFFFF6A00), Icons.AutoMirrored.Rounded.DirectionsWalk),
     Kind("ROPE", tr("Въже", "Jump rope"), Color(0xFFA66BFF), Color(0xFF4F46E5), Icons.Rounded.Loop),
     Kind("FREE", tr("Хронометър", "Stopwatch"), Color(0xFF22D3B6), Color(0xFF0EA5E9), Icons.Rounded.Timer),
+    Kind("BREATH", tr("Дишане", "Breathing"), Color(0xFF4ADE9A), Color(0xFF0E9F7A), Icons.Rounded.Air),
 )
 
-internal fun kind(key: String) = KINDS.firstOrNull { it.key == key } ?: KINDS.last()
+internal fun kind(key: String) = KINDS.firstOrNull { it.key == key } ?: KINDS.first { it.key == "FREE" }
+
+private val BREATHS = setOf(LinkPhase.INHALE, LinkPhase.HOLD, LinkPhase.EXHALE)
+
+/** The colour of a breath: in mint, hold gold, out blue. */
+private fun breathColor(p: LinkPhase, fallback: Color) = when (p) {
+    LinkPhase.INHALE -> Color(0xFF4ADE9A)
+    LinkPhase.HOLD -> Color(0xFFFCD34D)
+    LinkPhase.EXHALE -> Color(0xFF8FA8FF)
+    else -> fallback
+}
 
 /** Ritam's dark look on the watch. */
 @Composable
@@ -250,7 +262,8 @@ internal fun LiveScreen(r: Received, ownHr: Int?, ambient: Boolean, ambientTick:
     val phaseLeft = (s.phaseLeftMs - if (running) since else 0).coerceAtLeast(0)
     val countdownLeft = (s.countdownLeftMs - since).coerceAtLeast(0)
     val rest = s.phase == LinkPhase.REST || s.phase == LinkPhase.COOLDOWN
-    val color = if (rest) Rest else k.color
+    val breath = s.phase in BREATHS
+    val color = if (rest) Rest else breathColor(s.phase, k.color)
     val gps = s.activity == "RUN" || s.activity == "WALK"
     val hr = ownHr ?: s.heartRate.takeIf { it > 0 }
     var confirmFinish by remember { mutableStateOf(false) }
@@ -286,18 +299,23 @@ internal fun LiveScreen(r: Received, ownHr: Int?, ambient: Boolean, ambientTick:
                 s.phase == LinkPhase.REST -> if (gps) tr("БАВНО", "EASY") else tr("ПОЧИВКА", "REST")
                 s.phase == LinkPhase.WARMUP -> tr("ЗАГРЯВКА", "WARM-UP")
                 s.phase == LinkPhase.COOLDOWN -> tr("РАЗПУСКАНЕ", "COOL-DOWN")
+                s.phase == LinkPhase.INHALE -> tr("ВДИШАЙ", "BREATHE IN")
+                s.phase == LinkPhase.HOLD -> tr("ЗАДРЪЖ", "HOLD")
+                s.phase == LinkPhase.EXHALE -> tr("ИЗДИШАЙ", "BREATHE OUT")
                 else -> k.title.uppercase()
             }
             Text(label, color = if (ambient) Muted else color, fontSize = 12.sp, fontFamily = Sofia, fontWeight = FontWeight.SemiBold, letterSpacing = 1.5.sp)
             val big = when {
                 s.status == LinkStatus.COUNTDOWN -> "${((countdownLeft + 999) / 1000).coerceAtLeast(1)}"
                 ambient && s.phase == LinkPhase.NONE -> tr("${active / 60_000} мин", "${active / 60_000} min")
+                breath -> "${(phaseLeft + 999) / 1000}"
                 s.phase != LinkPhase.NONE -> countdown(phaseLeft)
                 else -> clock(active)
             }
             Text(big, style = TextStyle(fontFamily = Numbers, fontSize = if (big.length > 5) 40.sp else 50.sp, color = Color.White))
             val line = when {
                 gps -> tr("${km(s.distanceM)} км · ${pace(s.paceNow)}", "${km(s.distanceM)} km · ${pace(s.paceNow)}")
+                breath && s.rounds > 0 -> tr("Цикъл ${s.round.coerceAtLeast(1)}/${s.rounds}", "Cycle ${s.round.coerceAtLeast(1)}/${s.rounds}")
                 s.rounds > 0 -> tr("Кръг ${s.round.coerceAtLeast(1)}/${s.rounds}", "Round ${s.round.coerceAtLeast(1)}/${s.rounds}") + if (s.jumps > 0) " · ${s.jumps}" else ""
                 s.jumps > 0 -> tr("${s.jumps} скока", "${s.jumps} jumps")
                 s.laps > 0 -> tr("Обиколки ${s.laps} · ${clock(s.lastLapMs)}", "Laps ${s.laps} · ${clock(s.lastLapMs)}")

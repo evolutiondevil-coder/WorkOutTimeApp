@@ -16,6 +16,8 @@ import android.util.Log
 import android.util.LruCache
 import bg.evolution.ritam.core.I18n
 import bg.evolution.ritam.core.Lang
+import bg.evolution.ritam.core.ActivityType
+import bg.evolution.ritam.core.BreathCue
 import bg.evolution.ritam.core.Phrases
 import bg.evolution.ritam.core.VoicePreset
 import bg.evolution.ritam.core.tr
@@ -376,6 +378,9 @@ class VoiceCoach(
         val phrases = buildList {
             for (n in settings.value.countdownSec.coerceIn(0, 10) downTo 1) add(Phrases.countdown(n))
             add(Phrases.START); add(Phrases.PAUSE); add(Phrases.RESUME); add(Phrases.HALFWAY)
+            // A breath's cue has to come on the second, so the breathing words are made early.
+            val s = settings.value
+            if (s.lastActivity == ActivityType.BREATH && s.breathCue == BreathCue.VOICE) addAll(s.breath.cues())
         }
         scope.launch(Dispatchers.Default) {
             for (p in phrases) if (cache.get(cacheKey(p, preset)) == null) render(p, preset)

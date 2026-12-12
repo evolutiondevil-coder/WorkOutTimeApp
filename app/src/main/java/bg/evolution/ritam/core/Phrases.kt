@@ -44,6 +44,13 @@ interface SpeechPhrases {
     fun paceShort(secPerKm: Double): String
     fun paceAdvice(zone: PaceZone, paceSecPerKm: Double): String
     fun countdown(n: Int): String
+    /**
+     * The cue as a breathing phase begins: "Вдишай.", "Задръж.", "Издишай.". In the first cycle
+     * of 4-7-8 it also says how ("през носа", "през устата").
+     */
+    fun breath(kind: PhaseKind, technique: BreathTechnique, firstCycle: Boolean): String
+    /** At the end of a breathing exercise: how many cycles, in how long. */
+    fun breathFinished(activeMs: Long, cycles: Int, complete: Boolean): String
     val HALFWAY: String
     val START: String
     val PAUSE: String
@@ -210,6 +217,22 @@ object BgPhrases : SpeechPhrases {
     }
 
     override fun countdown(n: Int): String = BgNumbers.words(n, Gender.NEUTER).capitalizeFirst()
+
+    override fun breath(kind: PhaseKind, technique: BreathTechnique, firstCycle: Boolean): String {
+        val how = firstCycle && technique == BreathTechnique.RELAX
+        return when (kind) {
+            PhaseKind.CLEANSE -> "Издишай докрай през устата."
+            PhaseKind.INHALE -> if (how) "Вдишай през носа." else "Вдишай."
+            PhaseKind.HOLD_IN, PhaseKind.HOLD_OUT -> "Задръж."
+            PhaseKind.EXHALE -> if (how) "Издишай през устата." else "Издишай."
+            else -> ""
+        }
+    }
+
+    override fun breathFinished(activeMs: Long, cycles: Int, complete: Boolean): String = buildString {
+        append(if (complete) "Браво! Дишането приключи." else "Дишането приключи.")
+        if (cycles > 0) append(' ').append(BgNumbers.count(cycles, Noun.CYCLE).capitalizeFirst()).append(" за ").append(duration(activeMs)).append('.')
+    }
 
     override val START = "Старт!"
     override val PAUSE = "Пауза."

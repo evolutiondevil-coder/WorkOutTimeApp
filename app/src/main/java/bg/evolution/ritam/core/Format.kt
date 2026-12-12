@@ -28,6 +28,9 @@ object Fmt {
     /** Tenths digit of the stopwatch. */
     fun tenths(ms: Long): Int = ((ms.coerceAtLeast(0) % 1000) / 100).toInt()
 
+    /** "5,5" with the decimal mark of the language. */
+    fun decimal(v: Double, decimals: Int = 1): String = String.format(loc, "%.${decimals}f", v)
+
     /** "2,35" kilometres. */
     fun km(meters: Double, decimals: Int = 2): String =
         String.format(loc, "%.${decimals}f", meters / 1000.0)

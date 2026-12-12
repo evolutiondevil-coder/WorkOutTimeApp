@@ -1,0 +1,251 @@
+package bg.evolution.ritam.ui.workout
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import bg.evolution.ritam.core.BreathPattern
+import bg.evolution.ritam.core.BreathTechnique
+import bg.evolution.ritam.core.Phase
+import bg.evolution.ritam.core.PhaseKind
+import bg.evolution.ritam.core.breathTitle
+import bg.evolution.ritam.core.tr
+import bg.evolution.ritam.ui.theme.LocalRitam
+import bg.evolution.ritam.ui.theme.NumberStyle
+import bg.evolution.ritam.workout.LiveWorkout
+import bg.evolution.ritam.workout.WorkoutStatus
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** The colour of each breath: in mint, holding full gold, out blue, holding empty lilac. */
+fun breathColor(kind: PhaseKind): Color = when (kind) {
+    PhaseKind.INHALE -> Color(0xFF4ADE9A)
+    PhaseKind.HOLD_IN -> Color(0xFFFCD34D)
+    PhaseKind.EXHALE, PhaseKind.CLEANSE -> Color(0xFF8FA8FF)
+    PhaseKind.HOLD_OUT -> Color(0xFFC4B5FD)
+    else -> Color(0xFF4ADE9A)
+}
+
+/** How full the lungs are before the first breath, while getting ready. */
+private const val READY_LUNGS = 0.55f
+
+/**
+ * How full the lungs are during [phase] at [active] on the exercise clock, from 0 (empty) to 1
+ * (full): rising while breathing in, still while holding, falling while breathing out. Eased in
+ * and out, the way a calm breath starts and ends slowly.
+ */
+fun lungs(phase: Phase, active: Long): Float {
+    val f = ((active - phase.startMs).toFloat() / phase.durationMs).coerceIn(0f, 1f)
+    val eased = (1f - cos(PI.toFloat() * f)) / 2f
+    return when (phase.kind) {
+        PhaseKind.INHALE -> eased
+        PhaseKind.HOLD_IN -> 1f
+        PhaseKind.EXHALE -> 1f - eased
+        PhaseKind.CLEANSE -> READY_LUNGS * (1f - eased)
+        PhaseKind.HOLD_OUT -> 0f
+        else -> READY_LUNGS
+    }
+}
+
+/** A short "how" under the cue, for 4-7-8 as Dr. Weil teaches it. */
+private fun hint(kind: PhaseKind, technique: BreathTechnique): String? = when {
+    technique != BreathTechnique.RELAX -> null
+    kind == PhaseKind.CLEANSE -> tr("през устата", "through the mouth")
+    kind == PhaseKind.INHALE -> tr("тихо, през носа", "quietly, through the nose")
+    kind == PhaseKind.HOLD_IN -> tr("без да дишаш", "don’t breathe")
+    kind == PhaseKind.EXHALE -> tr("през устата, с леко свити устни", "through the mouth, lips slightly pursed")
+    else -> null
+}
+
+/**
+ * The breathing exercise: a ball that fills and empties with the breath, inside a track with one
+ * stretch per breath of the cycle (a square for box breathing), and a dot going round it. The
+ * middle says what to do now and for how many more seconds.
+ */
+@Composable
+fun BreathView(live: LiveWorkout, ticker: State<Long>, onSkipCountdown: () -> Unit, modifier: Modifier = Modifier) {
+    val c = LocalRitam.current
+    val b = live.breath ?: return
+    val now = ticker.value
+    val active = live.activeMs(now)
+    val phase = live.currentPhase?.takeIf { live.status != WorkoutStatus.COUNTDOWN }
+    val kind = phase?.kind ?: PhaseKind.INHALE
+    val color by animateColorAsState(if (phase == null) breathColor(PhaseKind.INHALE) else breathColor(kind), tween(700), label = "breathColor")
+    // The breaths of the cycle under way, for the track; before the first one, the first cycle's.
+    val cycle = (phase?.round ?: 1).coerceAtLeast(1)
+    val cyclePhases = remember(live.phases, cycle) { live.phases.filter { it.round == cycle } }
+    val box = b.technique == BreathTechnique.BOX
+    val full = when {
+        phase == null -> READY_LUNGS
+        else -> lungs(phase, active)
+    }
+    // Holding the breath: the ball breathes ever so slightly, so the screen doesn't look frozen.
+    val shimmer = if (phase != null && live.status == WorkoutStatus.RUNNING && (kind == PhaseKind.HOLD_IN || kind == PhaseKind.HOLD_OUT)) {
+        0.012f * sin(now / 380.0).toFloat()
+    } else 0f
+    val trackBase = c.text.copy(alpha = 0.08f)
+
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val stroke = 10.dp.toPx()
+            val side = size.minDimension
+            val track = if (box) boxTrack(center, side * 0.84f, side * 0.84f * 0.2f) else circleTrack(center, side * 0.44f)
+            val measure = PathMeasure().apply { setPath(track, false) }
+            val length = measure.length
+            drawPath(track, trackBase, style = Stroke(stroke, cap = StrokeCap.Round))
+
+            // One stretch per breath of the cycle, as long as the breath; done ones light up.
+            val cycleStart = cyclePhases.firstOrNull()?.startMs ?: 0L
+            val cycleMs = cyclePhases.sumOf { it.durationMs }.coerceAtLeast(1)
+            val gap = if (cyclePhases.size > 1) 6.dp.toPx() else 0f
+            val pos = if (phase != null && phase.round > 0) ((active - cycleStart).toFloat() / cycleMs).coerceIn(0f, 1f) else 0f
+            for (p in cyclePhases) {
+                val from = (p.startMs - cycleStart).toFloat() / cycleMs * length
+                val to = (p.endMs - cycleStart).toFloat() / cycleMs * length
+                segment(measure, from + gap / 2, to - gap / 2, breathColor(p.kind).copy(alpha = 0.28f), stroke)
+                val lit = (pos * length).coerceIn(from, to)
+                if (lit > from + gap / 2) segment(measure, from + gap / 2, (lit).coerceAtMost(to - gap / 2), breathColor(p.kind), stroke)
+            }
+
+            // The ball.
+            val inner = if (box) side * 0.84f / 2f - stroke * 2 else side * 0.44f - stroke * 2
+            val r = inner * (0.5f + 0.48f * (full + shimmer).coerceIn(0f, 1f))
+            // Its glow stays inside the track, even with the lungs full.
+            drawCircle(color.copy(alpha = 0.10f), minOf(r * 1.22f, inner + stroke * 0.8f), center)
+            drawCircle(
+                Brush.radialGradient(listOf(color.copy(alpha = 0.95f), color.copy(alpha = 0.55f), color.copy(alpha = 0.18f)), center, r),
+                r, center,
+            )
+
+            // The dot that goes round.
+            if (phase != null && phase.round > 0) {
+                val at = measure.getPosition((pos * length).coerceIn(0.5f, length - 0.5f))
+                drawCircle(color.copy(alpha = 0.35f), stroke * 1.3f, at)
+                drawCircle(Color.White, stroke * 0.62f, at)
+            }
+        }
+
+        // What to do now.
+        val paused = live.status == WorkoutStatus.PAUSED
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = if (live.status == WorkoutStatus.COUNTDOWN) {
+                Modifier.clip(RoundedCornerShape(32.dp)).clickable(remember { MutableInteractionSource() }, null, onClick = onSkipCountdown).padding(16.dp)
+            } else Modifier,
+        ) {
+            val label = when {
+                live.status == WorkoutStatus.COUNTDOWN -> tr("Приготви се", "Get ready")
+                paused -> tr("Пауза", "Paused")
+                phase != null -> kind.breathTitle
+                else -> ""
+            }
+            AnimatedContent(label, transitionSpec = { fadeIn(tween(350)) togetherWith fadeOut(tween(250)) }, label = "breathLabel") {
+                Text(
+                    it.uppercase(),
+                    style = MaterialTheme.typography.titleMedium.copy(letterSpacing = 3.sp, fontWeight = FontWeight.ExtraBold),
+                    color = c.text,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            val seconds = when {
+                live.status == WorkoutStatus.COUNTDOWN -> ((live.countdownEndsAt - now + 999) / 1000).coerceAtLeast(1)
+                phase != null -> ((phase.endMs - active + 999) / 1000).coerceAtLeast(1)
+                else -> null
+            }
+            if (seconds != null) {
+                AnimatedContent(seconds, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(180)) }, label = "breathSeconds") {
+                    Text("$it", style = NumberStyle.copy(fontSize = 84.sp, lineHeight = 86.sp), color = c.text)
+                }
+            }
+            val sub = when {
+                live.status == WorkoutStatus.COUNTDOWN -> tr("Докосни за старт", "Tap to start")
+                phase != null -> hint(kind, b.technique)
+                else -> null
+            }
+            if (sub != null) Text(sub, style = MaterialTheme.typography.labelMedium, color = c.text.copy(alpha = 0.8f), textAlign = TextAlign.Center)
+        }
+    }
+}
+
+/** "1 цикъл", "4 цикъла". */
+fun cyclesText(n: Int): String = if (n == 1) tr("1 цикъл", "1 cycle") else tr("$n цикъла", "$n cycles")
+
+/** "Цикъл 2 от 4 · остават 0:57", under the ball. */
+fun breathProgress(live: LiveWorkout, b: BreathPattern, active: Long): String {
+    val phase = live.currentPhase
+    val left = (b.totalSec * 1000L - active).coerceAtLeast(0)
+    val leftText = bg.evolution.ritam.core.Fmt.countdown(left)
+    return when {
+        phase == null || phase.round == 0 -> cyclesText(b.cycles) + tr(" · общо $leftText", " · $leftText in all")
+        else -> tr("Цикъл ${phase.round} от ${b.cycles} · остават $leftText", "Cycle ${phase.round} of ${b.cycles} · $leftText left")
+    }
+}
+
+private fun DrawScope.segment(measure: PathMeasure, from: Float, to: Float, color: Color, stroke: Float) {
+    if (to - from < 0.5f) return
+    val p = Path()
+    measure.getSegment(from, to, p, true)
+    drawPath(p, color, style = Stroke(stroke, cap = StrokeCap.Round))
+}
+
+/** A circle from the top, clockwise. */
+private fun circleTrack(center: Offset, radius: Float): Path = Path().apply {
+    arcTo(Rect(center, radius), -90f, 359.99f, true)
+}
+
+/**
+ * A rounded square that starts in the middle of its top-left corner and goes clockwise, so its
+ * four quarters are its four sides: in along the top, hold down the right, out along the bottom,
+ * hold up the left.
+ */
+private fun boxTrack(center: Offset, side: Float, radius: Float): Path {
+    val l = center.x - side / 2
+    val t = center.y - side / 2
+    val r = center.x + side / 2
+    val b = center.y + side / 2
+    val d = radius * 2
+    return Path().apply {
+        arcTo(Rect(l, t, l + d, t + d), 225f, 45f, true)
+        lineTo(r - radius, t)
+        arcTo(Rect(r - d, t, r, t + d), 270f, 90f, false)
+        lineTo(r, b - radius)
+        arcTo(Rect(r - d, b - d, r, b), 0f, 90f, false)
+        lineTo(l + radius, b)
+        arcTo(Rect(l, b - d, l + d, b), 90f, 90f, false)
+        lineTo(l, t + radius)
+        arcTo(Rect(l, t, l + d, t + d), 180f, 45f, false)
+    }
+}

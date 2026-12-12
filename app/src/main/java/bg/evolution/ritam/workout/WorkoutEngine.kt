@@ -30,9 +30,15 @@ sealed interface EngineEvent {
  */
 class WorkoutEngine(
     private val timeEveryMs: Long,
-    val program: IntervalProgram?,
+    /** The interval phases or the breaths, in order; empty for a plain stopwatch. */
+    val phases: List<Phase>,
+    /** How many rounds (or breathing cycles) [phases] has. */
+    val rounds: Int,
     private val countdownSec: Int,
 ) {
+    constructor(timeEveryMs: Long, program: IntervalProgram?, countdownSec: Int) :
+        this(timeEveryMs, program?.phases().orEmpty(), program?.rounds ?: 0, countdownSec)
+
     var status: WorkoutStatus = WorkoutStatus.IDLE
         private set
 
@@ -46,9 +52,6 @@ class WorkoutEngine(
 
     var countdownEndsAt: Long = 0
         private set
-
-    val phases: List<Phase> = program?.phases().orEmpty()
-    val rounds: Int = program?.rounds ?: 0
 
     /** Index of the current phase in [phases], -1 before the first one. */
     var phaseIndex: Int = -1
@@ -148,8 +151,9 @@ class WorkoutEngine(
             }
             val phase = phases[idx]
             val left = phase.endMs - active
-            // 3-2-1 before the phase ends, if the phase is long enough for it to make sense.
-            if (phase.durationMs >= 6_000 && left <= 3_000) {
+            // 3-2-1 before the phase ends, if the phase is long enough for it to make sense. A
+            // breath is timed by its own sound, not by ticks.
+            if (!phase.kind.breath && phase.durationMs >= 6_000 && left <= 3_000) {
                 val s = ((left + 999) / 1000).toInt()
                 if (s in 1..3 && s < phaseEndingSaid) {
                     phaseEndingSaid = s
@@ -190,7 +194,7 @@ class WorkoutEngine(
                 if (timeEveryMs > 0) best = minOf(best, (active / timeEveryMs + 1) * timeEveryMs - active)
                 currentPhase?.takeIf { !programComplete }?.let { p ->
                     val left = p.endMs - active
-                    best = minOf(best, if (left > 3_000) left - 3_000 else ((left - 1).mod(1000L)) + 1)
+                    best = minOf(best, if (p.kind.breath) left else if (left > 3_000) left - 3_000 else ((left - 1).mod(1000L)) + 1)
                     if (p.kind == PhaseKind.WORK && !halfwaySaid) {
                         val toHalf = p.startMs + p.durationMs / 2 - active
                         if (toHalf > 0) best = minOf(best, toHalf)

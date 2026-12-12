@@ -20,6 +20,7 @@ import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.units.Energy
 import androidx.health.connect.client.units.Length
 import bg.evolution.ritam.core.ActivityType
+import bg.evolution.ritam.core.programTitle
 import bg.evolution.ritam.data.WorkoutDetail
 import bg.evolution.ritam.data.WorkoutRepository
 import kotlinx.coroutines.Dispatchers
@@ -146,10 +147,11 @@ class HealthConnect(private val context: Context, private val repository: Workou
         val exerciseType = when {
             w.activity == ActivityType.RUN -> ExerciseSessionRecord.EXERCISE_TYPE_RUNNING
             w.activity == ActivityType.WALK -> ExerciseSessionRecord.EXERCISE_TYPE_WALKING
+            w.activity == ActivityType.BREATH -> ExerciseSessionRecord.EXERCISE_TYPE_GUIDED_BREATHING
             w.rounds > 0 -> ExerciseSessionRecord.EXERCISE_TYPE_HIGH_INTENSITY_INTERVAL_TRAINING
             else -> ExerciseSessionRecord.EXERCISE_TYPE_OTHER_WORKOUT
         }
-        val title = w.program ?: w.activity.title
+        val title = w.program?.let { programTitle(w.activity, it) } ?: w.activity.title
         val notes = if (w.jumps > 0) tr("${w.jumps} скока", "${w.jumps} jumps") else null
 
         return buildList {

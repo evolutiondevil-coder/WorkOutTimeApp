@@ -8,7 +8,8 @@ import kotlin.math.roundToInt
  */
 object Calories {
     fun estimate(type: ActivityType, weightKg: Int, activeMs: Long, distanceM: Double, jumps: Int): Int? {
-        if (weightKg <= 0 || activeMs < 30_000) return null
+        // Breathing at rest burns next to nothing; no number is better than a made-up one.
+        if (weightKg <= 0 || activeMs < 30_000 || type == ActivityType.BREATH) return null
         val minutes = activeMs / 60_000.0
         val met = when (type) {
             ActivityType.RUN, ActivityType.WALK -> {
@@ -27,6 +28,7 @@ object Calories {
                 }
             }
             ActivityType.FREE -> 6.0
+            ActivityType.BREATH -> return null
         }
         return (met * 3.5 * weightKg / 200.0 * minutes).roundToInt()
     }

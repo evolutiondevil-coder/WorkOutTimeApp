@@ -38,12 +38,15 @@ val WalkAccent = Accent(Color(0xFFFFB020), Color(0xFFFF6A00), Color(0xFFFFCF6B))
 val RopeAccent = Accent(Color(0xFFA66BFF), Color(0xFF4F46E5), Color(0xFFC4A1FF))
 val FreeAccent = Accent(Color(0xFF22D3B6), Color(0xFF0EA5E9), Color(0xFF7CF0DC))
 val RestAccent = Accent(Color(0xFF38BDF8), Color(0xFF6366F1), Color(0xFF93DBFF))
+/** Breathing: fresh mint into deep green. */
+val BreathAccent = Accent(Color(0xFF4ADE9A), Color(0xFF0E9F7A), Color(0xFF9AF5C4))
 
 fun accentOf(type: ActivityType): Accent = when (type) {
     ActivityType.RUN -> RunAccent
     ActivityType.WALK -> WalkAccent
     ActivityType.ROPE -> RopeAccent
     ActivityType.FREE -> FreeAccent
+    ActivityType.BREATH -> BreathAccent
 }
 
 fun accentArgb(type: ActivityType): Int = accentOf(type).main.toArgb()

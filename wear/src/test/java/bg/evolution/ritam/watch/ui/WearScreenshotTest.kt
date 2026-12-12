@@ -76,6 +76,18 @@ class WearScreenshotTest {
         )
     }
 
+    @Test fun breath() = shot("w9-breath") {
+        LiveScreen(
+            received(
+                Snapshot(
+                    activity = "BREATH", status = LinkStatus.RUNNING, activeMs = 31_000, phase = LinkPhase.HOLD,
+                    phaseLeftMs = 4_300, phaseDurationMs = 7_000, round = 2, rounds = 4,
+                ),
+            ),
+            ownHr = 62, ambient = false, ambientTick = 0,
+        )
+    }
+
     @Test fun paused() = shot("w5-paused") {
         LiveScreen(received(Snapshot(activity = "FREE", status = LinkStatus.PAUSED, activeMs = 754_000, laps = 2, lastLapMs = 290_000)), null, false, 0)
     }

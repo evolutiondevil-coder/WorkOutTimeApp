@@ -14,6 +14,9 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.AnnounceSettings
+import bg.evolution.ritam.core.BreathCue
+import bg.evolution.ritam.core.BreathPattern
+import bg.evolution.ritam.core.BreathTechnique
 import bg.evolution.ritam.core.IntervalProgram
 import bg.evolution.ritam.core.SpeechContent
 import bg.evolution.ritam.core.ThemeMode
@@ -57,6 +60,12 @@ data class AppSettings(
     val intervalsOn: Map<ActivityType, Boolean> = ActivityType.entries.associateWith { it == ActivityType.ROPE },
     val programId: Map<ActivityType, String> = ActivityType.entries.associateWith { if (it.usesGps) "run-2-1" else "rope-1-30" },
     val custom: IntervalProgram = IntervalProgram.custom(workSec = 45, restSec = 15, rounds = 10),
+    // Breathing
+    val breathTechnique: BreathTechnique = BreathTechnique.RELAX,
+    val relax: BreathPattern = BreathPattern.relax(),
+    val box: BreathPattern = BreathPattern.box(),
+    val ownBreath: BreathPattern = BreathPattern.own(),
+    val breathCue: BreathCue = BreathCue.VOICE,
     // Profile
     val weightKg: Int = 0,
     val age: Int = 0,
@@ -89,6 +98,15 @@ data class AppSettings(
     }
 
     val maxHeartRate: Int get() = if (age in 10..100) 220 - age else 190
+
+    /** The breathing exercise chosen on the home screen, with its settings. */
+    val breath: BreathPattern get() = breathOf(breathTechnique)
+
+    fun breathOf(t: BreathTechnique): BreathPattern = when (t) {
+        BreathTechnique.RELAX -> relax
+        BreathTechnique.BOX -> box
+        BreathTechnique.OWN -> ownBreath
+    }
 }
 
 class SettingsRepository(private val context: Context, scope: CoroutineScope) {
@@ -126,6 +144,17 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         val customRounds = intPreferencesKey("custom_rounds")
         val customWarmup = intPreferencesKey("custom_warmup")
         val customCooldown = intPreferencesKey("custom_cooldown")
+        val breathTechnique = stringPreferencesKey("breath_technique")
+        val relaxCycles = intPreferencesKey("relax_cycles")
+        val relaxCleanse = intPreferencesKey("relax_cleanse")
+        val boxSide = intPreferencesKey("box_side")
+        val boxCycles = intPreferencesKey("box_cycles")
+        val ownIn = intPreferencesKey("own_in")
+        val ownHoldIn = intPreferencesKey("own_hold_in")
+        val ownOut = intPreferencesKey("own_out")
+        val ownHoldOut = intPreferencesKey("own_hold_out")
+        val ownCycles = intPreferencesKey("own_cycles")
+        val breathCue = stringPreferencesKey("breath_cue")
         val weight = intPreferencesKey("weight")
         val age = intPreferencesKey("age")
         val hrAddress = stringPreferencesKey("hr_address")
@@ -196,6 +225,17 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
                 warmupSec = p[K.customWarmup] ?: d.custom.warmupSec,
                 cooldownSec = p[K.customCooldown] ?: d.custom.cooldownSec,
             ),
+            breathTechnique = p[K.breathTechnique]?.let { runCatching { BreathTechnique.valueOf(it) }.getOrNull() } ?: d.breathTechnique,
+            relax = BreathPattern.relax(cycles = p[K.relaxCycles] ?: d.relax.cycles, cleanseSec = p[K.relaxCleanse] ?: d.relax.cleanseSec),
+            box = BreathPattern.box(sideSec = p[K.boxSide] ?: d.box.inhaleSec, cycles = p[K.boxCycles] ?: d.box.cycles),
+            ownBreath = BreathPattern.own(
+                inhaleSec = p[K.ownIn] ?: d.ownBreath.inhaleSec,
+                holdInSec = p[K.ownHoldIn] ?: d.ownBreath.holdInSec,
+                exhaleSec = p[K.ownOut] ?: d.ownBreath.exhaleSec,
+                holdOutSec = p[K.ownHoldOut] ?: d.ownBreath.holdOutSec,
+                cycles = p[K.ownCycles] ?: d.ownBreath.cycles,
+            ),
+            breathCue = p[K.breathCue]?.let { runCatching { BreathCue.valueOf(it) }.getOrNull() } ?: d.breathCue,
             weightKg = p[K.weight] ?: d.weightKg,
             age = p[K.age] ?: d.age,
             hrAddress = p[K.hrAddress]?.takeIf { it.isNotBlank() },
@@ -252,6 +292,19 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     suspend fun setCustom(p: IntervalProgram) = edit {
         it[K.customWork] = p.workSec; it[K.customRest] = p.restSec; it[K.customRounds] = p.rounds
         it[K.customWarmup] = p.warmupSec; it[K.customCooldown] = p.cooldownSec
+    }
+    suspend fun setBreathTechnique(v: BreathTechnique) = edit { it[K.breathTechnique] = v.name }
+    suspend fun setBreathCue(v: BreathCue) = edit { it[K.breathCue] = v.name }
+    /** Keeps [p] as the settings of its technique. */
+    suspend fun setBreath(p: BreathPattern) = edit {
+        when (p.technique) {
+            BreathTechnique.RELAX -> { it[K.relaxCycles] = p.cycles; it[K.relaxCleanse] = p.cleanseSec }
+            BreathTechnique.BOX -> { it[K.boxSide] = p.inhaleSec; it[K.boxCycles] = p.cycles }
+            BreathTechnique.OWN -> {
+                it[K.ownIn] = p.inhaleSec; it[K.ownHoldIn] = p.holdInSec; it[K.ownOut] = p.exhaleSec
+                it[K.ownHoldOut] = p.holdOutSec; it[K.ownCycles] = p.cycles
+            }
+        }
     }
     suspend fun setProfile(weightKg: Int, age: Int) = edit { it[K.weight] = weightKg; it[K.age] = age }
     suspend fun setHrDevice(address: String?, name: String?) = edit { it[K.hrAddress] = address.orEmpty(); it[K.hrName] = name.orEmpty() }

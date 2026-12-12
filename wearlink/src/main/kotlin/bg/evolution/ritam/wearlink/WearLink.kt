@@ -25,7 +25,8 @@ object WearPaths {
 
 enum class LinkStatus { IDLE, COUNTDOWN, RUNNING, PAUSED, FINISHED }
 
-enum class LinkPhase { NONE, WARMUP, WORK, REST, COOLDOWN }
+/** New phases go at the end: the watch reads them by position. */
+enum class LinkPhase { NONE, WARMUP, WORK, REST, COOLDOWN, INHALE, HOLD, EXHALE }
 
 /** Where the pace is against the target; NONE without a target. */
 enum class LinkPaceZone { NONE, SLOW, ON_TARGET, FAST }
@@ -35,7 +36,7 @@ enum class LinkPaceZone { NONE, SLOW, ON_TARGET, FAST }
  * moves the clock on by itself between messages.
  */
 data class Snapshot(
-    /** ActivityType name on the phone: RUN, WALK, ROPE or FREE. */
+    /** ActivityType name on the phone: RUN, WALK, ROPE, FREE or BREATH. */
     val activity: String = "FREE",
     val status: LinkStatus = LinkStatus.IDLE,
     val activeMs: Long = 0,
@@ -161,7 +162,7 @@ sealed class Command {
             }
         }
 
-        val ACTIVITIES = setOf("RUN", "WALK", "ROPE", "FREE")
+        val ACTIVITIES = setOf("RUN", "WALK", "ROPE", "FREE", "BREATH")
     }
 }
 

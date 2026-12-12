@@ -27,6 +27,9 @@ import bg.evolution.ritam.core.AppLanguage
 import bg.evolution.ritam.core.I18n
 import bg.evolution.ritam.core.Lang
 import bg.evolution.ritam.core.AnnounceSettings
+import bg.evolution.ritam.core.BreathPattern
+import bg.evolution.ritam.core.BreathTechnique
+import bg.evolution.ritam.core.PhaseKind
 import bg.evolution.ritam.core.PaceZone
 import bg.evolution.ritam.core.IntervalProgram
 import bg.evolution.ritam.core.Split
@@ -321,6 +324,109 @@ class ScreenshotTest {
     @Test fun tour4() { tourShot("21-tour-4-start", 3) }
     @Test fun tour5() { tourShot("21-tour-5-journal", 4) }
     @Test fun tour6() { tourShot("21-tour-6-settings", 5) }
+
+    // ---- breathing ---------------------------------------------------------------------------
+
+    private fun breathHome(t: BreathTechnique) = runBlocking {
+        graph.settings.setLastActivity(ActivityType.BREATH)
+        graph.settings.setBreathTechnique(t)
+    }
+
+    @Test @Config(qualifiers = "bg-w411dp-h1900dp-xxhdpi")
+    fun homeBreath478() { breathHome(BreathTechnique.RELAX); shot("50-home-breath-478") { HomeScreen(graph, {}, {}) } }
+
+    @Test @Config(qualifiers = "bg-w411dp-h1900dp-xxhdpi")
+    fun homeBreathBoxLight() {
+        breathHome(BreathTechnique.BOX)
+        runBlocking { graph.settings.setBreathCue(bg.evolution.ritam.core.BreathCue.TONES) }
+        shot("51-home-breath-box-light", ThemeMode.LIGHT) { HomeScreen(graph, {}, {}) }
+    }
+
+    @Test @Config(qualifiers = NARROW)
+    fun homeBreathOwnEndNarrow() {
+        breathHome(BreathTechnique.OWN)
+        runBlocking { graph.settings.setBreath(BreathPattern.own(4, 7, 8, 0, cycles = 6)) }
+        shot("52-home-breath-own-end-narrow", scrollToEnd = true) { Tabs(Tab.HOME, {}, { HomeScreen(graph, {}, {}) }, {}, {}) }
+    }
+
+    /** A breathing exercise [intoMs] into the phase of [kind] in cycle [cycle]. */
+    private fun breathLive(now: Long, b: BreathPattern, kind: PhaseKind, cycle: Int, intoMs: Long): LiveWorkout {
+        val phases = b.phases()
+        val i = phases.indexOfFirst { it.kind == kind && it.round == cycle }
+        return LiveWorkout(
+            workoutId = 1, activity = ActivityType.BREATH, status = WorkoutStatus.RUNNING, breath = b, phases = phases,
+            phaseIndex = i, accumulatedMs = 0, runningSince = now - (phases[i].startMs + intoMs), heartRate = 64,
+            hrConnection = HeartRateState.Connection.CONNECTED,
+        )
+    }
+
+    @Test fun workoutBreathInhale() {
+        val now = SystemClock.elapsedRealtime() + 1_500
+        val ticker = mutableLongStateOf(now)
+        shot("53-workout-breath-inhale") { WorkoutContent(breathLive(now, BreathPattern.relax(), PhaseKind.INHALE, 2, 2_600), "Вдишай.", GpsStatus(), noActions, ticker) }
+    }
+
+    @Test fun workoutBreathHoldBox() {
+        val now = SystemClock.elapsedRealtime() + 1_500
+        val ticker = mutableLongStateOf(now)
+        shot("54-workout-breath-box-hold") { WorkoutContent(breathLive(now, BreathPattern.box(4, 10), PhaseKind.HOLD_IN, 3, 1_300), "Задръж.", GpsStatus(), noActions, ticker) }
+    }
+
+    @Test @Config(qualifiers = NARROW)
+    fun workoutBreathExhaleNarrowLight() {
+        val now = SystemClock.elapsedRealtime() + 1_500
+        val ticker = mutableLongStateOf(now)
+        shot("55-workout-breath-exhale-narrow-light", ThemeMode.LIGHT) {
+            WorkoutContent(breathLive(now, BreathPattern.relax(), PhaseKind.EXHALE, 1, 3_100), "Издишай през устата.", GpsStatus(), noActions, ticker)
+        }
+    }
+
+    @Test fun workoutBreathCleanse() {
+        val now = SystemClock.elapsedRealtime() + 1_500
+        val ticker = mutableLongStateOf(now)
+        shot("56-workout-breath-cleanse") { WorkoutContent(breathLive(now, BreathPattern.relax(), PhaseKind.CLEANSE, 0, 1_200), "Издишай докрай през устата.", GpsStatus(), noActions, ticker) }
+    }
+
+    @Test fun workoutBreathCountdown() {
+        val now = SystemClock.elapsedRealtime() + 1_500
+        val ticker = mutableLongStateOf(now)
+        val b = BreathPattern.relax()
+        val live = LiveWorkout(activity = ActivityType.BREATH, status = WorkoutStatus.COUNTDOWN, countdownEndsAt = now + 2_400, breath = b, phases = b.phases())
+        shot("57-workout-breath-countdown") { WorkoutContent(live, "Три", GpsStatus(), noActions, ticker) }
+    }
+
+    @Test fun summaryBreath() {
+        val now = System.currentTimeMillis()
+        val w = WorkoutEntity(
+            id = 1, activity = ActivityType.BREATH, startedAt = now - 120_000, endedAt = now, activeMs = 80_000,
+            program = BreathPattern.relax().saved, rounds = 4, roundsDone = 4, finished = true,
+        )
+        shot("58-summary-breath", advanceMs = 4_000) { WorkoutDetailContent(WorkoutDetail(w, emptyList(), emptyList(), emptyList(), emptyList()), fresh = true, onClose = {}, onDelete = {}) }
+    }
+
+    private fun breathTourShot(name: String, step: Int) {
+        breathHome(BreathTechnique.RELAX)
+        val tour = TourState()
+        shot(name, advanceMs = 3_000) {
+            CompositionLocalProvider(LocalTour provides tour) {
+                Tabs(Tab.HOME, {}, { HomeScreen(graph, {}, {}) }, {}, {})
+                TourOverlay(tour, onFinish = {}, startIndex = step, breath = true)
+            }
+        }
+    }
+
+    @Test fun tourBreathExercise() { breathTourShot("59-tour-breath-exercise", 1) }
+    @Test fun tourBreathCues() { breathTourShot("59-tour-breath-cues", 2) }
+
+    @Test @Config(qualifiers = "bg-w411dp-h1900dp-xxhdpi")
+    fun homeBreathEnglish() { english(); breathHome(BreathTechnique.RELAX); shot("60-en-home-breath") { HomeScreen(graph, {}, {}) } }
+
+    @Test fun workoutBreathEnglish() {
+        english()
+        val now = SystemClock.elapsedRealtime() + 1_500
+        val ticker = mutableLongStateOf(now)
+        shot("61-en-workout-breath") { WorkoutContent(breathLive(now, BreathPattern.relax(), PhaseKind.HOLD_IN, 1, 2_000), "Hold.", GpsStatus(), noActions, ticker) }
+    }
 
     // The welcome pages resting (nothing of the pages beside) and halfway through a swipe.
     @Test fun welcomeSwipe() { shot("20-welcome-swipe", advanceMs = 2_500) { WelcomeScreen(graph, {}, startPage = 1, startOffset = 0.35f) } }

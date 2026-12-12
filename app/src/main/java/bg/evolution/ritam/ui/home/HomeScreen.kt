@@ -202,19 +202,24 @@ fun HomeScreen(
             ActivityGrid(type, Modifier.tourSpot(TourSpot.ACTIVITIES)) { scope.launch { graph.settings.setLastActivity(it) } }
 
             Spacer(Modifier.height(20.dp))
-            SectionTitle(tr("Режим", "Mode"))
-            val intervals = s.intervalsOn[type] == true
-            Segmented(listOf(tr("Свободно", "Free"), tr("Интервали", "Intervals")), if (intervals) 1 else 0, { scope.launch { graph.settings.setIntervalsOn(type, it == 1) } }, accent, Modifier.tourSpot(TourSpot.MODE))
-            AnimatedVisibility(intervals, enter = expandVertically(tween(350)) + fadeIn(), exit = shrinkVertically(tween(300)) + fadeOut()) {
-                Column {
-                    Spacer(Modifier.height(12.dp))
-                    ProgramCard(s, type, accent, graph)
+            val roomBelow = with(LocalDensity.current) { (NavPillSpace + StartButtonSpace).toPx() }
+            if (type == ActivityType.BREATH) {
+                BreathSetup(s, accent, graph, Modifier.tourSpot(TourSpot.MODE), Modifier.tourSpot(TourSpot.VOICE, roomBelowPx = roomBelow))
+            } else {
+                SectionTitle(tr("Режим", "Mode"))
+                val intervals = s.intervalsOn[type] == true
+                Segmented(listOf(tr("Свободно", "Free"), tr("Интервали", "Intervals")), if (intervals) 1 else 0, { scope.launch { graph.settings.setIntervalsOn(type, it == 1) } }, accent, Modifier.tourSpot(TourSpot.MODE))
+                AnimatedVisibility(intervals, enter = expandVertically(tween(350)) + fadeIn(), exit = shrinkVertically(tween(300)) + fadeOut()) {
+                    Column {
+                        Spacer(Modifier.height(12.dp))
+                        ProgramCard(s, type, accent, graph)
+                    }
                 }
-            }
 
-            Spacer(Modifier.height(20.dp))
-            SectionTitle(tr("Гласът ти казва", "The voice tells you"))
-            VoiceCard(s, type, accent, graph, pickerModifier = Modifier.tourSpot(TourSpot.VOICE, roomBelowPx = with(LocalDensity.current) { (NavPillSpace + StartButtonSpace).toPx() }))
+                Spacer(Modifier.height(20.dp))
+                SectionTitle(tr("Гласът ти казва", "The voice tells you"))
+                VoiceCard(s, type, accent, graph, pickerModifier = Modifier.tourSpot(TourSpot.VOICE, roomBelowPx = roomBelow))
+            }
 
             if (type.usesGps || s.hrAddress != null) {
                 Spacer(Modifier.height(12.dp))
@@ -398,7 +403,7 @@ private fun Timeline(p: IntervalProgram, accent: Accent) {
 }
 
 @Composable
-private fun Stepper(label: String, value: String, onMinus: () -> Unit, onPlus: () -> Unit) {
+internal fun Stepper(label: String, value: String, onMinus: () -> Unit, onPlus: () -> Unit) {
     val c = LocalRitam.current
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.bodyLarge, color = c.text, modifier = Modifier.weight(1f))
@@ -409,7 +414,7 @@ private fun Stepper(label: String, value: String, onMinus: () -> Unit, onPlus: (
 }
 
 @Composable
-private fun StepButton(icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+internal fun StepButton(icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
     val c = LocalRitam.current
     Box(
         Modifier.size(38.dp).clip(CircleShape).background(c.text.copy(alpha = 0.08f)).clickable(onClick = onClick),

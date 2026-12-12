@@ -1,6 +1,7 @@
 package bg.evolution.ritam.export
 
 import bg.evolution.ritam.core.ActivityType
+import bg.evolution.ritam.core.programTitle
 import bg.evolution.ritam.data.WorkoutEntity
 import bg.evolution.ritam.sensors.RoutePoint
 import java.time.Instant
@@ -67,6 +68,7 @@ object Gpx {
             ActivityType.WALK -> "walk"
             ActivityType.ROPE -> "rope"
             ActivityType.FREE -> "workout"
+            ActivityType.BREATH -> "breathing"
         }
         val time = DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmm").format(Instant.ofEpochMilli(w.startedAt).atZone(zone))
         return "ritam-$kind-$time.gpx"
@@ -75,7 +77,7 @@ object Gpx {
     fun build(w: WorkoutEntity, route: List<RoutePoint>, heartRate: List<Pair<Int, Int>>): String {
         val clock = WallClock(w.startedAt, route)
         val hr = HeartRateLookup(heartRate)
-        val name = escape(w.program ?: w.activity.title)
+        val name = escape(w.program?.let { programTitle(w.activity, it) } ?: w.activity.title)
         val type = when (w.activity) {
             ActivityType.RUN -> "running"
             ActivityType.WALK -> "walking"

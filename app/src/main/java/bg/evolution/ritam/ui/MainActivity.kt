@@ -276,7 +276,7 @@ fun RitamRoot(graph: AppGraph, startRequest: ActivityType? = null, onStartHandle
         WelcomeScreen(graph, onDone = { welcomeSeen = true })
     }
     if (showTour) {
-        TourOverlay(tour, onFinish = { scope.launch { graph.settings.setOnboardingDone(true) } })
+        TourOverlay(tour, onFinish = { scope.launch { graph.settings.setOnboardingDone(true) } }, breath = settings.lastActivity == ActivityType.BREATH)
     }
     AnimatedVisibility(
         showUpdate,

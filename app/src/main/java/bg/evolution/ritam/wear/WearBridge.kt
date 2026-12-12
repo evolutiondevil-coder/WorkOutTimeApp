@@ -18,6 +18,7 @@ import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.R
 import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.PaceZone
+import bg.evolution.ritam.core.PhaseKind
 import bg.evolution.ritam.ui.MainActivity
 import bg.evolution.ritam.wearlink.Command
 import bg.evolution.ritam.wearlink.HeartRateMessage
@@ -113,11 +114,11 @@ class WearBridge(private val graph: AppGraph) {
             status = LinkStatus.valueOf(live.status.name),
             activeMs = active,
             countdownLeftMs = if (live.status.name == "COUNTDOWN") (live.countdownEndsAt - now).coerceAtLeast(0) else 0,
-            phase = phase?.let { LinkPhase.valueOf(it.kind.name) } ?: LinkPhase.NONE,
+            phase = phase?.let { linkPhase(it.kind) } ?: LinkPhase.NONE,
             phaseLeftMs = phase?.let { (it.endMs - active).coerceAtLeast(0) } ?: 0,
             phaseDurationMs = phase?.durationMs ?: 0,
             round = phase?.round ?: 0,
-            rounds = live.program?.rounds ?: 0,
+            rounds = live.rounds,
             timeEveryMs = live.timeEveryMs,
             distanceM = live.distanceM,
             paceNow = live.paceNow?.roundToInt() ?: 0,
@@ -136,6 +137,16 @@ class WearBridge(private val graph: AppGraph) {
             speaking = graph.voice.state.value.speaking.orEmpty(),
             problem = problem,
         )
+    }
+
+    private fun linkPhase(k: PhaseKind): LinkPhase = when (k) {
+        PhaseKind.WARMUP -> LinkPhase.WARMUP
+        PhaseKind.WORK -> LinkPhase.WORK
+        PhaseKind.REST -> LinkPhase.REST
+        PhaseKind.COOLDOWN -> LinkPhase.COOLDOWN
+        PhaseKind.INHALE -> LinkPhase.INHALE
+        PhaseKind.HOLD_IN, PhaseKind.HOLD_OUT -> LinkPhase.HOLD
+        PhaseKind.EXHALE, PhaseKind.CLEANSE -> LinkPhase.EXHALE
     }
 
     private fun send(s: Snapshot, to: String? = null) {

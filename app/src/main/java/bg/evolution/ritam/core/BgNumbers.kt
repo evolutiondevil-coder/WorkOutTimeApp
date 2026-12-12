@@ -13,6 +13,7 @@ enum class Noun(val gender: Gender, val one: String, val many: String) {
     STEP(Gender.FEMININE, "крачка", "крачки"),
     JUMP(Gender.MASCULINE, "скок", "скока"),
     ROUND(Gender.MASCULINE, "кръг", "кръга"),
+    CYCLE(Gender.MASCULINE, "цикъл", "цикъла"),
     LAP(Gender.FEMININE, "обиколка", "обиколки"),
     KCAL(Gender.FEMININE, "килокалория", "килокалории"),
 }

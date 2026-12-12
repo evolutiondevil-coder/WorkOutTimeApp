@@ -1,5 +1,6 @@
 package bg.evolution.ritam.workout
 
+import bg.evolution.ritam.core.BreathPattern
 import bg.evolution.ritam.core.IntervalProgram
 import bg.evolution.ritam.core.PhaseKind
 import com.google.common.truth.Truth.assertThat
@@ -89,6 +90,33 @@ class WorkoutEngineTest {
         val marks = events.filter { it.second is EngineEvent.TimeMark }.map { it.first }
         // 60 s and 90 s are phase changes, so only 30 s is a separate time announcement.
         assertThat(marks).containsExactly(30_000L)
+    }
+
+    @Test fun breathingPhasesWithoutCountdownTicks() {
+        val b = BreathPattern.relax(cycles = 2, cleanseSec = 4)
+        val e = WorkoutEngine(timeEveryMs = 0, phases = b.phases(), rounds = b.cycles, countdownSec = 0)
+        val start = e.start(0)
+        assertThat((start[1] as EngineEvent.PhaseStarted).phase.kind).isEqualTo(PhaseKind.CLEANSE)
+        val events = run(e, 50, b.totalSec * 1000L + 500, 50)
+        val phases = events.mapNotNull { (t, ev) -> (ev as? EngineEvent.PhaseStarted)?.let { t to it.phase.kind } }
+        assertThat(phases).containsExactly(
+            4_000L to PhaseKind.INHALE, 8_000L to PhaseKind.HOLD_IN, 15_000L to PhaseKind.EXHALE,
+            23_000L to PhaseKind.INHALE, 27_000L to PhaseKind.HOLD_IN, 34_000L to PhaseKind.EXHALE,
+        ).inOrder()
+        // The cue for each breath is enough: no "3, 2, 1" and no halfway call inside a breath.
+        assertThat(events.map { it.second }.filter { it is EngineEvent.PhaseEnding || it == EngineEvent.Halfway }).isEmpty()
+        assertThat(events.map { it.second }).contains(EngineEvent.ProgramComplete)
+        assertThat(events.first { it.second == EngineEvent.ProgramComplete }.first).isEqualTo(42_000L)
+    }
+
+    @Test fun breathingWakesAtTheNextBreath() {
+        val b = BreathPattern.box(sideSec = 4, cycles = 3)
+        val e = WorkoutEngine(timeEveryMs = 0, phases = b.phases(), rounds = b.cycles, countdownSec = 0)
+        e.start(0)
+        // On time for the breath itself, not 3 s early as before an interval ends.
+        assertThat(e.nextWakeIn(3_700)).isEqualTo(300)
+        e.tick(4_000)
+        assertThat(e.nextWakeIn(7_950)).isEqualTo(50)
     }
 
     @Test fun nextWakeHitsTheMarks() {

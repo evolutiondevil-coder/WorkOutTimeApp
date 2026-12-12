@@ -197,7 +197,7 @@ fun WorkoutDetailContent(d: WorkoutDetail, fresh: Boolean, onClose: () -> Unit, 
                 ActivityBadge(w.activity, accent, size = 48.dp)
                 Spacer(Modifier.width(12.dp))
                 Column {
-                    Text(w.program?.let(bg.evolution.ritam.core.IntervalProgram::displayName) ?: w.activity.title, style = MaterialTheme.typography.titleLarge, color = c.text)
+                    Text(w.program?.let { bg.evolution.ritam.core.programTitle(w.activity, it) } ?: w.activity.title, style = MaterialTheme.typography.titleLarge, color = c.text)
                     Text("${Fmt.day(w.startedAt)} · ${Fmt.time(w.startedAt)}", style = MaterialTheme.typography.bodyMedium, color = c.muted)
                 }
             }
@@ -264,6 +264,7 @@ private fun cheer(type: ActivityType, ms: Long): String = when {
     ms >= 45 * 60_000 -> tr("Страхотна дълга тренировка.", "A great long workout.")
     type == ActivityType.RUN -> tr("Още едно бягане в дневника.", "One more run in the journal.")
     type == ActivityType.ROPE -> tr("Въжето е отметнато за днес.", "Rope done for today.")
+    type == ActivityType.BREATH -> tr("Добре издишано. До следващия път.", "Nicely breathed. Until next time.")
     else -> tr("Тренировката е запазена.", "Workout saved.")
 }
 
@@ -328,6 +329,7 @@ private fun Hero(d: WorkoutDetail, accent: Accent) {
         val (label, value, unit) = when {
             w.activity.usesGps -> Triple(tr("РАЗСТОЯНИЕ", "DISTANCE"), Fmt.km(countUp(w.distanceM.toFloat()).toDouble()), tr("км", "km"))
             w.jumps > 0 -> Triple(tr("СКОКОВЕ", "JUMPS"), Fmt.int(countUp(w.jumps.toFloat()).roundToInt()), "")
+            w.rounds > 0 && w.activity == ActivityType.BREATH -> Triple(tr("ЦИКЛИ", "CYCLES"), "${w.roundsDone}/${w.rounds}", "")
             w.rounds > 0 -> Triple(tr("КРЪГОВЕ", "ROUNDS"), "${w.roundsDone}/${w.rounds}", "")
             else -> Triple("", "", "")
         }
@@ -358,6 +360,10 @@ private fun Tiles(d: WorkoutDetail) {
             if (minutes > 1) add(Triple(tr("Каденс", "Cadence"), "${(w.steps / minutes).roundToInt()}", tr("кр/мин", "spm")))
         }
         if (w.jumps > 0 && minutes > 0.5) add(Triple(tr("Скокове/мин", "Jumps/min"), "${(w.jumps / minutes).roundToInt()}", null))
+        if (w.activity == ActivityType.BREATH) {
+            w.program?.substringAfter(':', "")?.takeIf { it.isNotEmpty() }?.let { add(Triple(tr("Ритъм", "Pattern"), it, tr("с", "s"))) }
+            if (minutes > 0.2 && w.roundsDone > 0) add(Triple(tr("Дишания", "Breaths"), Fmt.decimal(w.roundsDone / minutes), tr("/мин", "/min")))
+        }
         if (w.rounds > 0 && w.activity.usesGps) add(Triple(tr("Кръгове", "Rounds"), "${w.roundsDone}/${w.rounds}", null))
         w.avgHr?.let { add(Triple(tr("Среден пулс", "Avg heart rate"), "$it", tr("уд/мин", "bpm"))) }
         w.maxHr?.let { add(Triple(tr("Макс. пулс", "Max heart rate"), "$it", tr("уд/мин", "bpm"))) }

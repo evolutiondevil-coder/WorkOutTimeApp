@@ -111,7 +111,9 @@ import bg.evolution.ritam.core.tr
 import androidx.compose.animation.slideInVertically
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.draw.shadow
+import bg.evolution.ritam.core.BreathPattern
 import bg.evolution.ritam.core.IntervalProgram
+import bg.evolution.ritam.core.breathTitle
 import kotlinx.coroutines.launch
 
 @Composable
@@ -123,7 +125,8 @@ fun WorkoutScreen(graph: AppGraph) {
     val c = LocalController(graph)
     val context = LocalContext.current
     BackHandler { (context as? Activity)?.moveTaskToBack(true) }
-    if (settings.keepScreenOn) {
+    // Breathing is followed on the screen, so it stays on.
+    if (settings.keepScreenOn || live.activity == ActivityType.BREATH) {
         val view = LocalView.current
         DisposableEffect(Unit) {
             view.keepScreenOn = true
@@ -193,7 +196,7 @@ private fun LocalController(graph: AppGraph) = remember(graph) {
 @Composable
 fun WorkoutContent(live: LiveWorkout, speaking: String?, gps: GpsStatus, actions: WorkoutActions, ticker: State<Long> = rememberTicker(live.isLive)) {
     val phase = live.currentPhase?.takeIf { !live.programComplete }
-    val calm = phase != null && phase.kind != PhaseKind.WORK
+    val calm = phase != null && phase.kind != PhaseKind.WORK && !phase.kind.breath
     val accent = if (calm) RestAccent else accentOf(live.activity)
     val paused = live.status == WorkoutStatus.PAUSED
     var locked by remember { mutableStateOf(false) }
@@ -210,6 +213,20 @@ fun WorkoutContent(live: LiveWorkout, speaking: String?, gps: GpsStatus, actions
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             TopBar(live, gps, accent, locked) { locked = !locked }
+            if (live.breath != null) {
+                BreathView(live, ticker, actions.skipCountdown, Modifier.fillMaxWidth().weight(1f))
+                Text(
+                    breathProgress(live, live.breath, live.activeMs(ticker.value)),
+                    style = MaterialTheme.typography.labelLarge, color = LocalRitam.current.muted,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+                RoundDots(live, accent)
+                Spacer(Modifier.height(10.dp))
+                StatsGrid(live)
+                Spacer(Modifier.height(14.dp))
+                Controls(live, accent, actions) { confirmDiscard = true }
+                Spacer(Modifier.height(12.dp))
+            } else {
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                 val ring = minOf(maxWidth * 0.92f, maxHeight * 0.98f)
                 Box(Modifier.size(ring), contentAlignment = Alignment.Center) {
@@ -232,6 +249,7 @@ fun WorkoutContent(live: LiveWorkout, speaking: String?, gps: GpsStatus, actions
             Spacer(Modifier.height(14.dp))
             Controls(live, accent, actions) { confirmDiscard = true }
             Spacer(Modifier.height(12.dp))
+            }
         }
         AnimatedVisibility(locked, enter = fadeIn(), exit = fadeOut()) { LockOverlay(accent) { locked = false } }
     }
@@ -259,6 +277,7 @@ private fun TopBar(live: LiveWorkout, gps: GpsStatus, accent: Accent, locked: Bo
                 live.status == WorkoutStatus.COUNTDOWN -> tr("Приготви се", "Get ready")
                 live.autoPaused -> tr("Автоматична пауза", "Auto pause")
                 live.status == WorkoutStatus.PAUSED -> tr("Пауза", "Paused")
+                live.breath != null -> BreathPattern.displayName(live.breath.saved)
                 live.program != null -> IntervalProgram.displayName(live.program.name)
                 else -> tr("Свободна тренировка", "Free workout")
             }
@@ -371,6 +390,7 @@ private fun PhaseClock(live: LiveWorkout, ticker: State<Long>, accent: Accent, b
         PhaseKind.REST -> live.activity.restLabel
         PhaseKind.WARMUP -> tr("Загрявка", "Warm-up")
         PhaseKind.COOLDOWN -> tr("Разпускане", "Cool-down")
+        else -> phase.kind.breathTitle
     }
     val labelColor by animateColorAsState(accent.main, tween(600), label = "phaseColor")
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -379,7 +399,7 @@ private fun PhaseClock(live: LiveWorkout, ticker: State<Long>, accent: Accent, b
         }
         RollingNumber(Fmt.countdown(left), NumberStyle.copy(fontSize = big.sp, lineHeight = (big * 1.05f).sp), color = c.text, countingUp = false)
         if (phase.round > 0) {
-            Text(tr("кръг ${phase.round} от ${live.program?.rounds}", "round ${phase.round} of ${live.program?.rounds}"), style = MaterialTheme.typography.labelLarge, color = c.muted)
+            Text(tr("кръг ${phase.round} от ${live.rounds}", "round ${phase.round} of ${live.rounds}"), style = MaterialTheme.typography.labelLarge, color = c.muted)
         }
         Text(tr("общо ${Fmt.clock(active)}", "total ${Fmt.clock(active)}"), style = MaterialTheme.typography.labelSmall, color = c.faint)
     }
@@ -417,9 +437,10 @@ private fun Subtitle(text: String?, accent: Accent) {
 @Composable
 private fun RoundDots(live: LiveWorkout, accent: Accent) {
     val c = LocalRitam.current
-    val rounds = live.program?.rounds ?: return
+    val rounds = live.rounds.takeIf { it > 0 } ?: return
     val current = live.currentPhase?.round ?: 0
-    val workNow = live.currentPhase?.kind == PhaseKind.WORK
+    // A round is done after its work; a breathing cycle only after its last breath.
+    val workNow = live.currentPhase?.kind == PhaseKind.WORK || live.breath != null
     val pulse = rememberInfiniteTransition(label = "dot").animateFloat(0.4f, 1f, infiniteRepeatable(tween(700, easing = LinearEasing), RepeatMode.Reverse), label = "dotPulse")
     val main = accentOf(live.activity)
     Canvas(Modifier.fillMaxWidth().height(12.dp).padding(horizontal = 8.dp)) {
@@ -467,6 +488,9 @@ private fun StatsGrid(live: LiveWorkout) {
                 if (hr != null) add(Tile(tr("Пулс", "Heart rate"), "$hr", tr("уд/мин", "bpm"), Color(0xFFFF4D6D)))
                 live.kcal?.let { add(Tile(tr("Калории", "Calories"), "$it", tr("ккал", "kcal"))) }
                 if (live.program != null) add(Tile(tr("Кръг", "Round"), "${live.currentPhase?.round?.coerceAtLeast(1) ?: 1}/${live.program.rounds}"))
+            }
+            ActivityType.BREATH -> {
+                if (hr != null) add(Tile(tr("Пулс", "Heart rate"), "$hr", tr("уд/мин", "bpm"), Color(0xFFFF4D6D)))
             }
             ActivityType.FREE -> {
                 if (hr != null) add(Tile(tr("Пулс", "Heart rate"), "$hr", tr("уд/мин", "bpm"), Color(0xFFFF4D6D)))

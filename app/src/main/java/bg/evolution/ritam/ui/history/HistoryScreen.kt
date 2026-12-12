@@ -193,7 +193,7 @@ private fun WorkoutRow(w: WorkoutEntity, onClick: () -> Unit) {
             ActivityBadge(w.activity, accent, size = 46.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(w.program?.let(bg.evolution.ritam.core.IntervalProgram::displayName) ?: w.activity.title, style = MaterialTheme.typography.titleMedium, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(w.program?.let { bg.evolution.ritam.core.programTitle(w.activity, it) } ?: w.activity.title, style = MaterialTheme.typography.titleMedium, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("${Fmt.dayShort(w.startedAt)} · ${Fmt.time(w.startedAt)}", style = MaterialTheme.typography.bodySmall, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.width(10.dp))
@@ -214,6 +214,7 @@ private fun mainValue(w: WorkoutEntity): String = when {
 private fun secondValue(w: WorkoutEntity): String = when {
     w.activity.usesGps && w.distanceM >= 50 -> Fmt.clock(w.activeMs) + " · " + Fmt.pace((w.activeMs / 1000.0) / w.distanceM * 1000) + tr(" /км", " /km")
     w.jumps > 0 -> Fmt.clock(w.activeMs)
+    w.rounds > 0 && w.activity == ActivityType.BREATH -> tr("${w.roundsDone} от ${w.rounds} цикъла", "${w.roundsDone} of ${w.rounds} cycles")
     w.rounds > 0 -> tr("${w.roundsDone} от ${w.rounds} кръга", "${w.roundsDone} of ${w.rounds} rounds")
     else -> w.activity.title
 }

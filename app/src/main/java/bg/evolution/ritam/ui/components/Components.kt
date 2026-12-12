@@ -49,6 +49,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
+import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -436,6 +437,7 @@ fun activityIcon(type: ActivityType): ImageVector = when (type) {
     ActivityType.WALK -> Icons.AutoMirrored.Rounded.DirectionsWalk
     ActivityType.ROPE -> JumpRopeIcon
     ActivityType.FREE -> Icons.Rounded.Timer
+    ActivityType.BREATH -> Icons.Rounded.Air
 }
 
 /** A skipping rope: two handles and the rope swinging over them. */

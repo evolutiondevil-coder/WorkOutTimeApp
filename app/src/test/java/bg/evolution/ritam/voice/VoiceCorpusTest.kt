@@ -3,11 +3,13 @@ package bg.evolution.ritam.voice
 import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.BgNumbers
 import bg.evolution.ritam.core.BgPhrases
+import bg.evolution.ritam.core.BreathTechnique
 import bg.evolution.ritam.core.Gender
 import bg.evolution.ritam.core.I18n
 import bg.evolution.ritam.core.Lang
 import bg.evolution.ritam.core.Noun
 import bg.evolution.ritam.core.PaceZone
+import bg.evolution.ritam.core.PhaseKind
 import bg.evolution.ritam.core.SpeechContent
 import bg.evolution.ritam.core.SpeechStats
 import org.junit.Assume.assumeTrue
@@ -79,6 +81,12 @@ class VoiceCorpusTest {
             }
             for (n in 0..20) add(p.countdown(n))
             add(p.START); add(p.PAUSE); add(p.AUTO_PAUSE); add(p.RESUME); add(p.GPS_LOST); add(p.HR_LOST); add(p.TEST); add(p.HALFWAY)
+            // Breathing: the cues, and the summary after any number of cycles.
+            for (t in BreathTechnique.entries) for (k in PhaseKind.entries.filter { it.breath }) for (first in listOf(true, false)) {
+                add(p.breath(k, t, first))
+            }
+            for (n in 0..99) for (done in listOf(true, false)) add(p.breathFinished(4_000L + n * 19_000L, n, done))
+            for (s in 1..3600) add(p.breathFinished(s * 1000L, 4, true))
             for (n in 1..200) {
                 add(BgNumbers.ordinal(n).replaceFirstChar { it.uppercase() } + " кръг от десет.")
                 add(BgNumbers.ordinal(n, Gender.FEMININE).replaceFirstChar { it.uppercase() } + " обиколка.")
