@@ -140,7 +140,6 @@ private fun VoiceSheet(s: AppSettings, type: ActivityType, graph: AppGraph) {
     val c = LocalRitam.current
     val a = s.announceFor(type)
     val speaking by graph.voice.state.collectAsStateWithLifecycle()
-    val dimitarState by graph.dimitar.state.collectAsStateWithLifecycle()
     VoicePicker(
         selected = s.voice,
         speaking = speaking.speakingVoice,
@@ -148,12 +147,10 @@ private fun VoiceSheet(s: AppSettings, type: ActivityType, graph: AppGraph) {
             scope.launch { graph.settings.setVoice(v) }
             graph.voice.preview(samplePhrase(type, a.timeEverySec, a.distanceEveryM), v)
         },
-        dimitar = dimitarState,
-        onDownloadDimitar = { graph.downloadDimitar() },
     )
     Spacer(Modifier.height(12.dp))
     Text(
-        if (s.voiceEnabled) tr("Докосни глас, за да го чуеш. Силата и скоростта са в Настройки.", "Tap a voice to hear it. Its volume and speed are in Settings.")
+        if (s.voiceEnabled) tr("Докосни глас, за да го чуеш. Скоростта и височината са в Настройки.", "Tap a voice to hear it. Its speed and pitch are in Settings.")
         else tr("Гласът е изключен в Настройки.", "The voice is turned off in Settings."),
         style = MaterialTheme.typography.bodySmall, color = c.muted,
     )

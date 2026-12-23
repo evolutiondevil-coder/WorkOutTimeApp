@@ -94,9 +94,9 @@ class BreathPatternTest {
 
     @Test fun summaryInBulgarian() {
         assertThat(BgPhrases.breathFinished(80_000, 4, complete = true))
-            .isEqualTo("Браво! Дишането приключи. Четири цикъла за една минута и двадесет секунди.")
+            .isEqualTo("Браво! Дишането приключи. Четири цикъла. Общо време: една минута и двадесет секунди.")
         assertThat(BgPhrases.breathFinished(30_000, 1, complete = false))
-            .isEqualTo("Дишането приключи. Един цикъл за тридесет секунди.")
+            .isEqualTo("Дишането приключи. Един цикъл. Общо време: тридесет секунди.")
         assertThat(BgPhrases.breathFinished(3_000, 0, complete = false)).isEqualTo("Дишането приключи.")
     }
 

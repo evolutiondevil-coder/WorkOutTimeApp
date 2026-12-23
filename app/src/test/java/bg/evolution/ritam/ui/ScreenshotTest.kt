@@ -43,7 +43,6 @@ import bg.evolution.ritam.core.SplitKind
 import bg.evolution.ritam.core.ThemeMode
 import bg.evolution.ritam.core.VoicePreset
 import bg.evolution.ritam.ui.components.VoicePicker
-import bg.evolution.ritam.voice.piper.DimitarModel
 import bg.evolution.ritam.data.WorkoutDetail
 import bg.evolution.ritam.data.WorkoutEntity
 import bg.evolution.ritam.sensors.GpsState
@@ -511,27 +510,20 @@ class ScreenshotTest {
 
     @Test fun updateEnglish() { english(); updateShot("44-en-update", UpdateState.ReadyToInstall(release(), File("update.apk"))) }
 
-    // ---- Dimitar ------------------------------------------------------------------------------
+    // ---- Voices ------------------------------------------------------------------------------
 
-    /** The voice cards while Dimitar isn't on the phone, while he downloads, after a failure, and chosen. */
-    private fun dimitarShot(name: String) = shot(name, advanceMs = 1_000) {
+    /** The voice cards: a woman chosen, and a man chosen and speaking. */
+    private fun voicesShot(name: String) = shot(name, advanceMs = 1_000) {
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            for (state in listOf(
-                DimitarModel.State.Missing,
-                DimitarModel.State.Downloading(0.42f),
-                DimitarModel.State.Failed(DimitarModel.Reason.NETWORK),
-                DimitarModel.State.Ready,
-            )) {
-                val chosen = if (state == DimitarModel.State.Ready) VoicePreset.DIMITAR else VoicePreset.MARIA
-                VoicePicker(chosen, null, {}, dimitar = state)
-            }
+            VoicePicker(VoicePreset.IVA, null, {})
+            VoicePicker(VoicePreset.BORIS, VoicePreset.BORIS, {})
         }
     }
 
-    @Test fun voicesDimitar() { dimitarShot("45-voices-dimitar") }
+    @Test fun voices() { voicesShot("45-voices") }
 
     @Test @Config(qualifiers = NARROW)
-    fun voicesDimitarNarrow() { dimitarShot("45-voices-dimitar-narrow") }
+    fun voicesNarrow() { voicesShot("45-voices-narrow") }
 
     // ---- English -----------------------------------------------------------------------------
 

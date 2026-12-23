@@ -69,6 +69,12 @@ val Phrases: SpeechPhrases get() = if (isEnglish) EnPhrases else BgPhrases
  * in words of the right gender.
  */
 object BgPhrases : SpeechPhrases {
+    /**
+     * Rounds, laps and cycles up to this are recorded as "двадесет и трети кръг"; larger ones are
+     * said as "Кръг: петдесет и три.", with the numbers of the heart rate (tools/voice/units.py).
+     */
+    private const val ORDINALS = 40
+
     /** "един час, пет минути и десет секунди"; "нула секунди" for zero. */
     override fun duration(ms: Long): String {
         val total = (ms.coerceAtLeast(0) / 1000.0).roundToLong()
@@ -117,13 +123,13 @@ object BgPhrases : SpeechPhrases {
     /**
      * The announcement at every [stepM] metres: the distance, the time since the start and how long
      * the last segment took, e.g. "Един километър. Време от старта: пет минути и дванадесет
-     * секунди. Последните петстотин метра за две минути и тридесет и пет секунди."
+     * секунди. Последните петстотин метра: две минути и тридесет и пет секунди."
      */
     override fun distanceMark(markM: Int, stepM: Int, totalMs: Long, splitMs: Long, stats: SpeechStats, content: SpeechContent): String =
         buildString {
             append(distance(markM.toDouble()).capitalizeFirst()).append('.')
             if (content.total) append(" Време от старта: ").append(duration(totalMs)).append('.')
-            if (content.split && markM > stepM) append(' ').append(lastSegment(stepM)).append(" за ").append(duration(splitMs)).append('.')
+            if (content.split && markM > stepM) append(' ').append(lastSegment(stepM)).append(": ").append(duration(splitMs)).append('.')
             if (content.pace) stats.avgPaceSecPerKm?.takeIf { it in 60.0..3600.0 }?.let {
                 append(" Средно темпо: ").append(pace(it)).append('.')
             }
@@ -145,19 +151,18 @@ object BgPhrases : SpeechPhrases {
         appendExtras(stats, content)
     }
 
-    /** "Сто скока за една минута и десет секунди." */
+    /** "Сто скока. Време от старта: една минута и десет секунди." */
     override fun jumpMark(jumps: Int, stats: SpeechStats, content: SpeechContent): String = buildString {
-        append(BgNumbers.count(jumps, Noun.JUMP).capitalizeFirst())
-        if (content.total) append(" за ").append(duration(stats.activeMs))
-        append('.')
-        if (content.heartRate) stats.heartRate?.let { append(" Пулс ").append(BgNumbers.words(it, Gender.MASCULINE)).append('.') }
+        append(BgNumbers.count(jumps, Noun.JUMP).capitalizeFirst()).append('.')
+        if (content.total) append(" Време от старта: ").append(duration(stats.activeMs)).append('.')
+        if (content.heartRate) stats.heartRate?.let { append(" Пулс: ").append(BgNumbers.words(it, Gender.MASCULINE)).append('.') }
     }
 
     private fun StringBuilder.appendExtras(stats: SpeechStats, content: SpeechContent) {
-        if (content.heartRate) stats.heartRate?.let { append(" Пулс ").append(BgNumbers.words(it, Gender.MASCULINE)).append('.') }
+        if (content.heartRate) stats.heartRate?.let { append(" Пулс: ").append(BgNumbers.words(it, Gender.MASCULINE)).append('.') }
         if (content.steps && stats.steps > 0) {
             append(' ').append(BgNumbers.count(stats.steps, Noun.STEP).capitalizeFirst()).append('.')
-            stats.cadence?.takeIf { it > 0 }?.let { append(" Каденс ").append(BgNumbers.words(it, Gender.MASCULINE)).append('.') }
+            stats.cadence?.takeIf { it > 0 }?.let { append(" Каденс: ").append(BgNumbers.words(it, Gender.MASCULINE)).append('.') }
         }
     }
 
@@ -167,7 +172,8 @@ object BgPhrases : SpeechPhrases {
         return when {
             rounds <= 1 -> go
             round == rounds -> "Последен кръг! $go"
-            else -> BgNumbers.ordinal(round).capitalizeFirst() + " кръг от " + BgNumbers.words(rounds, Gender.MASCULINE) + ". " + go
+            rounds <= ORDINALS -> BgNumbers.ordinal(round).capitalizeFirst() + " кръг от " + BgNumbers.words(rounds, Gender.MASCULINE) + ". " + go
+            else -> "Кръг: " + BgNumbers.words(round, Gender.MASCULINE) + ". " + go
         }
     }
 
@@ -183,9 +189,10 @@ object BgPhrases : SpeechPhrases {
 
     /** Manual lap: "Трета обиколка: една минута и пет секунди." */
     override fun lap(index: Int, lapMs: Long, lapM: Double, withDistance: Boolean): String = buildString {
-        append(BgNumbers.ordinal(index, Gender.FEMININE).capitalizeFirst()).append(" обиколка: ").append(duration(lapMs))
-        if (withDistance && lapM >= 10) append(", ").append(distanceRounded(lapM))
-        append('.')
+        if (index <= ORDINALS) append(BgNumbers.ordinal(index, Gender.FEMININE).capitalizeFirst()).append(" обиколка: ")
+        else append("Обиколка: ").append(BgNumbers.words(index, Gender.MASCULINE)).append(". Време: ")
+        append(duration(lapMs)).append('.')
+        if (withDistance && lapM >= 10) append(" Разстояние: ").append(distanceRounded(lapM)).append('.')
     }
 
     /** Spoken at the end, with the main numbers of the workout. */
@@ -231,7 +238,9 @@ object BgPhrases : SpeechPhrases {
 
     override fun breathFinished(activeMs: Long, cycles: Int, complete: Boolean): String = buildString {
         append(if (complete) "Браво! Дишането приключи." else "Дишането приключи.")
-        if (cycles > 0) append(' ').append(BgNumbers.count(cycles, Noun.CYCLE).capitalizeFirst()).append(" за ").append(duration(activeMs)).append('.')
+        if (cycles in 1..ORDINALS) append(' ').append(BgNumbers.count(cycles, Noun.CYCLE).capitalizeFirst()).append('.')
+        else if (cycles > 0) append(" Цикли: ").append(BgNumbers.words(cycles, Gender.MASCULINE)).append('.')
+        if (cycles > 0) append(" Общо време: ").append(duration(activeMs)).append('.')
     }
 
     override val START = "Старт!"

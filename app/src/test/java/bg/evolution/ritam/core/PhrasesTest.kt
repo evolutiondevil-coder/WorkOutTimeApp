@@ -82,7 +82,7 @@ class PhrasesTest {
         val s = Phrases.distanceMark(1000, 500, 312_000, 157_000, SpeechStats(312_000, avgPaceSecPerKm = 312.0), SpeechContent())
         assertThat(s).isEqualTo(
             "Един километър. Време от старта: пет минути и дванадесет секунди. " +
-                "Последните петстотин метра за две минути и тридесет и седем секунди. " +
+                "Последните петстотин метра: две минути и тридесет и седем секунди. " +
                 "Средно темпо: пет минути и дванадесет секунди на километър.",
         )
     }
@@ -90,7 +90,7 @@ class PhrasesTest {
     @Test fun kilometreStepSaysLastKilometre() {
         val s = Phrases.distanceMark(2000, 1000, 600_000, 290_000, SpeechStats(600_000, heartRate = 152), SpeechContent(pace = false))
         assertThat(s).isEqualTo(
-            "Два километра. Време от старта: десет минути. Последният километър за четири минути и петдесет секунди. Пулс сто петдесет и два.",
+            "Два километра. Време от старта: десет минути. Последният километър: четири минути и петдесет секунди. Пулс: сто петдесет и два.",
         )
     }
 
@@ -106,10 +106,13 @@ class PhrasesTest {
 
     @Test fun intervals() {
         assertThat(Phrases.workStart(3, 10, ActivityType.ROPE)).isEqualTo("Трети кръг от десет. Старт!")
+        assertThat(Phrases.workStart(43, 50, ActivityType.ROPE)).isEqualTo("Кръг: четиридесет и три. Старт!")
         assertThat(Phrases.workStart(10, 10, ActivityType.ROPE)).isEqualTo("Последен кръг! Старт!")
         assertThat(Phrases.restStart(30_000, ActivityType.ROPE)).isEqualTo("Почивка. Тридесет секунди.")
         assertThat(Phrases.restStart(60_000, ActivityType.RUN)).isEqualTo("Бавно. Една минута.")
         assertThat(Phrases.lap(3, 65_000, 0.0, false)).isEqualTo("Трета обиколка: една минута и пет секунди.")
+        assertThat(Phrases.lap(3, 65_000, 1200.0, true)).isEqualTo("Трета обиколка: една минута и пет секунди. Разстояние: един километър и двеста метра.")
+        assertThat(Phrases.lap(120, 65_000, 0.0, false)).isEqualTo("Обиколка: сто и двадесет. Време: една минута и пет секунди.")
         assertThat(Phrases.countdown(1)).isEqualTo("Едно")
     }
 }

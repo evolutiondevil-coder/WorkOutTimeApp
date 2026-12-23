@@ -16,3 +16,4 @@
 /app/release/
 /wear/release/
 keystore.properties
+__pycache__/

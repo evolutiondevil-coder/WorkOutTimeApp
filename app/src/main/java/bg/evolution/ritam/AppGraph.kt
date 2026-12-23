@@ -3,8 +3,6 @@ package bg.evolution.ritam
 import android.app.Application
 import android.content.Context
 import bg.evolution.ritam.core.I18n
-import bg.evolution.ritam.core.Phrases
-import bg.evolution.ritam.core.VoicePreset
 import bg.evolution.ritam.data.AppDatabase
 import bg.evolution.ritam.data.SettingsRepository
 import bg.evolution.ritam.data.WorkoutRepository
@@ -14,7 +12,6 @@ import bg.evolution.ritam.sensors.HeartRateMonitor
 import bg.evolution.ritam.ui.Shortcuts
 import bg.evolution.ritam.update.UpdateManager
 import bg.evolution.ritam.voice.VoiceCoach
-import bg.evolution.ritam.voice.piper.DimitarModel
 import bg.evolution.ritam.watch.WatchApp
 import bg.evolution.ritam.wear.WearBridge
 import bg.evolution.ritam.workout.WorkoutController
@@ -25,6 +22,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /** The app's long-lived objects, created once per process. */
 class AppGraph private constructor(val context: Context) {
@@ -32,8 +30,7 @@ class AppGraph private constructor(val context: Context) {
     val database = AppDatabase.create(context)
     val settings = SettingsRepository(context, scope).also { I18n.lang = I18n.resolve(it.current.language) }
     val repository = WorkoutRepository(database.workouts(), scope)
-    val dimitar = DimitarModel(context, scope)
-    val voice = VoiceCoach(context, settings.flow, scope, dimitar)
+    val voice = VoiceCoach(context, settings.flow, scope)
     val gps = GpsTracker(context)
     val heartRate = HeartRateMonitor(context)
     val workout = WorkoutController(this)
@@ -52,40 +49,13 @@ class AppGraph private constructor(val context: Context) {
         // A workout that was still open when the app was closed by force is kept and closed now.
         scope.launch { if (!workout.inProgress) repository.closeUnfinished() }
         wear.start()
-        watchDimitar()
+        scope.launch(Dispatchers.IO) { deleteOldVoice() }
     }
 
-    /** Set while Dimitar is downloading because he was just chosen. */
-    @Volatile private var dimitarChosen = false
-
-    /**
-     * Downloads Dimitar (63 MB) after he was tapped; once he is on the phone he becomes the
-     * coach's voice and says hello.
-     */
-    fun downloadDimitar() {
-        dimitarChosen = true
-        dimitar.download()
-    }
-
-    /** Removes Dimitar from the phone (63 MB); Maria speaks again if he was the voice. */
-    fun deleteDimitar() {
-        dimitarChosen = false
-        dimitar.delete()
-        scope.launch { if (settings.current.voice == VoicePreset.DIMITAR) settings.setVoice(VoicePreset.MARIA) }
-    }
-
-    private fun watchDimitar() {
-        scope.launch {
-            dimitar.state.collect { st ->
-                if (st == DimitarModel.State.Ready && dimitarChosen) {
-                    dimitarChosen = false
-                    settings.setVoice(VoicePreset.DIMITAR)
-                    voice.preview(Phrases.TEST, VoicePreset.DIMITAR)
-                } else if (st is DimitarModel.State.Failed) {
-                    dimitarChosen = false
-                }
-            }
-        }
+    /** Up to version 2.0.0 a man's voice of 63 MB was downloaded; the voices are in the app now. */
+    private fun deleteOldVoice() {
+        for (dir in listOf(context.noBackupFilesDir, context.filesDir)) File(dir, "voices").deleteRecursively()
+        File(context.cacheDir, "voice").deleteRecursively()
     }
 
     companion object {

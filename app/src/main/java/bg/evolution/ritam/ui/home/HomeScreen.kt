@@ -270,9 +270,7 @@ private fun Notices(graph: AppGraph, s: AppSettings, accent: Accent, onUpdate: (
             tr("Изтегля се… ${(u.progress * 100).toInt()}%", "Downloading… ${(u.progress * 100).toInt()}%"), null, FreeAccent, modifier,
         )
         noVoice -> Notice(
-            Icons.Rounded.RecordVoiceOver, tr("Няма български глас", "No English voice"),
-            tr("Изтегли го за „Говорни услуги на Google“.", "Download it for “Speech Services by Google”."),
-            tr("Изтегли", "Download"), accent, modifier,
+            Icons.Rounded.RecordVoiceOver, "No English voice", "Download it for “Speech Services by Google”.", "Download", accent, modifier,
         ) { runCatching { context.startActivity(graph.voice.installDataIntent()) } }
         !preview && !s.batteryTipDismissed && !remember { ignoringBattery(context) } -> Notice(
             Icons.Rounded.BatteryAlert, tr("За точен глас при заключен екран", "For a voice on time with the screen locked"),

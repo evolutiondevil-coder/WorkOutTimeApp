@@ -1,9 +1,5 @@
 package bg.evolution.ritam.voice
 
-import java.io.File
-import java.io.RandomAccessFile
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -16,22 +12,20 @@ class Pcm(val samples: ShortArray, val sampleRate: Int) {
 }
 
 /**
- * Changes the size of the speaker's vocal tract without changing how long the speech takes.
+ * Changes how fast and how high a voice speaks, each without the other.
  *
- * A lower voice alone still sounds like the same woman speaking low: what makes a voice sound
- * male is that the resonances of the throat and mouth (the formants) sit lower too. Playing a
- * recording slower lowers everything — pitch and formants — but also makes it longer, so the
- * speech is first shortened by the same amount with WSOLA (which cuts and joins whole periods of
- * the waveform, keeping its frequencies) and then played slower back to its own length.
- * The speech engine's own pitch setting then puts the voice exactly where it should be.
+ * Playing a recording slower lowers it but also makes it longer. So the speech is first stretched
+ * or shortened with WSOLA, which cuts and joins whole periods of the waveform and keeps its
+ * frequencies, and then played back to the length it should have.
  */
 object VoiceShaper {
-    /** Scales every formant by [formant] (below 1: a larger, male speaker), keeping the length. */
-    fun shape(pcm: Pcm, formant: Float): Pcm {
-        if (abs(formant - 1f) < 0.005f || pcm.samples.size < pcm.sampleRate / 20) return pcm
+    /** [pcm] said [rate] times as fast and [pitch] times as high. */
+    fun change(pcm: Pcm, rate: Float, pitch: Float): Pcm {
+        val samePitch = abs(pitch - 1f) < 0.005f
+        if (pcm.samples.size < pcm.sampleRate / 20 || (samePitch && abs(rate - 1f) < 0.005f)) return pcm
         val x = FloatArray(pcm.samples.size) { pcm.samples[it] / 32768f }
-        val squeezed = timeScale(x, formant, pcm.sampleRate)
-        val y = resample(squeezed, x.size)
+        val stretched = timeScale(x, (if (samePitch) 1f else pitch) / rate, pcm.sampleRate)
+        val y = if (samePitch) stretched else resample(stretched, (x.size / rate).roundToInt())
         return Pcm(toShorts(y), pcm.sampleRate)
     }
 
@@ -100,44 +94,5 @@ object VoiceShaper {
         for (v in y) peak = maxOf(peak, abs(v))
         val gain = if (peak > 0.98f) 0.98f / peak else 1f
         return ShortArray(y.size) { (y[it] * gain * 32767f).roundToInt().coerceIn(-32768, 32767).toShort() }
-    }
-}
-
-/** Reads the 16-bit WAV files that speech engines write with synthesizeToFile. */
-object Wav {
-    fun read(file: File): Pcm? = runCatching {
-        RandomAccessFile(file, "r").use { f ->
-            val bytes = ByteArray(f.length().toInt())
-            f.readFully(bytes)
-            parse(bytes)
-        }
-    }.getOrNull()
-
-    fun parse(bytes: ByteArray): Pcm? {
-        val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        if (bytes.size < 12 || String(bytes, 0, 4) != "RIFF" || String(bytes, 8, 4) != "WAVE") return null
-        var pos = 12
-        var rate = 0
-        var channels = 1
-        var bits = 16
-        while (pos + 8 <= bytes.size) {
-            val id = String(bytes, pos, 4)
-            var size = b.getInt(pos + 4)
-            val body = pos + 8
-            if (id == "fmt ") {
-                channels = b.getShort(body + 2).toInt()
-                rate = b.getInt(body + 4)
-                bits = b.getShort(body + 14).toInt()
-            } else if (id == "data") {
-                // Engines that stream to the file may leave the size at zero.
-                if (size <= 0 || body + size > bytes.size) size = bytes.size - body
-                if (rate <= 0 || bits != 16 || channels < 1) return null
-                val frames = size / (2 * channels)
-                val out = ShortArray(frames) { i -> b.getShort(body + i * 2 * channels) }
-                return Pcm(out, rate)
-            }
-            pos = body + size + (size and 1)
-        }
-        return null
     }
 }

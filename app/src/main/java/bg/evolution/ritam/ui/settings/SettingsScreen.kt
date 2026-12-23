@@ -76,7 +76,6 @@ import bg.evolution.ritam.core.AppLanguage
 import bg.evolution.ritam.core.IntroStyle
 import bg.evolution.ritam.core.Fmt
 import bg.evolution.ritam.core.VoicePreset
-import bg.evolution.ritam.voice.piper.DimitarModel
 import bg.evolution.ritam.core.isEnglish
 import bg.evolution.ritam.ui.components.ChoiceRow
 import bg.evolution.ritam.ui.components.VoicePicker
@@ -142,7 +141,6 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Uni
             GlassCard(Modifier.fillMaxWidth().animateContentSize()) {
                 SwitchRow(tr("Гласови съобщения", "Voice announcements"), tr("Време, разстояние, темпо и интервали", "Time, distance, pace and intervals"), s.voiceEnabled) { v -> scope.launch { repo.setVoiceEnabled(v) } }
                 Spacer(Modifier.height(12.dp))
-                val dimitarState by graph.dimitar.state.collectAsStateWithLifecycle()
                 VoicePicker(
                     selected = s.voice,
                     speaking = voice.speakingVoice,
@@ -150,36 +148,7 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Uni
                         scope.launch { repo.setVoice(v) }
                         graph.voice.preview(Phrases.TEST, v)
                     },
-                    dimitar = dimitarState,
-                    onDownloadDimitar = { graph.downloadDimitar() },
                 )
-                if (!isEnglish && s.voice == VoicePreset.ELENA) {
-                    Spacer(Modifier.height(8.dp))
-                    val problem = voice.reshapeProblem
-                    Text(
-                        if (problem == null) tr(
-                            "Телефонът има един български глас. Елена се получава от него, като се сменят височината и тембърът, затова първото изречение с нея идва с малко закъснение.",
-                            "",
-                        ) else tr(
-                            "На този телефон тембърът не може да се смени, затова Елена се различава от Мария само по височина. (Код: $problem)",
-                            "",
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (problem == null) c.muted else Color(0xFFFFB25B),
-                    )
-                }
-                if (!isEnglish && dimitarState == DimitarModel.State.Ready) {
-                    Spacer(Modifier.height(4.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            tr("Димитър е на телефона и говори и без интернет. Заема ${DimitarModel.SIZE_MB} MB.", ""),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = c.muted,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = { graph.deleteDimitar() }) { Text(tr("Изтрий", "Delete")) }
-                    }
-                }
                 Spacer(Modifier.height(12.dp))
                 // Letting go of a slider says a sentence with the new setting, so the change is heard.
                 SliderRow(tr("Скорост на говора", "Speaking rate"), s.speechRate, 0.6f..1.6f, { "%.1f×".format(bg.evolution.ritam.core.I18n.locale, it) }) { v ->
@@ -197,9 +166,16 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Uni
                     }
                 }
                 Spacer(Modifier.height(4.dp))
-                VoiceStatusLine(voice) { runCatching { context.startActivity(graph.voice.installDataIntent()) } }
-                LinkRow(tr("Говорен двигател", "Speech engine"), voice.engines.firstOrNull { it.packageName == voice.engine }?.label ?: if (s.ttsEngine == null) tr("Автоматично", "Automatic") else s.ttsEngine!!) {
-                    graph.voice.warmUp(); pickEngine = true
+                if (isEnglish) {
+                    VoiceStatusLine(voice) { runCatching { context.startActivity(graph.voice.installDataIntent()) } }
+                    LinkRow("Speech engine", voice.engines.firstOrNull { it.packageName == voice.engine }?.label ?: if (s.ttsEngine == null) "Automatic" else s.ttsEngine!!) {
+                        graph.voice.warmUp(); pickEngine = true
+                    }
+                } else {
+                    Text(
+                        "Гласовете са в приложението и говорят и без интернет.",
+                        style = MaterialTheme.typography.bodySmall, color = c.muted, modifier = Modifier.padding(vertical = 6.dp),
+                    )
                 }
             }
 
@@ -209,7 +185,7 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Uni
                 val sp = s.speech
                 fun save(n: bg.evolution.ritam.core.SpeechContent) = scope.launch { repo.setSpeech(n) }
                 SwitchRow(tr("Общо време", "Total time"), tr("„Време от старта: …“", "“Time: …”"), sp.total) { save(sp.copy(total = it)) }
-                SwitchRow(tr("Време на отсечката", "Split time"), tr("„Последните 500 метра за …“", "“Last 500 metres in …”"), sp.split) { save(sp.copy(split = it)) }
+                SwitchRow(tr("Време на отсечката", "Split time"), tr("„Последните 500 метра: …“", "“Last 500 metres in …”"), sp.split) { save(sp.copy(split = it)) }
                 SwitchRow(tr("Средно темпо", "Avg pace"), tr("минути на километър", "minutes per kilometre"), sp.pace) { save(sp.copy(pace = it)) }
                 SwitchRow(tr("Разстояние", "Distance"), tr("при съобщенията за време", "with the time announcements"), sp.distance) { save(sp.copy(distance = it)) }
                 SwitchRow(tr("Пулс", "Heart rate"), tr("когато има свързан пулсомер или часовник", "when a heart rate sensor or watch is connected"), sp.heartRate) { save(sp.copy(heartRate = it)) }
@@ -438,15 +414,15 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Uni
                     else PillButton(tr("Провери сега", "Check now"), accent) { graph.updates.checkNow() }
                 }
                 Spacer(Modifier.height(10.dp))
-                Text(tr("Шрифт: Sofia Sans (SIL Open Font License).", "Font: Sofia Sans (SIL Open Font License)."), style = MaterialTheme.typography.bodySmall, color = c.faint)
+                Text(tr("Български гласове: Глас БГ на BRAIN++ (MIT). Шрифт: Sofia Sans (SIL Open Font License).", "Bulgarian voices: Glas BG by BRAIN++ (MIT). Font: Sofia Sans (SIL Open Font License)."), style = MaterialTheme.typography.bodySmall, color = c.faint)
             }
         }
     }
 
     if (pickEngine) {
         ChoiceDialog(
-            title = tr("Говорен двигател", "Speech engine"),
-            options = listOf<Pair<String?, String>>(null to tr("Автоматично (с български)", "Automatic")) + voice.engines.map { it.packageName to it.label },
+            title = "Speech engine",
+            options = listOf<Pair<String?, String>>(null to "Automatic") + voice.engines.map { it.packageName to it.label },
             selected = s.ttsEngine,
             onPick = { scope.launch { repo.setTtsEngine(it) } },
             onDismiss = { pickEngine = false },
@@ -454,15 +430,16 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Uni
     }
 }
 
+/** How the phone's speech engine is doing; only the English voices need it. */
 @Composable
 private fun VoiceStatusLine(voice: VoiceState, onInstall: () -> Unit) {
     val c = LocalRitam.current
     val (text, color) = when (voice.status) {
-        VoiceState.Status.READY -> tr("Гласът е готов", "The voice is ready") to Color(0xFF34D399)
-        VoiceState.Status.LOADING -> tr("Зареждане на гласа…", "Loading the voice…") to c.muted
-        VoiceState.Status.NO_LANGUAGE -> tr("Няма изтеглен български глас — докосни, за да го изтеглиш", "No English voice is downloaded — tap to download one") to Color(0xFFFBBF24)
-        VoiceState.Status.NO_ENGINE -> tr("Няма говорен двигател — инсталирай „Говорни услуги на Google“", "No speech engine — install “Speech Services by Google”") to Color(0xFFF87171)
-        VoiceState.Status.IDLE -> tr("Гласът се зарежда при първото съобщение", "The voice loads with the first announcement") to c.muted
+        VoiceState.Status.READY -> "The voice is ready" to Color(0xFF34D399)
+        VoiceState.Status.LOADING -> "Loading the voice…" to c.muted
+        VoiceState.Status.NO_LANGUAGE -> "No English voice is downloaded — tap to download one" to Color(0xFFFBBF24)
+        VoiceState.Status.NO_ENGINE -> "No speech engine — install “Speech Services by Google”" to Color(0xFFF87171)
+        VoiceState.Status.IDLE -> "The voice loads with the first announcement" to c.muted
     }
     Text(
         text,

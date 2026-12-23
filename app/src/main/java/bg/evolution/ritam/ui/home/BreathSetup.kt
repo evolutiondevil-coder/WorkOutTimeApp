@@ -156,7 +156,6 @@ internal fun CueSheet(s: AppSettings, accent: Accent, graph: AppGraph) {
                 Text(tr("Кой говори", "Who speaks"), style = MaterialTheme.typography.labelLarge, color = c.muted)
                 Spacer(Modifier.height(8.dp))
                 val speaking by graph.voice.state.collectAsStateWithLifecycle()
-                val dimitarState by graph.dimitar.state.collectAsStateWithLifecycle()
                 VoicePicker(
                     selected = s.voice,
                     speaking = speaking.speakingVoice,
@@ -164,8 +163,6 @@ internal fun CueSheet(s: AppSettings, accent: Accent, graph: AppGraph) {
                         scope.launch { graph.settings.setVoice(v) }
                         graph.voice.preview(Phrases.breath(PhaseKind.INHALE, s.breathTechnique, firstCycle = true), v)
                     },
-                    dimitar = dimitarState,
-                    onDownloadDimitar = { graph.downloadDimitar() },
                 )
                 if (!s.voiceEnabled) {
                     Spacer(Modifier.height(8.dp))

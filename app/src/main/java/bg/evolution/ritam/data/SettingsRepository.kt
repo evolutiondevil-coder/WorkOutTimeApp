@@ -37,12 +37,11 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 data class AppSettings(
     // Voice
     val voiceEnabled: Boolean = true,
-    val voice: VoicePreset = VoicePreset.MARIA,
+    val voice: VoicePreset = VoicePreset.IVA,
     val speechRate: Float = 1.0f,
     /** Extra pitch on top of the voice's own (1.0 = none). */
     val pitchAdjust: Float = 1.0f,
     val ttsEngine: String? = null,
-    val ttsVoice: String? = null,
     val speech: SpeechContent = SpeechContent(),
     // Workout
     val countdownSec: Int = 3,
@@ -122,7 +121,6 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         val speechRate = floatPreferencesKey("speech_rate")
         val pitchAdjust = floatPreferencesKey("pitch_adjust")
         val ttsEngine = stringPreferencesKey("tts_engine")
-        val ttsVoice = stringPreferencesKey("tts_voice")
         val sayTotal = booleanPreferencesKey("say_total")
         val saySplit = booleanPreferencesKey("say_split")
         val sayPace = booleanPreferencesKey("say_pace")
@@ -174,10 +172,16 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     }
 
     companion object {
-        /** The stored voice; before there were four voices, only "MALE" or "FEMALE" was stored. */
-        internal fun voiceOf(stored: String?, legacyGender: String?): VoicePreset =
-            stored?.let { runCatching { VoicePreset.valueOf(it) }.getOrNull() }
-                ?: if (legacyGender == "MALE") VoicePreset.PETAR else AppSettings().voice
+        /**
+         * The stored voice. Older versions had a voice "DIMITAR", and the oldest only "MALE" or
+         * "FEMALE"; the voices of the phone's engine become the Bulgarian ones most like them
+         * (see [VoicePreset.inLang]).
+         */
+        internal fun voiceOf(stored: String?, legacyGender: String?): VoicePreset = when {
+            stored == "DIMITAR" -> VoicePreset.KALOYAN
+            else -> stored?.let { runCatching { VoicePreset.valueOf(it) }.getOrNull() }
+                ?: if (legacyGender == "MALE") VoicePreset.KALOYAN else AppSettings().voice
+        }
     }
 
     private fun read(p: Preferences): AppSettings {
@@ -188,7 +192,6 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
             speechRate = p[K.speechRate] ?: d.speechRate,
             pitchAdjust = p[K.pitchAdjust] ?: d.pitchAdjust,
             ttsEngine = p[K.ttsEngine]?.takeIf { it.isNotBlank() },
-            ttsVoice = p[K.ttsVoice]?.takeIf { it.isNotBlank() },
             speech = SpeechContent(
                 total = p[K.sayTotal] ?: d.speech.total,
                 split = p[K.saySplit] ?: d.speech.split,
@@ -268,8 +271,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     suspend fun setVoice(v: VoicePreset) = edit { it[K.voice] = v.name }
     suspend fun setSpeechRate(v: Float) = edit { it[K.speechRate] = v }
     suspend fun setPitchAdjust(v: Float) = edit { it[K.pitchAdjust] = v }
-    suspend fun setTtsEngine(v: String?) = edit { it[K.ttsEngine] = v.orEmpty(); it[K.ttsVoice] = "" }
-    suspend fun setTtsVoice(v: String?) = edit { it[K.ttsVoice] = v.orEmpty() }
+    suspend fun setTtsEngine(v: String?) = edit { it[K.ttsEngine] = v.orEmpty() }
     suspend fun setSpeech(v: SpeechContent) = edit {
         it[K.sayTotal] = v.total; it[K.saySplit] = v.split; it[K.sayPace] = v.pace; it[K.sayDistance] = v.distance
         it[K.sayHr] = v.heartRate; it[K.saySteps] = v.steps; it[K.sayJumps] = v.jumps

@@ -1,0 +1,156 @@
+package bg.evolution.ritam.voice
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import bg.evolution.ritam.core.ActivityType
+import bg.evolution.ritam.core.BgNumbers
+import bg.evolution.ritam.core.BgPhrases
+import bg.evolution.ritam.core.BreathTechnique
+import bg.evolution.ritam.core.I18n
+import bg.evolution.ritam.core.Lang
+import bg.evolution.ritam.core.Noun
+import bg.evolution.ritam.core.PaceZone
+import bg.evolution.ritam.core.PhaseKind
+import bg.evolution.ritam.core.SpeechContent
+import bg.evolution.ritam.core.SpeechStats
+import bg.evolution.ritam.core.VoicePreset
+import bg.evolution.ritam.core.capitalizeFirst
+import com.google.common.collect.Range
+import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.abs
+import kotlin.math.sqrt
+
+/** The recorded voices can say everything the coach says, word for word. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class VoiceBankTest {
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val units by lazy { VoiceBank.readUnits(context) }
+
+    @Before fun bulgarian() { I18n.lang = Lang.BG }
+
+    /** What the phrases of [text] say, with the endings they were recorded with. */
+    private fun said(text: String) = SpeechPlan.of(text, units::containsKey).joinToString(" ") { it.trimEnd(',', '~') }.replace(",", "")
+
+    private fun wanted(text: String) = text.lowercase().replace(",", "").let { if (it.last() in ".!") it else "$it." }
+
+    @Test fun everySentenceIsSaidWordForWord() {
+        val wrong = everything().filter { said(it) != wanted(it) }.take(20).toList()
+        assertWithMessage("sentences without a recording").that(wrong).isEmpty()
+    }
+
+    @Test fun rareNumbersKeepTheirWords() {
+        // Not recorded as they are; the words come from other phrases.
+        for (text in listOf(
+            "Сто двадесет и три километра.",
+            "Разстояние: сто седемдесет и пет километра и двеста метра.",
+            "Общо време: четиридесет часа.",
+        )) assertThat(said(text).filter { it.isLetter() || it == ' ' }).isEqualTo(wanted(text).filter { it.isLetter() || it == ' ' })
+    }
+
+    @Test fun wordsNobodyRecordedAreLeftOut() {
+        assertThat(SpeechPlan.of("Пауза. Продължаваме, приятелю.", units::containsKey).first()).isEqualTo("пауза.")
+        assertThat(SpeechPlan.of("Hello there", units::containsKey)).isEmpty()
+        assertThat(SpeechPlan.of("", units::containsKey)).isEmpty()
+    }
+
+    @Test fun usesTheLongestPhrases() {
+        assertThat(SpeechPlan.of("Пет километра. Време от старта: двадесет и осем минути и пет секунди.", units::containsKey))
+            .containsExactly("пет километра.", "време от старта:", "двадесет и осем минути,", "и пет секунди.").inOrder()
+        assertThat(SpeechPlan.of("Три", units::containsKey)).containsExactly("три.")
+    }
+
+    @Test fun everyVoiceSpeaks() {
+        val sentence = "Един километър. Време от старта: пет минути и дванадесет секунди."
+        for (v in VoicePreset.choices(Lang.BG)) {
+            val bank = VoiceBank.of(context, v)!!
+            val pcm = bank.say(sentence)
+            assertWithMessage("$v").that(pcm.durationMs).isIn(Range.closed(3_000L, 9_000L))
+            assertWithMessage("$v").that(level(pcm.samples)).isIn(Range.closed(0.03, 0.35))
+            assertThat(bank.say(sentence, rate = 1.5f).durationMs).isIn(Range.closed(pcm.durationMs * 100 / 155, pcm.durationMs * 100 / 145))
+            assertThat(bank.say(sentence, pitch = 1.2f).durationMs).isIn(Range.closed(pcm.durationMs - 5, pcm.durationMs + 5))
+            // Phrases from all over the file: there is a voice in each, and it starts and ends quietly.
+            for (unit in units.keys.sorted().filterIndexed { i, _ -> i % 25 == v.ordinal }) {
+                val clip = bank.clip(unit)
+                assertWithMessage("$v $unit").that(clip.size).isIn(Range.closed(VoiceBank.RATE / 8, VoiceBank.RATE * 5))
+                assertWithMessage("$v $unit").that(level(clip)).isGreaterThan(0.02)
+                assertWithMessage("$v $unit").that(abs(clip.first().toInt()) + abs(clip.last().toInt())).isLessThan(1_500)
+            }
+        }
+    }
+
+    @Test fun onlyTheVoiceInUseStaysOpen() {
+        val iva = VoiceBank.of(context, VoicePreset.IVA)
+        assertThat(VoiceBank.of(context, VoicePreset.IVA)).isSameInstanceAs(iva)
+        assertThat(VoiceBank.of(context, VoicePreset.BORIS)).isNotSameInstanceAs(iva)
+        assertThat(VoiceBank.of(context, VoicePreset.MARIA)).isNull()
+    }
+
+    /** Sentences as the app plays them, for listening and measuring. Runs only when RITAM_VOICES names a folder. */
+    @Test fun writeSentences() {
+        val dir = System.getenv("RITAM_VOICES")
+        assumeTrue(dir != null)
+        for (v in VoicePreset.choices(Lang.BG)) File(dir!!, "sentences.txt").readLines().forEachIndexed { i, text ->
+            val x = VoiceBank.of(context, v)!!.say(text).samples
+            val bytes = ByteBuffer.allocate(x.size * 2).order(ByteOrder.LITTLE_ENDIAN).apply { x.forEach(::putShort) }.array()
+            File(dir, "${v.recordings}_%02d.raw".format(i)).writeBytes(bytes)
+        }
+    }
+
+    private fun level(x: ShortArray): Double = sqrt(x.sumOf { (it / 32768.0) * (it / 32768.0) } / x.size)
+
+    companion object {
+        /** Every sentence of the coach, with the numbers each can carry. */
+        fun everything(): Sequence<String> = sequence {
+            val p = BgPhrases
+            for (s in (0..3 * 3600) + (3 * 3600..24 * 3600 step 611)) {
+                val ms = s * 1000L
+                yield(p.elapsed(ms))
+                yield("Време от старта: " + p.duration(ms) + ".")
+            }
+            for (s in 0..1800) {
+                yield(p.restStart(s * 1000L, ActivityType.RUN))
+                yield(p.restStart(s * 1000L, ActivityType.ROPE))
+                yield(p.warmupStart(s * 1000L))
+                yield(p.cooldownStart(s * 1000L))
+            }
+            for (m in 0..60_990 step 10) yield("Разстояние: " + p.distanceRounded(m.toDouble()) + ".")
+            for (pace in 60..3600) yield("Средно темпо: " + p.pace(pace.toDouble()) + ".")
+            for (pace in 60..1800 step 5) for (zone in PaceZone.entries) yield(p.paceAdvice(zone, pace.toDouble()))
+            for (step in listOf(250, 500, 1000, 2000, 5000)) for (k in 1..60_000 / step) {
+                val mark = step * k
+                yield(p.distanceMark(mark, step, mark * 330L, step * 330L, SpeechStats(mark * 330L, avgPaceSecPerKm = 330.0, heartRate = 150), SpeechContent()))
+            }
+            for (n in 1..250) {
+                val stats = SpeechStats(300_000L, heartRate = n, steps = 1500 + n, cadence = n, jumps = n * 7)
+                yield(p.timeMark(stats, ActivityType.RUN, SpeechContent(steps = true)))
+                yield(p.jumpMark(n * 50, stats, SpeechContent()))
+            }
+            for (n in (1..3000) + (3000..99_999 step 37)) yield(BgNumbers.count(n, Noun.STEP).capitalizeFirst() + ".")
+            for (n in (1..3000) + (3000..20_000 step 37)) yield(BgNumbers.count(n, Noun.JUMP).capitalizeFirst() + ".")
+            for (rounds in 1..99) for (round in 1..rounds) for (type in listOf(ActivityType.RUN, ActivityType.ROPE)) yield(p.workStart(round, rounds, type))
+            for (i in 1..200) {
+                yield(p.lap(i, 65_000L + i * 1000L, 1000.0 + i * 10, withDistance = true))
+                yield(p.lap(i, 65_000L, 0.0, withDistance = false))
+                for (done in listOf(true, false)) yield(p.breathFinished(4_000L + i * 19_000L, i, done))
+            }
+            for (type in ActivityType.entries) for (done in listOf(true, false)) {
+                yield(p.finished(SpeechStats(1_865_000L, distanceM = 5230.0, avgPaceSecPerKm = 356.0, jumps = 320), type, done))
+                yield(p.timeMark(SpeechStats(605_000L, distanceM = 1830.0, avgPaceSecPerKm = 331.0, heartRate = 151, steps = 1500, cadence = 170, jumps = 900), type, SpeechContent(steps = true)))
+            }
+            for (n in 0..20) yield(p.countdown(n))
+            yieldAll(listOf(p.START, p.PAUSE, p.AUTO_PAUSE, p.RESUME, p.GPS_LOST, p.HR_LOST, p.TEST, p.HALFWAY, p.breathFinished(4_000L, 0, false)))
+            for (t in BreathTechnique.entries) for (k in PhaseKind.entries.filter { it.breath }) for (first in listOf(true, false)) yield(p.breath(k, t, first))
+        }
+    }
+}

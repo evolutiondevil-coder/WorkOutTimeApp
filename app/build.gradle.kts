@@ -30,15 +30,13 @@ android {
         applicationId = "bg.evolution.ritam"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "2.0.0"
+        versionCode = 11
+        versionName = "2.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // GitHub repository whose Releases page the app checks for new versions, and the prefix
         // of the release tags that belong to this app (e.g. "v1.2.0").
         buildConfigField("String", "UPDATE_REPO", "\"evolutiondevil-coder/WorkOutTimeApp\"")
         buildConfigField("String", "UPDATE_TAG_PREFIX", "\"v\"")
-        // The Dimitar voice runs on ONNX Runtime, which is native code: phones and watches are ARM.
-        ndk { abiFilters += setOf("arm64-v8a", "armeabi-v7a") }
     }
 
     signingConfigs {
@@ -77,6 +75,8 @@ android {
 
     androidResources {
         generateLocaleConfig = true
+        // The recorded voices are Opus already, and are read straight from the APK.
+        noCompress += "bank"
     }
 
     testOptions {
@@ -87,8 +87,6 @@ android {
     }
 
     packaging {
-        // Compressed in the APK (about 26 MB instead of 62 MB), unpacked when installed.
-        jniLibs { useLegacyPackaging = true }
         resources {
             excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/versions/9/previous-compilation-data.bin")
         }
@@ -146,7 +144,7 @@ dependencies {
     implementation(libs.androidx.health.connect)
     implementation(libs.play.services.wearable)
     implementation(libs.kotlinx.coroutines.play.services)
-    implementation(libs.onnxruntime.android)
+    implementation(libs.concentus)
     implementation(project(":wearlink"))
     implementation(project(":wear"))
 

@@ -1,9 +1,6 @@
 package bg.evolution.ritam.ui.components
 
 import androidx.activity.ComponentActivity
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -13,7 +10,6 @@ import bg.evolution.ritam.core.I18n
 import bg.evolution.ritam.core.Lang
 import bg.evolution.ritam.core.VoicePreset
 import bg.evolution.ritam.ui.theme.RitamTheme
-import bg.evolution.ritam.voice.piper.DimitarModel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -22,63 +18,36 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** Dimitar is asked for before the 63 MB download, and is picked like any voice once he is here. */
+/** Six recorded voices in Bulgarian, four of the phone's in English. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class VoicePickerTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private var picked: VoicePreset? = null
-    private var downloads = 0
-    private var state by mutableStateOf<DimitarModel.State>(DimitarModel.State.Missing)
 
     private fun show(lang: Lang = Lang.BG) {
         I18n.lang = lang
-        compose.setContent {
-            RitamTheme { VoicePicker(VoicePreset.MARIA, null, { picked = it }, dimitar = state, onDownloadDimitar = { downloads++ }) }
-        }
+        compose.setContent { RitamTheme { VoicePicker(VoicePreset.IVA, null, { picked = it }) } }
     }
 
     @After fun bulgarian() { I18n.lang = Lang.BG }
 
-    @Test fun bulgarianHasDimitarInsteadOfTheReshapedMen() {
+    @Test fun bulgarianHasThreeWomenAndThreeMen() {
         show()
-        compose.onAllNodesWithText("Димитър").assertCountEquals(1)
-        compose.onAllNodesWithText("Петър").assertCountEquals(0)
-        compose.onAllNodesWithText("Георги").assertCountEquals(0)
+        for (name in listOf("Ива", "Виктория", "Рая", "Борис", "Калоян", "Мартин")) compose.onAllNodesWithText(name).assertCountEquals(1)
+        for (name in listOf("Мария", "Елена", "Димитър", "Петър", "Георги")) compose.onAllNodesWithText(name).assertCountEquals(0)
     }
 
     @Test fun englishKeepsItsFourVoices() {
         show(Lang.EN)
-        compose.onAllNodesWithText("Dimitar").assertCountEquals(0)
-        compose.onAllNodesWithText("Peter").assertCountEquals(1)
-        compose.onAllNodesWithText("George").assertCountEquals(1)
+        for (name in listOf("Maria", "Elena", "Peter", "George")) compose.onAllNodesWithText(name).assertCountEquals(1)
+        compose.onAllNodesWithText("Iva").assertCountEquals(0)
     }
 
-    @Test fun downloadIsAskedFirst() {
+    @Test fun aTapPicksTheVoice() {
         show()
-        compose.onNodeWithText("Димитър").performClick()
-        compose.onNodeWithText("Не сега").performClick()
-        assertEquals(0, downloads)
-        compose.onNodeWithText("Димитър").performClick()
-        compose.onNodeWithText("Изтегли").performClick()
-        assertEquals(1, downloads)
-        assertEquals(null, picked)
-    }
-
-    @Test fun aFailedDownloadIsTriedAgainOnTap() {
-        state = DimitarModel.State.Failed(DimitarModel.Reason.NETWORK)
-        show()
-        compose.onNodeWithText("Не се изтегли", substring = true).assertExists()
-        compose.onNodeWithText("Димитър").performClick()
-        assertEquals(1, downloads)
-    }
-
-    @Test fun onceHereHeIsPicked() {
-        state = DimitarModel.State.Ready
-        show()
-        compose.onNodeWithText("Димитър").performClick()
-        assertEquals(VoicePreset.DIMITAR, picked)
-        assertEquals(0, downloads)
+        compose.onNodeWithText("Борис").performClick()
+        assertEquals(VoicePreset.BORIS, picked)
     }
 }

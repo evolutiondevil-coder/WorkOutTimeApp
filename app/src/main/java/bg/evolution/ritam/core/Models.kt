@@ -38,59 +38,70 @@ enum class ActivityType(
 enum class ThemeMode { SYSTEM, LIGHT, DARK, BLACK }
 
 /**
- * The coach's four voices. Bulgarian has one female voice in Google's speech engine, so the
- * second woman and both men are made from it by moving its pitch and the formants of the vocal
- * tract (see bg.evolution.ritam.voice.VoiceShaper); English has real voices of both kinds.
+ * The coach's voices. The Bulgarian ones are recordings kept in the app (see
+ * bg.evolution.ritam.voice.VoiceBank), so they speak at once and offline; the English ones are
+ * voices of the phone's speech engine.
  */
 enum class VoicePreset(
+    val lang: Lang,
     val male: Boolean,
-    /** Pitch of the voice against the original, 1 = unchanged. */
-    val pitch: Float,
-    /** Formant (vocal tract) scale; below 1 sounds like a larger, male speaker. */
-    val formant: Float,
-    /** Speaking rate on top of the user's rate. */
-    val rate: Float,
+    /** The file with the voice's recordings, for the Bulgarian voices. */
+    val recordings: String? = null,
 ) {
-    MARIA(male = false, pitch = 1.0f, formant = 1.0f, rate = 1.0f),
-    ELENA(male = false, pitch = 1.2f, formant = 1.08f, rate = 1.06f),
-    /** English only: a real man's voice of the engine. */
-    PETAR(male = true, pitch = 0.6f, formant = 0.84f, rate = 1.0f),
-    /** English only: a real man's voice of the engine. */
-    GEORGI(male = true, pitch = 0.5f, formant = 0.79f, rate = 0.94f),
-    /** Bulgarian only: Piper's voice "dimitar", a real man's voice that runs on the phone. */
-    DIMITAR(male = true, pitch = 1.0f, formant = 1.0f, rate = 1.0f),
+    IVA(Lang.BG, male = false, recordings = "iva"),
+    VIKTORIA(Lang.BG, male = false, recordings = "viktoria"),
+    RAYA(Lang.BG, male = false, recordings = "raya"),
+    BORIS(Lang.BG, male = true, recordings = "boris"),
+    KALOYAN(Lang.BG, male = true, recordings = "kaloyan"),
+    MARTIN(Lang.BG, male = true, recordings = "martin"),
+    MARIA(Lang.EN, male = false),
+    ELENA(Lang.EN, male = false),
+    PETAR(Lang.EN, male = true),
+    GEORGI(Lang.EN, male = true),
     ;
 
     val title: String get() = when (this) {
+        IVA -> tr("Ива", "Iva")
+        VIKTORIA -> tr("Виктория", "Viktoria")
+        RAYA -> tr("Рая", "Raya")
+        BORIS -> tr("Борис", "Boris")
+        KALOYAN -> tr("Калоян", "Kaloyan")
+        MARTIN -> tr("Мартин", "Martin")
         MARIA -> tr("Мария", "Maria")
         ELENA -> tr("Елена", "Elena")
         PETAR -> tr("Петър", "Peter")
         GEORGI -> tr("Георги", "George")
-        DIMITAR -> tr("Димитър", "Dimitar")
     }
 
     val description: String get() = when (this) {
+        IVA -> tr("Среден", "Medium")
+        VIKTORIA -> tr("Спокоен", "Calm")
+        RAYA -> tr("Енергичен", "Bright")
+        BORIS -> tr("Дълбок", "Deep")
+        KALOYAN -> tr("Мек", "Soft")
+        MARTIN -> tr("Висок", "High")
         MARIA -> tr("Спокоен", "Calm")
         ELENA -> tr("Енергичен", "Bright")
         PETAR -> tr("Ясен", "Clear")
         GEORGI -> tr("Дълбок", "Deep")
-        DIMITAR -> tr("Истински мъжки", "Real male")
     }
 
-    /** This voice in [lang]: a man's voice of the other language becomes that language's man. */
-    fun inLang(lang: Lang): VoicePreset = when {
-        lang == Lang.BG && (this == PETAR || this == GEORGI) -> DIMITAR
-        lang == Lang.EN && this == DIMITAR -> PETAR
-        else -> this
+    /** This voice in [lang]: a voice of the other language becomes the one most like it. */
+    fun inLang(lang: Lang): VoicePreset = if (this.lang == lang) this else when (this) {
+        IVA, VIKTORIA -> MARIA
+        RAYA -> ELENA
+        BORIS -> GEORGI
+        KALOYAN, MARTIN -> PETAR
+        MARIA -> IVA
+        ELENA -> RAYA
+        PETAR -> KALOYAN
+        GEORGI -> BORIS
     }
 
     companion object {
-        /**
-         * The voices offered in [lang]. Bulgarian has two women made from the phone's voice and
-         * Dimitar; the men made from a woman's voice didn't sound like men, so they are gone.
-         */
+        /** The voices offered in [lang], women on the left and men on the right. */
         fun choices(lang: Lang): List<VoicePreset> =
-            if (lang == Lang.BG) listOf(MARIA, ELENA, DIMITAR) else listOf(MARIA, ELENA, PETAR, GEORGI)
+            if (lang == Lang.BG) listOf(IVA, BORIS, VIKTORIA, KALOYAN, RAYA, MARTIN) else listOf(MARIA, PETAR, ELENA, GEORGI)
     }
 }
 
