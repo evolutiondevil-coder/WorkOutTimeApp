@@ -12,6 +12,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -31,7 +32,10 @@ import bg.evolution.ritam.core.ThemeMode
 
 /** Two-colour gradient that identifies an activity everywhere in the app. */
 @Immutable
-data class Accent(val main: Color, val deep: Color, val glow: Color)
+data class Accent(val main: Color, val deep: Color, val glow: Color) {
+    /** Text and icons on top of the accent: white on the dark ones, almost black on the bright ones. */
+    val on: Color = if (main.luminance() > 0.42f) Color(0xFF07140F) else Color.White
+}
 
 val RunAccent = Accent(Color(0xFFFF5E3A), Color(0xFFE8265E), Color(0xFFFF8A5C))
 val WalkAccent = Accent(Color(0xFFFFB020), Color(0xFFFF6A00), Color(0xFFFFCF6B))

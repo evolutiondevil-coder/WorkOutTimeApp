@@ -78,6 +78,9 @@ data class PointEntity(
     @ColumnInfo(defaultValue = "0") val wallMs: Long = 0,
 )
 
+private const val LIST_COLUMNS = "id, activity, startedAt, endedAt, activeMs, distanceM, steps, jumps, avgHr, maxHr, kcal, " +
+    "program, roundsDone, rounds, finished, NULL AS hrSeries, note"
+
 @Dao
 interface WorkoutDao {
     @Insert suspend fun insert(w: WorkoutEntity): Long
@@ -85,7 +88,11 @@ interface WorkoutDao {
     @Insert suspend fun insertSplit(s: SplitEntity)
     @Insert suspend fun insertPoints(p: List<PointEntity>)
 
-    @Query("SELECT * FROM workouts WHERE finished = 1 ORDER BY startedAt DESC")
+    /**
+     * The finished workouts for lists and totals, without the heart-rate series: it is by far the
+     * biggest part of a row, and only the details of one workout show it.
+     */
+    @Query("SELECT $LIST_COLUMNS FROM workouts WHERE finished = 1 ORDER BY startedAt DESC")
     fun observeFinished(): Flow<List<WorkoutEntity>>
 
     @Query("SELECT * FROM workouts WHERE id = :id")
@@ -94,7 +101,7 @@ interface WorkoutDao {
     @Query("SELECT * FROM workouts WHERE id = :id")
     suspend fun get(id: Long): WorkoutEntity?
 
-    @Query("SELECT * FROM workouts WHERE finished = 1 ORDER BY startedAt")
+    @Query("SELECT $LIST_COLUMNS FROM workouts WHERE finished = 1 ORDER BY startedAt")
     suspend fun allFinished(): List<WorkoutEntity>
 
     @Query("SELECT * FROM workouts WHERE finished = 0")

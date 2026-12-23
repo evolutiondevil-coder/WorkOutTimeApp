@@ -1,0 +1,22 @@
+# Compiled ahead of time when the app is installed or updated, so that the first launch and the
+# first animations are already smooth. Everything of the app itself, and the parts of Compose that
+# every screen goes through.
+HSPLbg/evolution/ritam/**->**(**)**
+Lbg/evolution/ritam/**;
+HSPLandroidx/compose/runtime/**->**(**)**
+HSPLandroidx/compose/ui/**->**(**)**
+HSPLandroidx/compose/animation/**->**(**)**
+HSPLandroidx/compose/foundation/layout/**->**(**)**
+HSPLandroidx/compose/foundation/pager/**->**(**)**
+HSPLandroidx/compose/foundation/lazy/**->**(**)**
+HSPLandroidx/compose/foundation/gestures/**->**(**)**
+HSPLandroidx/compose/foundation/text/**->**(**)**
+HSPLandroidx/compose/material3/**->**(**)**
+Landroidx/compose/**;
+HSPLandroidx/activity/**->**(**)**
+HSPLandroidx/lifecycle/**->**(**)**
+HSPLandroidx/datastore/**->**(**)**
+HSPLandroidx/room/**->**(**)**
+HSPLkotlinx/coroutines/**->**(**)**
+HSPLkotlin/collections/**->**(**)**
+HSPLkotlin/coroutines/**->**(**)**

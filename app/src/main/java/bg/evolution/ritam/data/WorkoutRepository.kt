@@ -4,8 +4,14 @@ import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.Split
 import bg.evolution.ritam.core.SplitKind
 import bg.evolution.ritam.sensors.RoutePoint
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
 import java.time.Instant
@@ -33,10 +39,35 @@ data class Stats(
     val mostJumps: Int,
     val longestMs: Long,
     val streakDays: Int,
+    /** Monday to Sunday: was there a workout, however short. */
+    val weekDays: List<Boolean> = List(7) { false },
 )
 
-class WorkoutRepository(private val dao: WorkoutDao) {
-    fun observeAll(): Flow<List<WorkoutEntity>> = dao.observeFinished()
+/** The journal as the lists show it: the workouts, newest first and without heart-rate series, and the totals. */
+data class Journal(val workouts: List<WorkoutEntity>, val stats: Stats, val best: Map<ActivityType, Best>, val days: Map<LocalDate, DayTotal>) {
+    companion object {
+        val EMPTY = of(emptyList())
+
+        fun of(all: List<WorkoutEntity>): Journal = Journal(all, WorkoutRepository.stats(all), WorkoutRepository.best(all), WorkoutRepository.days(all))
+    }
+}
+
+/** One day of the calendar: how long, and what most of it was. */
+data class DayTotal(val activeMs: Long, val activity: ActivityType)
+
+/** The last workout of an activity and the best one before it was beaten. */
+data class Best(val last: WorkoutEntity, val top: WorkoutEntity, val count: Int)
+
+class WorkoutRepository(private val dao: WorkoutDao, scope: CoroutineScope) {
+    /**
+     * The journal, read and added up off the main thread and shared by the screens, so changing
+     * tabs doesn't read it again. Null until the first read is done.
+     */
+    val journal: StateFlow<Journal?> = dao.observeFinished()
+        .map(Journal::of)
+        .flowOn(Dispatchers.Default)
+        .stateIn(scope, SharingStarted.WhileSubscribed(30_000), null)
+
     fun observe(id: Long): Flow<WorkoutEntity?> = dao.observe(id)
     fun observeFastestKm(): Flow<SplitEntity?> = dao.observeFastestKm()
 
@@ -81,6 +112,23 @@ class WorkoutRepository(private val dao: WorkoutDao) {
                 if (i <= 0) null else p.substring(0, i).toIntOrNull()?.let { t -> p.substring(i + 1).toIntOrNull()?.let { t to it } }
             }
 
+        /** Every day with a workout, for the calendar. */
+        fun days(all: List<WorkoutEntity>, zone: ZoneId = ZoneId.systemDefault()): Map<LocalDate, DayTotal> =
+            all.groupBy { Instant.ofEpochMilli(it.startedAt).atZone(zone).toLocalDate() }.mapValues { (_, ws) ->
+                val most = ws.groupBy { it.activity }.maxBy { (_, same) -> same.sumOf { it.activeMs } }.key
+                DayTotal(ws.sumOf { it.activeMs }, most)
+            }
+
+        /** The last and the best workout of each activity: the longest way, the most jumps or the longest time. */
+        fun best(all: List<WorkoutEntity>): Map<ActivityType, Best> = all.groupBy { it.activity }.mapValues { (type, ws) ->
+            val top = when {
+                type.usesGps -> ws.maxWith(compareBy({ it.distanceM }, { it.activeMs }))
+                type.countsJumps -> ws.maxWith(compareBy({ it.jumps }, { it.activeMs }))
+                else -> ws.maxBy { it.activeMs }
+            }
+            Best(ws.maxBy { it.startedAt }, top, ws.size)
+        }
+
         fun stats(all: List<WorkoutEntity>, zone: ZoneId = ZoneId.systemDefault(), today: LocalDate = LocalDate.now(zone)): Stats {
             val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
             val minutes = IntArray(7)
@@ -112,6 +160,7 @@ class WorkoutRepository(private val dao: WorkoutDao) {
                 mostJumps = all.maxOfOrNull { it.jumps } ?: 0,
                 longestMs = all.maxOfOrNull { it.activeMs } ?: 0,
                 streakDays = streak,
+                weekDays = List(7) { monday.plusDays(it.toLong()) in days },
             )
         }
     }

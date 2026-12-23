@@ -12,13 +12,15 @@ import bg.evolution.ritam.ui.update.UpdateSheet
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -29,19 +31,24 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -50,10 +57,13 @@ import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.I18n
 import bg.evolution.ritam.core.IntroStyle
 import bg.evolution.ritam.ui.brand.LaunchIntro
+import bg.evolution.ritam.ui.components.LocalShared
+import bg.evolution.ritam.ui.components.SharedScopes
 import bg.evolution.ritam.ui.onboarding.LocalTour
 import bg.evolution.ritam.ui.onboarding.TourOverlay
 import bg.evolution.ritam.ui.onboarding.TourState
 import bg.evolution.ritam.ui.onboarding.WelcomeScreen
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import bg.evolution.ritam.sensors.GpsState
 import bg.evolution.ritam.ui.history.HistoryScreen
@@ -61,6 +71,7 @@ import bg.evolution.ritam.ui.history.WorkoutDetailScreen
 import bg.evolution.ritam.ui.home.HomeScreen
 import bg.evolution.ritam.ui.settings.HeartRatePairingScreen
 import bg.evolution.ritam.ui.settings.SettingsScreen
+import bg.evolution.ritam.ui.theme.LocalRitam
 import bg.evolution.ritam.ui.theme.RitamTheme
 import bg.evolution.ritam.ui.theme.isDarkTheme
 import bg.evolution.ritam.ui.workout.WorkoutScreen
@@ -151,6 +162,8 @@ fun RitamRoot(graph: AppGraph, startRequest: ActivityType? = null, onStartHandle
     // First run: the welcome pages, then the tour of the home screen.
     var welcomeSeen by rememberSaveable { mutableStateOf(false) }
     val stack = remember { mutableStateListOf<Overlay>() }
+    var lastOverlay by remember { mutableStateOf<Overlay?>(null) }
+    LaunchedEffect(stack.lastOrNull()) { stack.lastOrNull()?.let { lastOverlay = it } }
     var pendingStart by remember { mutableStateOf<ActivityType?>(null) }
 
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -197,7 +210,18 @@ fun RitamRoot(graph: AppGraph, startRequest: ActivityType? = null, onStartHandle
         else -> "tabs"
     }
 
-    BackHandler(enabled = stack.isNotEmpty() && !live.isLive) { stack.removeAt(stack.lastIndex) }
+    // Going back from an opened screen: it shrinks under the finger, and closes when let go.
+    var backing by remember { mutableFloatStateOf(0f) }
+    PredictiveBackHandler(enabled = stack.isNotEmpty() && !live.isLive) { events ->
+        try {
+            events.collect { backing = it.progress }
+            stack.removeAt(stack.lastIndex)
+            scope.launch { delay(450); backing = 0f }
+        } catch (e: CancellationException) {
+            scope.launch { animate(backing, 0f) { v, _ -> backing = v } }
+            throw e
+        }
+    }
 
     val onboarding = !settings.onboardingDone && route == "tabs"
     val showWelcome = onboarding && !welcomeSeen
@@ -222,13 +246,18 @@ fun RitamRoot(graph: AppGraph, startRequest: ActivityType? = null, onStartHandle
     val showUpdate = updateSheet && route == "tabs"
 
     CompositionLocalProvider(LocalTour provides tour) {
-    Box(Modifier.fillMaxSize()) {
+    // The theme's own background, or the dark window would show through when screens change.
+    Box(Modifier.fillMaxSize().background(LocalRitam.current.background)) {
+    SharedTransitionLayout {
     AnimatedContent(
         targetState = route,
         transitionSpec = {
             when {
                 targetState == "workout" -> (fadeIn(tween(450)) + scaleIn(tween(450), initialScale = 0.92f)) togetherWith fadeOut(tween(250))
                 targetState == "summary" -> (fadeIn(tween(400)) + slideInVertically(tween(450)) { it / 6 }) togetherWith fadeOut(tween(300)) + scaleOut(tween(300), targetScale = 1.05f)
+                // A workout grows out of its card in the journal and back into it; only the rest fades.
+                stack.lastOrNull() is Overlay.Detail || (initialState.startsWith("overlay") && lastOverlay is Overlay.Detail) ->
+                    fadeIn(tween(320)) togetherWith fadeOut(tween(320))
                 targetState.startsWith("overlay") && initialState == "tabs" ->
                     (slideInHorizontally(tween(380)) { it / 3 } + fadeIn(tween(300))) togetherWith (fadeOut(tween(250)) + slideOutHorizontally(tween(380)) { -it / 8 })
                 initialState.startsWith("overlay") && !targetState.startsWith("overlay") ->
@@ -239,13 +268,24 @@ fun RitamRoot(graph: AppGraph, startRequest: ActivityType? = null, onStartHandle
         label = "root",
         modifier = Modifier.fillMaxSize(),
     ) { r ->
-        Box(Modifier.fillMaxSize()) {
+        val scopes = remember(this) { SharedScopes(this@SharedTransitionLayout, this) }
+        CompositionLocalProvider(LocalShared provides scopes) {
+        Box(
+            Modifier.fillMaxSize().then(
+                if (r.startsWith("overlay")) Modifier.graphicsLayer {
+                    val p = backing
+                    scaleX = 1f - 0.1f * p; scaleY = scaleX
+                    if (p > 0f) { shape = RoundedCornerShape(28.dp); clip = true }
+                } else Modifier,
+            ),
+        ) {
             when {
                 r == "workout" -> WorkoutScreen(graph)
                 r == "summary" -> live.savedId?.let { id ->
                     WorkoutDetailScreen(graph, id, fresh = true, onClose = { graph.workout.clearFinished() })
                 }
-                r.startsWith("overlay") -> when (val o = stack.lastOrNull()) {
+                // While it closes, the screen that was open is still drawn.
+                r.startsWith("overlay") -> when (val o = stack.lastOrNull() ?: lastOverlay) {
                     is Overlay.Detail -> WorkoutDetailScreen(graph, o.id, fresh = false, onClose = { stack.removeAt(stack.lastIndex) })
                     Overlay.Pairing -> HeartRatePairingScreen(graph, onClose = { stack.removeAt(stack.lastIndex) })
                     null -> Unit
@@ -254,7 +294,7 @@ fun RitamRoot(graph: AppGraph, startRequest: ActivityType? = null, onStartHandle
                     tab = tab,
                     onTab = { tab = it },
                     home = {
-                        HomeScreen(graph, onStart = ::start, onOpenWorkout = { stack += Overlay.Detail(it) }, onUpdate = {
+                        HomeScreen(graph, onStart = ::start, onUpdate = {
                             updateSheet = true
                             graph.updates.install()
                         })
@@ -270,6 +310,8 @@ fun RitamRoot(graph: AppGraph, startRequest: ActivityType? = null, onStartHandle
                 )
             }
         }
+        }
+    }
     }
 
     AnimatedVisibility(showWelcome, enter = fadeIn(tween(400)), exit = fadeOut(tween(450)) + scaleOut(tween(450), targetScale = 1.04f)) {

@@ -17,18 +17,22 @@ import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.IconCompat
+import androidx.compose.ui.graphics.toArgb
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.R
 import bg.evolution.ritam.core.Fmt
 import bg.evolution.ritam.core.breathTitle
 import bg.evolution.ritam.core.PhaseKind
 import bg.evolution.ritam.ui.MainActivity
+import bg.evolution.ritam.ui.theme.RestAccent
 import bg.evolution.ritam.ui.theme.accentArgb
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -93,7 +97,15 @@ class WorkoutService : Service() {
         val pm = getSystemService(PowerManager::class.java) ?: return
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Ritam:workout").apply {
             setReferenceCounted(false)
-            acquire(6 * 60 * 60 * 1000L)
+            acquire(WAKE_MS)
+        }
+        // With a time limit, so a crash can't keep the phone awake; renewed for as long as the
+        // workout really goes on.
+        scope.launch {
+            while (true) {
+                delay(WAKE_MS / 2)
+                wakeLock?.acquire(WAKE_MS)
+            }
         }
     }
 
@@ -103,7 +115,10 @@ class WorkoutService : Service() {
             AppGraph.get(this@WorkoutService).workout.state
                 .map { s ->
                     // Only what the notification shows, so it is not rebuilt for every tick.
-                    NotificationKey(s.status, s.phaseIndex, (s.distanceM / 10).roundToInt(), s.autoPaused, s.accumulatedMs.takeIf { s.runningSince == null }, s.runningSince, s.savedId) to s
+                    NotificationKey(
+                        s.status, s.phaseIndex, (s.distanceM / 10).roundToInt(), s.autoPaused, s.accumulatedMs.takeIf { s.runningSince == null },
+                        s.runningSince, s.savedId, barStep(s),
+                    ) to s
                 }
                 .distinctUntilChanged { a, b -> a.first == b.first }
                 .collect { (_, s) ->
@@ -118,8 +133,16 @@ class WorkoutService : Service() {
 
     private data class NotificationKey(
         val status: WorkoutStatus, val phase: Int, val dist10: Int, val auto: Boolean,
-        val pausedAt: Long?, val since: Long?, val saved: Long?,
+        val pausedAt: Long?, val since: Long?, val saved: Long?, val bar: Int,
     )
+
+    /** How far the bar of a program has moved: a new notification every fiftieth of it, or every 5 s of a short one. */
+    private fun barStep(s: LiveWorkout): Int {
+        val total = totalSec(s) ?: return 0
+        return (s.activeMs(SystemClock.elapsedRealtime()) / (total * 20L).coerceAtLeast(5_000)).toInt()
+    }
+
+    private fun totalSec(s: LiveWorkout): Int? = (s.breath?.totalSec ?: s.program?.totalSec)?.takeIf { it > 0 }
 
     private fun build(s: LiveWorkout): Notification {
         val open = PendingIntent.getActivity(
@@ -184,10 +207,21 @@ class WorkoutService : Service() {
             }
             else -> b.setShowWhen(false)
         }
-        (s.breath?.totalSec ?: s.program?.totalSec)?.takeIf { phase != null }?.let { total ->
-            if (total > 0) b.setProgress(total, (active / 1000).toInt().coerceAtMost(total), false)
+        totalSec(s)?.takeIf { phase != null }?.let { total ->
+            val done = (active / 1000).toInt().coerceAtMost(total)
+            // Android 16 shows the whole program in the notification, work and rest in their colours.
+            if (Build.VERSION.SDK_INT >= 36) b.setStyle(programBar(s, done)) else b.setProgress(total, done, false)
         }
         return b.build()
+    }
+
+    /** The program as a bar of coloured stretches, with the app's mark where it has got to. */
+    private fun programBar(s: LiveWorkout, doneSec: Int): NotificationCompat.ProgressStyle {
+        val segments = ProgramBar.stretches(s.phases, byRound = s.breath != null).map {
+            NotificationCompat.ProgressStyle.Segment(it.sec).setColor(if (it.rest) RestAccent.main.toArgb() else accentArgb(s.activity))
+        }
+        return NotificationCompat.ProgressStyle().setProgressSegments(segments).setProgress(doneSec).setStyledByProgress(true)
+            .setProgressTrackerIcon(IconCompat.createWithResource(this, R.drawable.ic_notification))
     }
 
     private fun action(name: String): PendingIntent = PendingIntent.getService(
@@ -210,6 +244,7 @@ class WorkoutService : Service() {
     companion object {
         const val CHANNEL_ID = "workout"
         private const val NOTIFICATION_ID = 7
+        private const val WAKE_MS = 60 * 60 * 1000L
         private const val CATEGORY_WORKOUT = "workout"
         private const val EXTRA_LOCATION = "location"
         const val ACTION_PAUSE = "bg.evolution.ritam.PAUSE"

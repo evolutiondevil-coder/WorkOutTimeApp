@@ -7,7 +7,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -25,13 +28,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -64,18 +72,23 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -88,6 +101,7 @@ import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.Fmt
 import bg.evolution.ritam.core.PaceZone
+import bg.evolution.ritam.core.Phase
 import bg.evolution.ritam.core.PhaseKind
 import bg.evolution.ritam.sensors.GpsState
 import bg.evolution.ritam.sensors.GpsStatus
@@ -95,10 +109,13 @@ import bg.evolution.ritam.sensors.HeartRateState
 import bg.evolution.ritam.ui.components.ActivityBadge
 import bg.evolution.ritam.ui.components.AuroraBackground
 import bg.evolution.ritam.ui.components.HoldButton
-import bg.evolution.ritam.ui.components.ProgressRing
-import bg.evolution.ritam.ui.components.RollingNumber
+import bg.evolution.ritam.ui.components.GlassCard
+import bg.evolution.ritam.ui.components.RollingClock
 import bg.evolution.ritam.ui.components.RoundButton
-import bg.evolution.ritam.ui.components.StatTile
+import bg.evolution.ritam.ui.components.WaveRing
+import bg.evolution.ritam.ui.components.rememberLivingClock
+import bg.evolution.ritam.ui.components.wakes
+import bg.evolution.ritam.ui.components.RouteCanvas
 import bg.evolution.ritam.ui.components.rememberTicker
 import bg.evolution.ritam.ui.theme.Accent
 import bg.evolution.ritam.ui.theme.LocalRitam
@@ -114,6 +131,7 @@ import androidx.compose.ui.draw.shadow
 import bg.evolution.ritam.core.BreathPattern
 import bg.evolution.ritam.core.IntervalProgram
 import bg.evolution.ritam.core.breathTitle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -194,16 +212,25 @@ private fun LocalController(graph: AppGraph) = remember(graph) {
 }
 
 @Composable
-fun WorkoutContent(live: LiveWorkout, speaking: String?, gps: GpsStatus, actions: WorkoutActions, ticker: State<Long> = rememberTicker(live.isLive)) {
+fun WorkoutContent(
+    live: LiveWorkout,
+    speaking: String?,
+    gps: GpsStatus,
+    actions: WorkoutActions,
+    // The clock stands still while paused, and so does the screen.
+    ticker: State<Long> = rememberTicker(live.status == WorkoutStatus.RUNNING || live.status == WorkoutStatus.COUNTDOWN, smooth = live.breath != null),
+) {
     val phase = live.currentPhase?.takeIf { !live.programComplete }
     val calm = phase != null && phase.kind != PhaseKind.WORK && !phase.kind.breath
     val accent = if (calm) RestAccent else accentOf(live.activity)
     val paused = live.status == WorkoutStatus.PAUSED
     var locked by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
+    // The light moves for a while after each new phase, kilometre or lap, then rests.
+    val light = rememberLivingClock(Triple(live.phaseIndex, live.kilometres.size, live.laps.size))
 
-    Box(Modifier.fillMaxSize()) {
-        AuroraBackground(accent, intensity = if (paused) 0.45f else 1f)
+    Box(Modifier.fillMaxSize().wakes(light)) {
+        AuroraBackground(accent, intensity = if (paused) 0.45f else 1f, clock = light)
         Column(
             Modifier
                 .fillMaxSize()
@@ -215,41 +242,17 @@ fun WorkoutContent(live: LiveWorkout, speaking: String?, gps: GpsStatus, actions
             TopBar(live, gps, accent, locked) { locked = !locked }
             if (live.breath != null) {
                 BreathView(live, ticker, actions.skipCountdown, Modifier.fillMaxWidth().weight(1f))
-                Text(
-                    breathProgress(live, live.breath, live.activeMs(ticker.value)),
-                    style = MaterialTheme.typography.labelLarge, color = LocalRitam.current.muted,
-                    modifier = Modifier.padding(vertical = 8.dp),
-                )
-                RoundDots(live, accent)
-                Spacer(Modifier.height(10.dp))
-                StatsGrid(live)
-                Spacer(Modifier.height(14.dp))
-                Controls(live, accent, actions) { confirmDiscard = true }
-                Spacer(Modifier.height(12.dp))
+                BreathProgress(live, live.breath, ticker)
             } else {
-            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                val ring = minOf(maxWidth * 0.92f, maxHeight * 0.98f)
-                Box(Modifier.size(ring), contentAlignment = Alignment.Center) {
-                    ProgressRing(
-                        progress = {
-                            val now = ticker.value
-                            if (live.status == WorkoutStatus.COUNTDOWN) ((live.countdownEndsAt - now).coerceAtLeast(0) % 1000) / 1000f else live.ringProgress(now)
-                        },
-                        accent = accent,
-                        modifier = Modifier.fillMaxSize(),
-                        stroke = 13.dp,
-                    )
-                    RingCenter(live, ticker, accent, ring.value, actions)
-                }
+                Dial(live, ticker, accent, actions, Modifier.fillMaxWidth().weight(1f))
+                Subtitle(speaking, accent)
             }
-            Subtitle(speaking, accent)
             if (live.phases.isNotEmpty()) RoundDots(live, accent)
             Spacer(Modifier.height(10.dp))
-            StatsGrid(live)
+            StatsPanel(live)
             Spacer(Modifier.height(14.dp))
             Controls(live, accent, actions) { confirmDiscard = true }
-            Spacer(Modifier.height(12.dp))
-            }
+            Spacer(Modifier.height(10.dp))
         }
         AnimatedVisibility(locked, enter = fadeIn(), exit = fadeOut()) { LockOverlay(accent) { locked = false } }
     }
@@ -263,6 +266,83 @@ fun WorkoutContent(live: LiveWorkout, speaking: String?, gps: GpsStatus, actions
             dismissButton = { TextButton({ confirmDiscard = false }) { Text(tr("Отказ", "Cancel")) } },
         )
     }
+}
+
+/** The clock in its ring; on runs and walks, one swipe away from the route so far. */
+@Composable
+private fun Dial(live: LiveWorkout, ticker: State<Long>, accent: Accent, actions: WorkoutActions, modifier: Modifier) {
+    if (!live.usesGps || live.status == WorkoutStatus.COUNTDOWN) {
+        Ring(live, ticker, accent, actions, modifier)
+        return
+    }
+    val pages = rememberPagerState { 2 }
+    val c = LocalRitam.current
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        HorizontalPager(pages, Modifier.fillMaxWidth().weight(1f), pageSpacing = 20.dp) { page ->
+            if (page == 0) Ring(live, ticker, accent, actions, Modifier.fillMaxSize()) else LiveRoute(live, accent, Modifier.fillMaxSize())
+        }
+        Row(Modifier.padding(top = 6.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            repeat(2) { i ->
+                val on = pages.currentPage == i
+                val w by animateDpAsState(if (on) 20.dp else 6.dp, spring(dampingRatio = 0.7f), label = "dialDot")
+                Box(Modifier.width(w).height(6.dp).clip(CircleShape).background(if (on) accent.main else c.faint.copy(alpha = 0.5f)))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Ring(live: LiveWorkout, ticker: State<Long>, accent: Accent, actions: WorkoutActions, modifier: Modifier) {
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        val ring = minOf(maxWidth * 0.94f, maxHeight * 0.98f)
+        Box(Modifier.size(ring), contentAlignment = Alignment.Center) {
+            WaveRing(
+                progress = {
+                    val now = ticker.value
+                    if (live.status == WorkoutStatus.COUNTDOWN) ((live.countdownEndsAt - now).coerceAtLeast(0) % 1000) / 1000f else live.ringProgress(now)
+                },
+                time = { ticker.value },
+                alive = live.status == WorkoutStatus.RUNNING,
+                accent = accent,
+                modifier = Modifier.fillMaxSize(),
+            )
+            RingCenter(live, ticker, accent, ring.value, actions)
+        }
+    }
+}
+
+/** The route so far and the kilometres done, the newest first. */
+@Composable
+private fun LiveRoute(live: LiveWorkout, accent: Accent, modifier: Modifier) {
+    val c = LocalRitam.current
+    GlassCard(modifier.padding(vertical = 6.dp), padding = PaddingValues(12.dp)) {
+        if (live.route.size >= 2) {
+            RouteCanvas(live.route, accent, Modifier.fillMaxWidth().weight(1f), animate = false)
+        } else {
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                Text(tr("Маршрутът се появява, щом тръгнеш.", "Your route appears once you get going."), style = MaterialTheme.typography.bodyMedium, color = c.muted, textAlign = TextAlign.Center)
+            }
+        }
+        if (live.kilometres.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                live.kilometres.takeLast(3).reversed().forEach { k ->
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(c.text.copy(alpha = 0.06f)).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text(tr("${k.index} км", "km ${k.index}"), style = MaterialTheme.typography.labelSmall, color = c.muted)
+                        Text(Fmt.clock(k.durationMs), style = NumberStyle.copy(fontSize = 22.sp, lineHeight = 24.sp), color = c.text)
+                    }
+                }
+                repeat((3 - live.kilometres.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+/** "Цикъл 2 от 4 · остават 0:57": new text once a second, not once a frame. */
+@Composable
+private fun BreathProgress(live: LiveWorkout, breath: BreathPattern, ticker: State<Long>) {
+    val text by remember(live, breath) { derivedStateOf { breathProgress(live, breath, live.activeMs(ticker.value)) } }
+    Text(text, style = MaterialTheme.typography.labelLarge, color = LocalRitam.current.muted, modifier = Modifier.padding(vertical = 8.dp))
 }
 
 @Composable
@@ -307,18 +387,34 @@ private fun GpsDot(live: LiveWorkout, gps: GpsStatus) {
         gps.state == GpsState.DISABLED || gps.state == GpsState.NO_PERMISSION -> Icons.Rounded.GpsOff to Color(0xFFF87171)
         else -> Icons.Rounded.GpsNotFixed to Color(0xFFFBBF24)
     }
-    val blink = rememberInfiniteTransition(label = "gps").animateFloat(1f, 0.35f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "gpsBlink")
-    val searching = gps.state == GpsState.SEARCHING
-    Icon(icon, "GPS", tint = color, modifier = Modifier.size(22.dp).alpha(if (searching) blink.value else 1f))
+    if (gps.state == GpsState.SEARCHING) {
+        val blink = rememberInfiniteTransition(label = "gps").animateFloat(1f, 0.35f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "gpsBlink")
+        Icon(icon, "GPS", tint = color, modifier = Modifier.size(22.dp).graphicsLayer { alpha = blink.value })
+    } else {
+        Icon(icon, "GPS", tint = color, modifier = Modifier.size(22.dp))
+    }
 }
 
 @Composable
 private fun HeartDot(live: LiveWorkout) {
-    val beat = rememberInfiniteTransition(label = "heart")
-    val bpm = live.heartRate ?: 60
-    val s by beat.animateFloat(1f, 1.18f, infiniteRepeatable(tween((60_000 / bpm / 2).coerceIn(150, 600)), RepeatMode.Reverse), label = "heartBeat")
+    val bpm = live.heartRate
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Rounded.Favorite, tr("Пулс", "Heart rate"), tint = Color(0xFFFF4D6D), modifier = Modifier.size((18 * if (live.heartRate != null) s else 1f).dp))
+        // One short beat per heartbeat, drawn without laying anything out again.
+        val scale = remember { Animatable(1f) }
+        LaunchedEffect(bpm == null) {
+            if (bpm == null) scale.snapTo(1f)
+        }
+        val rate by rememberUpdatedState(bpm)
+        LaunchedEffect(Unit) {
+            while (true) {
+                val now = rate
+                if (now == null) { delay(1_000); continue }
+                scale.animateTo(1.2f, tween(90))
+                scale.animateTo(1f, tween(180))
+                delay((60_000L / now.coerceIn(30, 230) - 270).coerceAtLeast(30))
+            }
+        }
+        Icon(Icons.Rounded.Favorite, tr("Пулс", "Heart rate"), tint = Color(0xFFFF4D6D), modifier = Modifier.size(18.dp).graphicsLayer { scaleX = scale.value; scaleY = scale.value })
         Spacer(Modifier.width(3.dp))
         Text(live.heartRate?.toString() ?: "–", style = NumberStyle.copy(fontSize = 22.sp), color = Color(0xFFFF4D6D))
     }
@@ -327,10 +423,10 @@ private fun HeartDot(live: LiveWorkout) {
 @Composable
 private fun RingCenter(live: LiveWorkout, ticker: State<Long>, accent: Accent, ringDp: Float, actions: WorkoutActions) {
     val c = LocalRitam.current
-    val big = (ringDp * 0.27f).coerceIn(58f, 104f)
+    val big = (ringDp * 0.28f).coerceIn(58f, 108f)
     when (live.status) {
         WorkoutStatus.COUNTDOWN -> {
-            val left = (((live.countdownEndsAt - ticker.value) + 999) / 1000).toInt().coerceAtLeast(1)
+            val left by remember(live.countdownEndsAt) { derivedStateOf { (((live.countdownEndsAt - ticker.value) + 999) / 1000).toInt().coerceAtLeast(1) } }
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.clip(RoundedCornerShape(32.dp)).clickable(remember { MutableInteractionSource() }, null, onClick = actions.skipCountdown).padding(horizontal = 20.dp, vertical = 8.dp),
@@ -348,7 +444,7 @@ private fun RingCenter(live: LiveWorkout, ticker: State<Long>, accent: Accent, r
         }
         else -> {
             val phase = live.currentPhase?.takeIf { !live.programComplete }
-            if (phase != null) PhaseClock(live, ticker, accent, big) else Stopwatch(live, ticker, accent, big)
+            if (phase != null) PhaseClock(live, phase, ticker, accent, big) else Stopwatch(live, ticker, accent, big)
         }
     }
 }
@@ -356,35 +452,35 @@ private fun RingCenter(live: LiveWorkout, ticker: State<Long>, accent: Accent, r
 @Composable
 private fun Stopwatch(live: LiveWorkout, ticker: State<Long>, accent: Accent, big: Float) {
     val c = LocalRitam.current
-    val active = live.activeMs(ticker.value)
+    val now by rememberUpdatedState(live)
     val paused = live.status == WorkoutStatus.PAUSED
-    val blink = rememberInfiniteTransition(label = "pausedBlink").animateFloat(1f, 0.3f, infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "blink")
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.alpha(if (paused) blink.value else 1f)) {
+    val dim by animateFloatAsState(if (paused) 0.55f else 1f, tween(400), label = "pausedDim")
+    val hours by remember { derivedStateOf { now.activeMs(ticker.value) >= 3_600_000 } }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(if (paused) tr("ПАУЗА", "PAUSED") else tr("ВРЕМЕ", "TIME"), style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 2.sp), color = if (paused) accent.main else c.muted)
-        val hours = active >= 3_600_000
-        Row(verticalAlignment = Alignment.Bottom) {
-            RollingNumber(Fmt.clock(active), NumberStyle.copy(fontSize = (if (hours) big * 0.78f else big).sp, lineHeight = (big * 1.05f).sp), color = c.text)
-            Text(
-                ".${Fmt.tenths(active)}",
-                style = NumberStyle.copy(fontSize = (big * 0.42f).sp),
-                color = accent.main,
-                modifier = Modifier.padding(bottom = (big * 0.14f).dp),
-            )
-        }
+        val size = if (hours) big * 0.78f else big
+        RollingClock(
+            ms = { now.activeMs(ticker.value) },
+            style = NumberStyle.copy(fontSize = size.sp, lineHeight = (size * 1.05f).sp),
+            color = c.text,
+            modifier = Modifier.graphicsLayer { alpha = dim },
+            rolling = !paused,
+            tenths = NumberStyle.copy(fontSize = (big * 0.42f).sp) to accent.main,
+        )
         val every = live.timeEveryMs
         if (every > 0 && !paused) {
-            val next = every - active % every
-            Text(tr("следващо съобщение след ${Fmt.countdown(next)}", "next announcement in ${Fmt.countdown(next)}"), style = MaterialTheme.typography.labelSmall, color = c.faint)
+            val next by remember(every) { derivedStateOf { Fmt.countdown(every - now.activeMs(ticker.value) % every) } }
+            Text(tr("следващо съобщение след $next", "next announcement in $next"), style = MaterialTheme.typography.labelSmall, color = c.faint)
         }
     }
 }
 
 @Composable
-private fun PhaseClock(live: LiveWorkout, ticker: State<Long>, accent: Accent, big: Float) {
+private fun PhaseClock(live: LiveWorkout, phase: Phase, ticker: State<Long>, accent: Accent, big: Float) {
     val c = LocalRitam.current
-    val phase = live.currentPhase ?: return
-    val active = live.activeMs(ticker.value)
-    val left = (phase.endMs - active).coerceAtLeast(0)
+    val now by rememberUpdatedState(live)
+    val end by rememberUpdatedState(phase.endMs)
+    val paused = live.status == WorkoutStatus.PAUSED
     val label = when (phase.kind) {
         PhaseKind.WORK -> live.activity.workLabel
         PhaseKind.REST -> live.activity.restLabel
@@ -397,11 +493,18 @@ private fun PhaseClock(live: LiveWorkout, ticker: State<Long>, accent: Accent, b
         AnimatedContent(label, transitionSpec = { (slideInVertically { it / 2 } + fadeIn()) togetherWith (slideOutVertically { -it / 2 } + fadeOut()) }, label = "phaseLabel") {
             Text(it.uppercase(), style = MaterialTheme.typography.titleMedium.copy(letterSpacing = 3.sp, fontWeight = FontWeight.ExtraBold), color = labelColor)
         }
-        RollingNumber(Fmt.countdown(left), NumberStyle.copy(fontSize = big.sp, lineHeight = (big * 1.05f).sp), color = c.text, countingUp = false)
+        RollingClock(
+            ms = { (end - now.activeMs(ticker.value)).coerceAtLeast(0) },
+            style = NumberStyle.copy(fontSize = big.sp, lineHeight = (big * 1.05f).sp),
+            color = c.text,
+            down = true,
+            rolling = !paused,
+        )
         if (phase.round > 0) {
             Text(tr("кръг ${phase.round} от ${live.rounds}", "round ${phase.round} of ${live.rounds}"), style = MaterialTheme.typography.labelLarge, color = c.muted)
         }
-        Text(tr("общо ${Fmt.clock(active)}", "total ${Fmt.clock(active)}"), style = MaterialTheme.typography.labelSmall, color = c.faint)
+        val total by remember { derivedStateOf { Fmt.clock(now.activeMs(ticker.value)) } }
+        Text(tr("общо $total", "total $total"), style = MaterialTheme.typography.labelSmall, color = c.faint)
     }
 }
 
@@ -464,48 +567,87 @@ private fun RoundDots(live: LiveWorkout, accent: Accent) {
 
 private data class Tile(val label: String, val value: String, val unit: String? = null, val color: Color = Color.Unspecified)
 
+private val HeartRed = Color(0xFFFF4D6D)
+
+/** The numbers under the clock, the most important first. */
+private fun tiles(live: LiveWorkout): List<Tile> = buildList {
+    val hr = live.heartRate?.takeIf { live.hrConnection == HeartRateState.Connection.CONNECTED }
+        ?.let { Tile(tr("Пулс", "Heart rate"), "$it", tr("уд/мин", "bpm"), HeartRed) }
+    val kcal = live.kcal?.let { Tile(tr("Калории", "Calories"), "$it", tr("ккал", "kcal")) }
+    when (live.activity) {
+        ActivityType.RUN, ActivityType.WALK -> {
+            add(Tile(tr("Разстояние", "Distance"), Fmt.km(live.distanceM), tr("км", "km")))
+            if (live.targetPace > 0) {
+                val target = Fmt.clock(live.targetPace * 1000L)
+                add(Tile(tr("Темпо · цел $target", "Pace · target $target"), Fmt.pace(live.paceNow), tr("/км", "/km"), paceColor(live.paceZone)))
+            } else {
+                add(Tile(tr("Темпо", "Pace"), Fmt.pace(live.paceNow), tr("/км", "/km")))
+            }
+            hr?.let(::add)
+            add(Tile(tr("Средно", "Average"), Fmt.pace(live.paceAvg), tr("/км", "/km")))
+            if (live.cadence != null) add(Tile(tr("Каденс", "Cadence"), "${live.cadence}", tr("кр/мин", "spm"))) else add(Tile(tr("Крачки", "Steps"), Fmt.int(live.steps)))
+        }
+        ActivityType.ROPE -> {
+            if (live.jumpCounter) {
+                add(Tile(tr("Скокове", "Jumps"), Fmt.int(live.jumps)))
+                add(Tile(tr("Честота", "Rate"), live.jumpRate?.toString() ?: "–", tr("ск/мин", "jumps/min")))
+            }
+            hr?.let(::add)
+            kcal?.let(::add)
+            if (live.program != null) add(Tile(tr("Кръг", "Round"), "${live.currentPhase?.round?.coerceAtLeast(1) ?: 1}/${live.program.rounds}"))
+        }
+        // The pulse is in the top bar; nothing else to look at while breathing.
+        ActivityType.BREATH -> Unit
+        ActivityType.FREE -> {
+            add(Tile(tr("Обиколки", "Laps"), "${live.laps.size}"))
+            add(Tile(tr("Последна", "Last"), live.laps.lastOrNull()?.let { Fmt.clock(it.durationMs) } ?: "–:––"))
+            hr?.let(::add)
+            kcal?.let(::add)
+        }
+    }
+}
+
+/**
+ * One panel instead of a pile of cards: the two main numbers big enough to read while running,
+ * the rest in a row under them.
+ */
 @Composable
-private fun StatsGrid(live: LiveWorkout) {
-    val tiles = buildList {
-        val hr = live.heartRate?.takeIf { live.hrConnection == HeartRateState.Connection.CONNECTED }
-        when (live.activity) {
-            ActivityType.RUN, ActivityType.WALK -> {
-                add(Tile(tr("Разстояние", "Distance"), Fmt.km(live.distanceM), tr("км", "km")))
-                if (live.targetPace > 0) {
-                    add(Tile(tr("Темпо · цел ${Fmt.clock(live.targetPace * 1000L)}", "Pace · target ${Fmt.clock(live.targetPace * 1000L)}"), Fmt.pace(live.paceNow), tr("/км", "/km"), paceColor(live.paceZone)))
-                } else {
-                    add(Tile(tr("Темпо", "Pace"), Fmt.pace(live.paceNow), tr("/км", "/km")))
-                }
-                if (hr != null) add(Tile(tr("Пулс", "Heart rate"), "$hr", tr("уд/мин", "bpm"), Color(0xFFFF4D6D)))
-                add(Tile(tr("Средно темпо", "Avg pace"), Fmt.pace(live.paceAvg), tr("/км", "/km")))
-                if (live.cadence != null) add(Tile(tr("Каденс", "Cadence"), "${live.cadence}", tr("кр/мин", "spm"))) else add(Tile(tr("Крачки", "Steps"), Fmt.int(live.steps)))
-            }
-            ActivityType.ROPE -> {
-                if (live.jumpCounter) {
-                    add(Tile(tr("Скокове", "Jumps"), Fmt.int(live.jumps)))
-                    add(Tile(tr("Честота", "Rate"), live.jumpRate?.toString() ?: "–", tr("ск/мин", "jumps/min")))
-                }
-                if (hr != null) add(Tile(tr("Пулс", "Heart rate"), "$hr", tr("уд/мин", "bpm"), Color(0xFFFF4D6D)))
-                live.kcal?.let { add(Tile(tr("Калории", "Calories"), "$it", tr("ккал", "kcal"))) }
-                if (live.program != null) add(Tile(tr("Кръг", "Round"), "${live.currentPhase?.round?.coerceAtLeast(1) ?: 1}/${live.program.rounds}"))
-            }
-            ActivityType.BREATH -> {
-                if (hr != null) add(Tile(tr("Пулс", "Heart rate"), "$hr", tr("уд/мин", "bpm"), Color(0xFFFF4D6D)))
-            }
-            ActivityType.FREE -> {
-                if (hr != null) add(Tile(tr("Пулс", "Heart rate"), "$hr", tr("уд/мин", "bpm"), Color(0xFFFF4D6D)))
-                add(Tile(tr("Обиколки", "Laps"), "${live.laps.size}"))
-                add(Tile(tr("Последна", "Last"), live.laps.lastOrNull()?.let { Fmt.clock(it.durationMs) } ?: "–:––"))
-                live.kcal?.let { add(Tile(tr("Калории", "Calories"), "$it", tr("ккал", "kcal"))) }
+private fun StatsPanel(live: LiveWorkout) {
+    val c = LocalRitam.current
+    val all = tiles(live)
+    if (all.isEmpty()) return
+    val main = all.take(2)
+    val rest = all.drop(2).take(3)
+    val line = c.text.copy(alpha = 0.08f)
+    GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 6.dp, vertical = 12.dp), shape = RoundedCornerShape(28.dp)) {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            main.forEachIndexed { i, t ->
+                if (i > 0) Box(Modifier.width(1.dp).fillMaxHeight().padding(vertical = 4.dp).background(line))
+                Metric(t, big = true, Modifier.weight(1f))
             }
         }
-    }.take(4)
-    if (tiles.isEmpty()) return
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        tiles.chunked(2).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                row.forEach { t -> StatTile(t.label, t.value, Modifier.weight(1f), t.unit, t.color) }
-                if (row.size == 1) Spacer(Modifier.weight(1f))
+        if (rest.isNotEmpty()) {
+            Box(Modifier.padding(horizontal = 12.dp, vertical = 9.dp).fillMaxWidth().height(1.dp).background(line))
+            Row(Modifier.fillMaxWidth()) { rest.forEach { t -> Metric(t, big = false, Modifier.weight(1f)) } }
+        }
+    }
+}
+
+@Composable
+private fun Metric(t: Tile, big: Boolean, modifier: Modifier) {
+    val c = LocalRitam.current
+    Column(modifier.padding(start = 12.dp, end = if (big) 12.dp else 0.dp)) {
+        Text(t.label, style = MaterialTheme.typography.labelSmall, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row {
+            Text(
+                t.value,
+                style = if (big) NumberStyle.copy(fontSize = 44.sp, lineHeight = 46.sp) else NumberStyle.copy(fontSize = 27.sp, lineHeight = 30.sp),
+                color = if (t.color == Color.Unspecified) c.text else t.color,
+                maxLines = 1,
+                modifier = Modifier.alignByBaseline(),
+            )
+            if (t.unit != null) {
+                Text(t.unit, style = if (big) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelSmall, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp).alignByBaseline())
             }
         }
     }
@@ -519,43 +661,73 @@ private fun paceColor(zone: PaceZone?): Color = when (zone) {
     null -> Color.Unspecified
 }
 
+/** A wide main button that is easy to hit on the run, with the rarer ones at its sides. */
 @Composable
 private fun Controls(live: LiveWorkout, accent: Accent, actions: WorkoutActions, onDiscard: () -> Unit) {
     val c = LocalRitam.current
-    val side = 62.dp
-    val sideBg = Brush.linearGradient(listOf(c.text.copy(alpha = 0.1f), c.text.copy(alpha = 0.06f)))
-    val mainBg = Brush.linearGradient(listOf(accent.glow, accent.main, accent.deep))
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.Top) {
-        when (live.status) {
-            WorkoutStatus.COUNTDOWN -> {
-                Labeled(tr("Отказ", "Cancel")) { RoundButton(actions.discard, size = side, background = sideBg) { Icon(Icons.Rounded.Close, null, tint = c.text) } }
-                Labeled(tr("Старт", "Start")) { RoundButton(actions.skipCountdown, size = 88.dp, background = mainBg) { Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(44.dp)) } }
-                Spacer(Modifier.width(side))
-            }
-            WorkoutStatus.PAUSED -> {
-                Labeled(tr("Изтрий", "Delete")) { RoundButton(onDiscard, size = side, background = sideBg) { Icon(Icons.Rounded.DeleteOutline, null, tint = c.text) } }
-                Labeled(tr("Продължи", "Resume")) { RoundButton(actions.resume, size = 88.dp, background = mainBg) { Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(46.dp)) } }
-                Labeled(tr("Задръж за край", "Hold to finish")) { HoldButton(actions.finish, accent, size = side, background = sideBg) { Icon(Icons.Rounded.Stop, null, tint = c.text) } }
-            }
-            else -> {
-                if (live.phases.isEmpty()) {
-                    Labeled(tr("Обиколка", "Lap")) { RoundButton(actions.lap, size = side, background = sideBg) { Icon(Icons.Rounded.Flag, null, tint = c.text) } }
-                } else {
-                    Spacer(Modifier.width(side))
-                }
-                Labeled(tr("Пауза", "Pause")) { RoundButton(actions.pause, size = 88.dp, background = mainBg) { Icon(Icons.Rounded.Pause, null, tint = Color.White, modifier = Modifier.size(44.dp)) } }
-                Labeled(tr("Задръж за край", "Hold to finish")) { HoldButton(actions.finish, accent, size = side, background = sideBg) { Icon(Icons.Rounded.Stop, null, tint = c.text) } }
-            }
+    val sideBg = Brush.linearGradient(listOf(c.text.copy(alpha = 0.12f), c.text.copy(alpha = 0.08f)))
+    val counting = live.status == WorkoutStatus.COUNTDOWN
+    val paused = live.status == WorkoutStatus.PAUSED
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+        when {
+            counting -> Side(tr("Отказ", "Cancel")) { RoundButton(actions.discard, size = SIDE, background = sideBg, shape = SideShape) { Icon(Icons.Rounded.Close, tr("Отказ", "Cancel"), tint = c.text) } }
+            paused -> Side(tr("Изтрий", "Delete")) { RoundButton(onDiscard, size = SIDE, background = sideBg, shape = SideShape) { Icon(Icons.Rounded.DeleteOutline, tr("Изтрий", "Delete"), tint = c.text) } }
+            live.phases.isEmpty() -> Side(tr("Обиколка", "Lap")) { RoundButton(actions.lap, size = SIDE, background = sideBg, shape = SideShape) { Icon(Icons.Rounded.Flag, tr("Обиколка", "Lap"), tint = c.text) } }
         }
+        MainButton(
+            icon = if (counting || paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+            label = if (counting) tr("Старт", "Start") else if (paused) tr("Продължи", "Resume") else tr("Пауза", "Pause"),
+            accent = accent,
+            // Running it is a soft square; at rest it becomes round, like the play button it is.
+            round = counting || paused,
+            onClick = if (counting) actions.skipCountdown else if (paused) actions.resume else actions.pause,
+            modifier = Modifier.weight(1f),
+        )
+        if (!counting) Side(tr("Задръж за край", "Hold to finish")) { HoldButton(actions.finish, accent, size = SIDE, background = sideBg, shape = SideShape) { Icon(Icons.Rounded.Stop, tr("Край", "Finish"), tint = c.text) } }
+    }
+}
+
+private val SIDE = 72.dp
+private val SideShape = RoundedCornerShape(24.dp)
+
+@Composable
+private fun MainButton(icon: ImageVector, label: String, accent: Accent, round: Boolean, onClick: () -> Unit, modifier: Modifier) {
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val corner by animateDpAsState(if (pressed) 18.dp else if (round) 36.dp else 26.dp, spring(dampingRatio = 0.5f, stiffness = 500f), label = "mainCorner")
+    val scale by animateFloatAsState(if (pressed) 0.96f else 1f, spring(dampingRatio = 0.5f, stiffness = 500f), label = "mainScale")
+    Row(
+        modifier
+            .height(SIDE)
+            .graphicsLayer {
+                scaleX = scale; scaleY = scale
+                shape = RoundedCornerShape(corner)
+                clip = true
+            }
+            .background(Brush.linearGradient(listOf(accent.glow, accent.main, accent.deep)))
+            .clickable(interaction, indication = null) {
+                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                onClick()
+            }
+            .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AnimatedContent(icon, transitionSpec = { (scaleIn(spring(dampingRatio = 0.5f), initialScale = 0.4f) + fadeIn(tween(150))) togetherWith (scaleOut(tween(150), targetScale = 0.4f) + fadeOut(tween(150))) }, label = "mainIcon") {
+            Icon(it, null, tint = accent.on, modifier = Modifier.size(38.dp))
+        }
+        Spacer(Modifier.width(6.dp))
+        Text(label, style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp), color = accent.on, maxLines = 1, softWrap = false)
     }
 }
 
 @Composable
-private fun Labeled(label: String, content: @Composable () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(96.dp)) {
-        Box(Modifier.height(88.dp), contentAlignment = Alignment.Center) { content() }
-        Spacer(Modifier.height(4.dp))
-        Text(label, style = MaterialTheme.typography.labelSmall, color = LocalRitam.current.muted, maxLines = 1)
+private fun Side(label: String, content: @Composable () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(76.dp)) {
+        content()
+        Spacer(Modifier.height(5.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp, lineHeight = 14.sp), color = LocalRitam.current.muted, maxLines = 2, textAlign = TextAlign.Center)
     }
 }
 

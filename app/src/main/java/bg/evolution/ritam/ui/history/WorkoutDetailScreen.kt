@@ -83,6 +83,10 @@ import bg.evolution.ritam.sensors.RoutePoint
 import bg.evolution.ritam.ui.components.ActivityBadge
 import bg.evolution.ritam.ui.components.AuroraBackground
 import bg.evolution.ritam.ui.components.GlassCard
+import bg.evolution.ritam.ui.components.RouteCanvas
+import bg.evolution.ritam.ui.components.opensInto
+import bg.evolution.ritam.ui.components.rememberLivingClock
+import bg.evolution.ritam.ui.components.wakes
 import bg.evolution.ritam.ui.components.RoundButton
 import bg.evolution.ritam.ui.components.SectionTitle
 import bg.evolution.ritam.ui.components.StatTile
@@ -115,7 +119,8 @@ fun WorkoutDetailScreen(graph: AppGraph, id: Long, fresh: Boolean, onClose: () -
     val detail by produceState<WorkoutDetail?>(null, id) { value = graph.repository.detail(id) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    BackHandler(onBack = onClose)
+    // Opened from the journal, the app's root handles going back, with its preview.
+    BackHandler(enabled = fresh, onBack = onClose)
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
 
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(Gpx.MIME)) { uri ->
@@ -137,11 +142,10 @@ fun WorkoutDetailScreen(graph: AppGraph, id: Long, fresh: Boolean, onClose: () -
         if (granted.isNotEmpty()) scope.launch { graph.settings.setHealthConnect(true); sendToHealthConnect() }
     }
 
+    // The screen a journal card grows into.
+    Box(Modifier.fillMaxSize().then(if (fresh) Modifier else Modifier.opensInto("workout-$id", 28.dp)).background(LocalRitam.current.background)) {
     val d = detail
-    if (d == null) {
-        AuroraBackground(RunAccent, intensity = 0.5f)
-        return
-    }
+    if (d == null) return@Box
     val hasRoute = d.route.size >= 2
     val hcAvailable = remember { hc.availability() == HealthConnect.Availability.AVAILABLE }
     WorkoutDetailContent(
@@ -159,6 +163,7 @@ fun WorkoutDetailScreen(graph: AppGraph, id: Long, fresh: Boolean, onClose: () -
             healthConnect = if (hcAvailable) ({ scope.launch { if (hc.canWrite()) sendToHealthConnect() else askHc.launch(hc.permissions) } }) else null,
         ),
     )
+    }
 }
 
 @Composable
@@ -167,8 +172,9 @@ fun WorkoutDetailContent(d: WorkoutDetail, fresh: Boolean, onClose: () -> Unit, 
     val w = d.workout
     val accent = accentOf(w.activity)
     var confirmDelete by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxSize()) {
-        AuroraBackground(accent)
+    val light = rememberLivingClock()
+    Box(Modifier.fillMaxSize().wakes(light)) {
+        AuroraBackground(accent, clock = light)
         Column(
             Modifier
                 .fillMaxSize()
@@ -245,7 +251,7 @@ fun WorkoutDetailContent(d: WorkoutDetail, fresh: Boolean, onClose: () -> Unit, 
                     modifier = Modifier.fillMaxWidth().height(60.dp).clip(RoundedCornerShape(50)),
                     size = 60.dp,
                     background = Brush.horizontalGradient(listOf(accent.main, accent.deep)),
-                ) { Text(tr("Готово", "Done"), style = MaterialTheme.typography.titleMedium, color = Color.White) }
+                ) { Text(tr("Готово", "Done"), style = MaterialTheme.typography.titleMedium, color = accent.on) }
             }
         }
     }
@@ -377,58 +383,6 @@ private fun Tiles(d: WorkoutDetail) {
                 if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
-    }
-}
-
-/** The route, drawn as it was run (animated), from the green start dot to the end. */
-@Composable
-fun RouteCanvas(route: List<RoutePoint>, accent: Accent, modifier: Modifier = Modifier) {
-    val c = LocalRitam.current
-    val inspection = LocalInspectionMode.current
-    val progress = remember { Animatable(if (inspection) 1f else 0f) }
-    LaunchedEffect(route) { progress.animateTo(1f, tween(1800, easing = LinearEasing)) }
-    val projected = remember(route) {
-        val meanLat = route.map { it.lat }.average()
-        val k = cos(meanLat * PI / 180)
-        route.map { Triple(it.lon * k, -it.lat, it.segment) }
-    }
-    Canvas(modifier) {
-        val minX = projected.minOf { it.first }
-        val maxX = projected.maxOf { it.first }
-        val minY = projected.minOf { it.second }
-        val maxY = projected.maxOf { it.second }
-        val pad = 22.dp.toPx()
-        val spanX = (maxX - minX).coerceAtLeast(1e-9)
-        val spanY = (maxY - minY).coerceAtLeast(1e-9)
-        val scale = minOf((size.width - pad * 2) / spanX, (size.height - pad * 2) / spanY)
-        val ox = (size.width - spanX * scale) / 2
-        val oy = (size.height - spanY * scale) / 2
-        fun pt(i: Int) = Offset((ox + (projected[i].first - minX) * scale).toFloat(), (oy + (projected[i].second - minY) * scale).toFloat())
-
-        // Faint grid like a map.
-        val grid = c.text.copy(alpha = 0.05f)
-        val step = 28.dp.toPx()
-        var gx = 0f
-        while (gx < size.width) { drawLine(grid, Offset(gx, 0f), Offset(gx, size.height)); gx += step }
-        var gy = 0f
-        while (gy < size.height) { drawLine(grid, Offset(0f, gy), Offset(size.width, gy)); gy += step }
-
-        val n = projected.size
-        val shown = (n * progress.value).toInt().coerceIn(1, n)
-        val path = Path()
-        var seg = -1
-        for (i in 0 until shown) {
-            val p = pt(i)
-            if (projected[i].third != seg) { path.moveTo(p.x, p.y); seg = projected[i].third } else path.lineTo(p.x, p.y)
-        }
-        val brush = Brush.linearGradient(listOf(accent.deep, accent.main, accent.glow), pt(0), pt(n - 1))
-        drawPath(path, accent.main.copy(alpha = 0.18f), style = Stroke(14.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawPath(path, brush, style = Stroke(5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawCircle(Color(0xFF34D399), 7.dp.toPx(), pt(0))
-        drawCircle(Color.White, 3.dp.toPx(), pt(0))
-        val end = pt(shown - 1)
-        drawCircle(accent.main, 8.dp.toPx(), end)
-        drawCircle(Color.White, 3.5.dp.toPx(), end)
     }
 }
 

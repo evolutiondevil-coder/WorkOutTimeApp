@@ -79,6 +79,7 @@ object Fmt {
         val shortDayYear: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", locale)
         val time: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", locale)
         val month: DateTimeFormatter = DateTimeFormatter.ofPattern("LLLL yyyy", locale)
+        val monthShort: DateTimeFormatter = DateTimeFormatter.ofPattern("LLL", locale)
     }
 
     private val formats = Lang.entries.associateWith { Formats(it.locale) }
@@ -112,6 +113,9 @@ object Fmt {
 
     fun month(epochMs: Long, zone: ZoneId = ZoneId.systemDefault()): String =
         f.month.format(Instant.ofEpochMilli(epochMs).atZone(zone)).capitalizeFirst()
+
+    /** "дек", "Dec" over the calendar. */
+    fun monthShort(date: LocalDate): String = f.monthShort.format(date).trimEnd('.')
 
     /** Label of a "tell me every …" time choice. */
     fun timeStep(sec: Int): String = when {

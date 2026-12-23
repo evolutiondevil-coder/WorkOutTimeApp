@@ -34,8 +34,6 @@ import bg.evolution.ritam.core.Phrases
 import bg.evolution.ritam.core.breathTitle
 import bg.evolution.ritam.core.tr
 import bg.evolution.ritam.data.AppSettings
-import bg.evolution.ritam.ui.components.GlassCard
-import bg.evolution.ritam.ui.components.SectionTitle
 import bg.evolution.ritam.ui.components.Segmented
 import bg.evolution.ritam.ui.components.VoicePicker
 import bg.evolution.ritam.ui.theme.Accent
@@ -44,34 +42,20 @@ import bg.evolution.ritam.ui.workout.breathColor
 import bg.evolution.ritam.ui.workout.cyclesText
 import kotlinx.coroutines.launch
 
-/**
- * The home screen with breathing chosen: which exercise and its seconds and cycles, then how the
- * app tells you when to breathe (a voice, tones or nothing but the screen).
- */
+/** Which breathing exercise, and its seconds and cycles. */
 @Composable
-internal fun BreathSetup(s: AppSettings, accent: Accent, graph: AppGraph, exerciseModifier: Modifier = Modifier, cueModifier: Modifier = Modifier) {
+internal fun ExerciseSheet(s: AppSettings, accent: Accent, graph: AppGraph) {
     val scope = rememberCoroutineScope()
     val techniques = BreathTechnique.entries
-    SectionTitle(tr("Упражнение", "Exercise"))
-    Segmented(
-        techniques.map { it.title },
-        techniques.indexOf(s.breathTechnique),
-        { scope.launch { graph.settings.setBreathTechnique(techniques[it]) } },
-        accent,
-        exerciseModifier,
-    )
-    Spacer(Modifier.height(12.dp))
+    Segmented(techniques.map { it.title }, techniques.indexOf(s.breathTechnique), { scope.launch { graph.settings.setBreathTechnique(techniques[it]) } }, accent)
+    Spacer(Modifier.height(16.dp))
     BreathCard(s.breath) { scope.launch { graph.settings.setBreath(it) } }
-
-    Spacer(Modifier.height(20.dp))
-    SectionTitle(tr("Подсказки", "Cues"))
-    BreathCueCard(s, accent, graph, cueModifier)
 }
 
 @Composable
 private fun BreathCard(p: BreathPattern, save: (BreathPattern) -> Unit) {
     val c = LocalRitam.current
-    GlassCard(Modifier.fillMaxWidth().animateContentSize()) {
+    Column(Modifier.fillMaxWidth().animateContentSize()) {
         Text(breathHeading(p.technique), style = MaterialTheme.typography.titleMedium, color = c.text)
         Spacer(Modifier.height(4.dp))
         Text(breathAbout(p.technique), style = MaterialTheme.typography.bodyMedium, color = c.muted)
@@ -151,12 +135,13 @@ private fun PhaseStrip(p: BreathPattern) {
     }
 }
 
+/** How the app tells you when to breathe: a voice, tones or nothing but the screen. */
 @Composable
-private fun BreathCueCard(s: AppSettings, accent: Accent, graph: AppGraph, modifier: Modifier) {
+internal fun CueSheet(s: AppSettings, accent: Accent, graph: AppGraph) {
     val c = LocalRitam.current
     val scope = rememberCoroutineScope()
     val cues = BreathCue.entries
-    Column(modifier) {
+    Column {
         Segmented(
             cues.map { cueTitle(it) },
             cues.indexOf(s.breathCue),
@@ -164,7 +149,7 @@ private fun BreathCueCard(s: AppSettings, accent: Accent, graph: AppGraph, modif
             accent,
         )
         Spacer(Modifier.height(12.dp))
-        GlassCard(Modifier.fillMaxWidth().animateContentSize()) {
+        Column(Modifier.fillMaxWidth().animateContentSize()) {
             Text(cueAbout(s.breathCue, s.vibrate), style = MaterialTheme.typography.bodyMedium, color = c.muted)
             if (s.breathCue == BreathCue.VOICE) {
                 Spacer(Modifier.height(14.dp))

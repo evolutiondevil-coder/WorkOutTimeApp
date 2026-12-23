@@ -79,6 +79,8 @@ import bg.evolution.ritam.core.tr
 import bg.evolution.ritam.ui.brand.LogoPainter
 import bg.evolution.ritam.ui.brand.LogoState
 import bg.evolution.ritam.ui.components.AuroraBackground
+import bg.evolution.ritam.ui.components.rememberLivingClock
+import bg.evolution.ritam.ui.components.wakes
 import bg.evolution.ritam.ui.components.GlassCard
 import bg.evolution.ritam.ui.components.Segmented
 import bg.evolution.ritam.ui.components.VoicePicker
@@ -113,8 +115,9 @@ fun WelcomeScreen(graph: AppGraph, onDone: () -> Unit, startPage: Int = 0, start
     }
     BackHandler(pager.currentPage > 0) { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } }
 
-    Box(Modifier.fillMaxSize()) {
-        AuroraBackground(accent, intensity = 1.1f)
+    val light = rememberLivingClock(pager.currentPage)
+    Box(Modifier.fillMaxSize().wakes(light)) {
+        AuroraBackground(accent, intensity = 1.1f, clock = light)
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.weight(1f))
@@ -159,7 +162,7 @@ fun WelcomeScreen(graph: AppGraph, onDone: () -> Unit, startPage: Int = 0, start
                         Text(
                             if (l) tr("Да започваме", "Let’s go") else tr("Напред", "Next"),
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontSize = 16.sp),
-                            color = Color.White,
+                            color = accent.on,
                         )
                     }
                 }
@@ -168,7 +171,6 @@ fun WelcomeScreen(graph: AppGraph, onDone: () -> Unit, startPage: Int = 0, start
     }
 }
 
-/** Pages slide with a little depth: the one leaving shrinks and fades. */
 /**
  * The swipe between pages: the page being left shrinks a little and drifts more slowly than the
  * finger, while the next one comes in the same way. A page is seen only while it is moving:

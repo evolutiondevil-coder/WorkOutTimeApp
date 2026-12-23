@@ -4,23 +4,25 @@ import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -28,29 +30,36 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.BatteryAlert
-import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.GpsNotFixed
 import androidx.compose.material.icons.rounded.GpsOff
 import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.SelfImprovement
 import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -58,18 +67,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,160 +91,101 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
-import bg.evolution.ritam.core.DISTANCE_STEPS
+import bg.evolution.ritam.core.BreathCue
 import bg.evolution.ritam.core.Fmt
-import bg.evolution.ritam.core.PaceCoach
-import bg.evolution.ritam.core.IntervalProgram
-import bg.evolution.ritam.core.JUMP_STEPS
-import bg.evolution.ritam.core.PhaseKind
-import bg.evolution.ritam.core.TIME_STEPS
-import bg.evolution.ritam.ui.components.VoicePicker
-import bg.evolution.ritam.ui.onboarding.TourSpot
-import bg.evolution.ritam.ui.onboarding.tourSpot
-import androidx.compose.ui.platform.LocalDensity
+import bg.evolution.ritam.core.I18n
+import bg.evolution.ritam.core.tr
 import bg.evolution.ritam.data.AppSettings
-import bg.evolution.ritam.data.WorkoutRepository
+import bg.evolution.ritam.data.Stats
 import bg.evolution.ritam.sensors.GpsState
 import bg.evolution.ritam.sensors.HeartRateState
 import bg.evolution.ritam.ui.NavPillSpace
-import bg.evolution.ritam.ui.components.ActivityBadge
 import bg.evolution.ritam.ui.components.AuroraBackground
-import bg.evolution.ritam.ui.components.ChoiceRow
 import bg.evolution.ritam.ui.components.GlassCard
-import bg.evolution.ritam.ui.components.PulseRings
-import bg.evolution.ritam.ui.components.RoundButton
-import bg.evolution.ritam.ui.components.SectionTitle
-import bg.evolution.ritam.ui.components.Segmented
+import bg.evolution.ritam.ui.components.rememberLivingClock
+import bg.evolution.ritam.ui.components.wakes
+import bg.evolution.ritam.ui.onboarding.TourSpot
+import bg.evolution.ritam.ui.onboarding.tourSpot
 import bg.evolution.ritam.ui.theme.Accent
+import bg.evolution.ritam.ui.theme.FreeAccent
 import bg.evolution.ritam.ui.theme.LocalRitam
 import bg.evolution.ritam.ui.theme.NumberStyle
-import bg.evolution.ritam.ui.theme.RestAccent
 import bg.evolution.ritam.ui.theme.accentOf
+import bg.evolution.ritam.ui.workout.cyclesText
 import bg.evolution.ritam.update.UpdateState
 import bg.evolution.ritam.voice.VoiceState
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.time.LocalTime
-import bg.evolution.ritam.core.tr
 
+/** Below this height the screen scrolls instead of squeezing. */
+private val MIN_HEIGHT = 640.dp
+
+/**
+ * Everything on one screen: swipe to the activity, glance at how it is set up, press Start. The
+ * settings of a workout open from its tiles in a panel.
+ */
 @Composable
 fun HomeScreen(
     graph: AppGraph,
     onStart: (ActivityType) -> Unit,
-    onOpenWorkout: (Long) -> Unit,
     onUpdate: () -> Unit = { graph.updates.install() },
 ) {
     val s by graph.settings.flow.collectAsStateWithLifecycle()
-    val workouts by graph.repository.observeAll().collectAsStateWithLifecycle(emptyList())
-    val voice by graph.voice.state.collectAsStateWithLifecycle()
-    val gps by graph.gps.status.collectAsStateWithLifecycle()
-    val hr by graph.heartRate.state.collectAsStateWithLifecycle()
-    val update by graph.updates.state.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    val type = s.lastActivity
+    val journal by graph.repository.journal.collectAsStateWithLifecycle()
+    val types = ActivityType.entries
+    val pager = rememberPagerState(types.indexOf(s.lastActivity)) { types.size }
+    val type = types[pager.currentPage]
     val accent = accentOf(type)
-    val stats = remember(workouts) { WorkoutRepository.stats(workouts) }
-    val preview = LocalInspectionMode.current
+    val light = rememberLivingClock(type)
+    var sheet by rememberSaveable { mutableStateOf<HomeSheet?>(null) }
 
-    // Warm up the GPS while a GPS activity is selected, so it's ready when "Start" is pressed,
-    // and the voice, so the countdown is on time.
-    if (!preview) {
-        LaunchedEffect(Unit) {
-            kotlinx.coroutines.delay(1_500)
-            graph.voice.warmUp()
-        }
-        DisposableEffect(type.usesGps) {
-            val owner = Any()
-            if (type.usesGps && graph.gps.hasPermission()) graph.gps.start(owner)
-            onDispose { graph.gps.stop(owner) }
+    // The activity is remembered once the pages come to rest on it.
+    LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.drop(1).collect { graph.settings.setLastActivity(types[it]) } }
+    WarmUp(graph, s.lastActivity)
+
+    Box(Modifier.fillMaxSize().wakes(light)) {
+        AuroraBackground(accent, clock = light)
+        BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(), contentAlignment = Alignment.TopCenter) {
+            Column(
+                Modifier
+                    .verticalScroll(rememberScrollState())
+                    .widthIn(max = 560.dp)
+                    .height(maxOf(maxHeight, MIN_HEIGHT))
+                    .padding(top = 12.dp, bottom = NavPillSpace),
+            ) {
+                Header(journal?.stats, Modifier.padding(horizontal = 20.dp))
+                Notices(graph, s, accent, onUpdate, Modifier.padding(horizontal = 20.dp))
+                Hero(pager, journal?.best, light, Modifier.fillMaxWidth().weight(1f))
+                Sensors(graph, type, s, Modifier.align(Alignment.CenterHorizontally))
+                Spacer(Modifier.height(12.dp))
+                ActivityDock(pager, Modifier.padding(horizontal = 20.dp).tourSpot(TourSpot.ACTIVITIES))
+                Spacer(Modifier.height(10.dp))
+                Tiles(s, type, accent, Modifier.padding(horizontal = 20.dp)) { sheet = it }
+                Spacer(Modifier.height(12.dp))
+                StartButton(accent, summary(s, type), Modifier.padding(horizontal = 20.dp).tourSpot(TourSpot.START)) { onStart(type) }
+            }
         }
     }
+    HomeSheetHost(sheet, type, accent, graph) { sheet = null }
+}
 
-    Box(Modifier.fillMaxSize()) {
-        AuroraBackground(accent)
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .statusBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(top = 12.dp)
-                // Room under the last card for the start button, the navigation pill and the
-                // phone's own navigation bar, so everything can be scrolled clear of them.
-                .padding(bottom = NavPillSpace + StartButtonSpace)
-                .navigationBarsPadding(),
-        ) {
-            Header(stats.streakDays)
-            Spacer(Modifier.height(16.dp))
-            WeekStrip(stats.weekCount, stats.weekDistanceM, stats.weekActiveMs)
-
-            UpdateBanner(update, onInstall = onUpdate)
-            if (voice.status == VoiceState.Status.NO_LANGUAGE || voice.status == VoiceState.Status.NO_ENGINE) {
-                Spacer(Modifier.height(12.dp))
-                InfoCard(
-                    icon = Icons.Rounded.RecordVoiceOver,
-                    title = tr("Няма български глас", "No English voice"),
-                    text = tr(
-                        "Изтегли българския глас за „Говорни услуги на Google“, за да ти казва времето.",
-                        "Download an English voice for “Speech Services by Google” to hear your time.",
-                    ),
-                    action = tr("Изтегли", "Download"),
-                    accent = accent,
-                ) { runCatching { context.startActivity(graph.voice.installDataIntent()) } }
-            }
-            if (!preview && !s.batteryTipDismissed && !ignoringBattery(context)) {
-                Spacer(Modifier.height(12.dp))
-                InfoCard(
-                    icon = Icons.Rounded.BatteryAlert,
-                    title = tr("За точни съобщения при заключен екран", "For announcements on time with the screen locked"),
-                    text = tr("Разреши на „Ритъм“ да работи без ограничение на батерията.", "Let Ritam run without battery restrictions."),
-                    action = tr("Разреши", "Allow"),
-                    accent = accent,
-                    onDismiss = { scope.launch { graph.settings.dismissBatteryTip() } },
-                ) {
-                    runCatching {
-                        context.startActivity(
-                            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}")),
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(22.dp))
-            SectionTitle(tr("Избери тренировка", "Choose a workout"))
-            ActivityGrid(type, Modifier.tourSpot(TourSpot.ACTIVITIES)) { scope.launch { graph.settings.setLastActivity(it) } }
-
-            Spacer(Modifier.height(20.dp))
-            val roomBelow = with(LocalDensity.current) { (NavPillSpace + StartButtonSpace).toPx() }
-            if (type == ActivityType.BREATH) {
-                BreathSetup(s, accent, graph, Modifier.tourSpot(TourSpot.MODE), Modifier.tourSpot(TourSpot.VOICE, roomBelowPx = roomBelow))
-            } else {
-                SectionTitle(tr("Режим", "Mode"))
-                val intervals = s.intervalsOn[type] == true
-                Segmented(listOf(tr("Свободно", "Free"), tr("Интервали", "Intervals")), if (intervals) 1 else 0, { scope.launch { graph.settings.setIntervalsOn(type, it == 1) } }, accent, Modifier.tourSpot(TourSpot.MODE))
-                AnimatedVisibility(intervals, enter = expandVertically(tween(350)) + fadeIn(), exit = shrinkVertically(tween(300)) + fadeOut()) {
-                    Column {
-                        Spacer(Modifier.height(12.dp))
-                        ProgramCard(s, type, accent, graph)
-                    }
-                }
-
-                Spacer(Modifier.height(20.dp))
-                SectionTitle(tr("Гласът ти казва", "The voice tells you"))
-                VoiceCard(s, type, accent, graph, pickerModifier = Modifier.tourSpot(TourSpot.VOICE, roomBelowPx = roomBelow))
-            }
-
-            if (type.usesGps || s.hrAddress != null) {
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (type.usesGps) GpsPill(gps.state, gps.accuracyM) {
-                        if (gps.state == GpsState.DISABLED) runCatching { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
-                    }
-                    if (s.hrAddress != null) HrPill(s.hrName ?: tr("Пулсомер", "Heart rate sensor"), hr)
-                }
-            }
-        }
-        StartButton(accent, Modifier.align(Alignment.BottomCenter)) { onStart(type) }
+/**
+ * Warms up the GPS while an activity that needs it is chosen, so it is ready when "Start" is
+ * pressed, and the voice, so the countdown is on time.
+ */
+@Composable
+private fun WarmUp(graph: AppGraph, type: ActivityType) {
+    if (LocalInspectionMode.current) return
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(1_500)
+        graph.voice.warmUp()
+    }
+    DisposableEffect(type.usesGps) {
+        val owner = Any()
+        if (type.usesGps && graph.gps.hasPermission()) graph.gps.start(owner)
+        onDispose { graph.gps.stop(owner) }
     }
 }
 
@@ -248,261 +202,258 @@ private fun greeting(): String {
 }
 
 @Composable
-private fun Header(streak: Int) {
+private fun Header(stats: Stats?, modifier: Modifier) {
     val c = LocalRitam.current
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(greeting(), style = MaterialTheme.typography.titleMedium, color = c.muted)
-            Text(tr("Готов ли си?", "Ready to go?"), style = MaterialTheme.typography.headlineLarge, color = c.text)
+            Text(greeting(), style = MaterialTheme.typography.titleLarge.copy(fontSize = 25.sp), color = c.text)
+            Text(weekLine(stats), style = MaterialTheme.typography.bodyMedium, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        Spacer(Modifier.width(12.dp))
+        WeekDots(stats)
+    }
+}
+
+private fun weekLine(stats: Stats?): String {
+    if (stats == null) return " "
+    if (stats.weekCount == 0) return tr("Готов ли си?", "Ready to go?")
+    val n = stats.weekCount
+    val count = if (n == 1) tr("1 тренировка", "1 workout") else tr("$n тренировки", "$n workouts")
+    val amount = if (stats.weekDistanceM >= 100) Fmt.km(stats.weekDistanceM, 1) + " " + Fmt.unitKm else Fmt.durationShort(stats.weekActiveMs)
+    return "$count · $amount"
+}
+
+/** The days of this week, lit when there was a workout, and the days in a row. */
+@Composable
+private fun WeekDots(stats: Stats?) {
+    val c = LocalRitam.current
+    val fire = Color(0xFFFF8A2A)
+    val streak = stats?.streakDays ?: 0
+    val today = remember { LocalDate.now().dayOfWeek.value - 1 }
+    Column(horizontalAlignment = Alignment.End) {
         if (streak > 0) {
-            Row(
-                Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(Color(0xFFFF7A1A).copy(alpha = 0.16f))
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Rounded.LocalFireDepartment, null, tint = Color(0xFFFF8A2A), modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("$streak", style = NumberStyle.copy(fontSize = 22.sp), color = Color(0xFFFF8A2A))
-                Text(if (streak == 1) tr(" ден", " day") else tr(" дни", " days"), style = MaterialTheme.typography.labelMedium, color = Color(0xFFFF8A2A))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.LocalFireDepartment, null, tint = fire, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(2.dp))
+                Text(if (streak == 1) tr("1 ден", "1 day") else tr("$streak дни", "$streak days"), style = MaterialTheme.typography.labelLarge, color = fire)
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            repeat(7) { d ->
+                val on = (stats?.weekDays?.getOrNull(d)) == true
+                val color by animateColorAsState(if (on) fire else c.text.copy(alpha = 0.13f), tween(500, d * 60), label = "weekDot")
+                Box(Modifier.size(9.dp).then(if (d == today) Modifier.border(1.5.dp, if (on) fire else c.muted, CircleShape) else Modifier).padding(if (d == today && !on) 1.5.dp else 0.dp).clip(CircleShape).background(color))
             }
         }
     }
 }
 
+/** What the app needs from you, one thing at a time, the most important first. */
 @Composable
-private fun WeekStrip(count: Int, distanceM: Double, activeMs: Long) {
-    val c = LocalRitam.current
-    GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)) {
-        Text(tr("Тази седмица", "This week"), style = MaterialTheme.typography.labelMedium, color = c.muted)
-        Spacer(Modifier.height(6.dp))
-        Row(verticalAlignment = Alignment.Bottom) {
-            WeekNumber("$count", if (count == 1) tr("тренировка", "workout") else tr("тренировки", "workouts"), Modifier.weight(1f))
-            WeekNumber(Fmt.km(distanceM, 1), tr("км", "km"), Modifier.weight(1f))
-            WeekNumber(Fmt.clock(activeMs).let { if (activeMs >= 3_600_000) it.substringBeforeLast(':') else it }, if (activeMs >= 3_600_000) tr("ч:мин", "h:min") else tr("мин:сек", "min:sec"), Modifier.weight(1f))
-        }
-    }
-}
-
-@Composable
-private fun WeekNumber(value: String, unit: String, modifier: Modifier) {
-    val c = LocalRitam.current
-    Column(modifier) {
-        Text(value, style = NumberStyle.copy(fontSize = 30.sp, lineHeight = 32.sp), color = c.text, maxLines = 1)
-        Text(unit, style = MaterialTheme.typography.labelSmall, color = c.muted, maxLines = 1)
-    }
-}
-
-@Composable
-private fun ActivityGrid(selected: ActivityType, modifier: Modifier = Modifier, onSelect: (ActivityType) -> Unit) {
-    val types = ActivityType.entries
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        types.chunked(2).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                row.forEach { t -> ActivityCard(t, t == selected, Modifier.weight(1f)) { onSelect(t) } }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ActivityCard(type: ActivityType, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val c = LocalRitam.current
-    val accent = accentOf(type)
-    val scale by animateFloatAsState(if (selected) 1f else 0.97f, spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow), label = "cardScale")
-    val border by animateColorAsState(if (selected) accent.main else c.cardBorder, tween(300), label = "cardBorder")
-    val glow by animateFloatAsState(if (selected) 1f else 0f, tween(400), label = "cardGlow")
-    val shape = RoundedCornerShape(24.dp)
-    Box(
-        modifier
-            .scale(scale)
-            .height(122.dp)
-            .clip(shape)
-            .background(c.card.copy(alpha = if (c.dark) 0.8f else 0.94f))
-            .background(Brush.linearGradient(listOf(accent.main.copy(alpha = 0.22f * glow), accent.deep.copy(alpha = 0.06f * glow))))
-            .border(if (selected) 1.6.dp else 1.dp, border, shape)
-            .clickable(onClick = onClick)
-            .padding(14.dp),
-    ) {
-        Column {
-            ActivityBadge(type, accent, size = 42.dp)
-            Spacer(Modifier.weight(1f))
-            Text(type.title, style = MaterialTheme.typography.titleMedium, color = c.text, maxLines = 1)
-            Text(type.subtitle, style = MaterialTheme.typography.bodySmall, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        AnimatedVisibility(selected, Modifier.align(Alignment.TopEnd), enter = fadeIn() + androidx.compose.animation.scaleIn(), exit = fadeOut() + androidx.compose.animation.scaleOut()) {
-            Icon(Icons.Rounded.CheckCircle, null, tint = accent.main, modifier = Modifier.size(22.dp))
-        }
-    }
-}
-
-@Composable
-private fun ProgramCard(s: AppSettings, type: ActivityType, accent: Accent, graph: AppGraph) {
-    val c = LocalRitam.current
+private fun Notices(graph: AppGraph, s: AppSettings, accent: Accent, onUpdate: () -> Unit, modifier: Modifier) {
+    val update by graph.updates.state.collectAsStateWithLifecycle()
+    val voice by graph.voice.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val program = s.programFor(type) ?: s.custom
-    val options = IntervalProgram.PRESETS + s.custom
-    GlassCard(Modifier.fillMaxWidth().animateContentSize()) {
-        ChoiceRow(
-            options = options,
-            selected = options.firstOrNull { it.id == program.id } ?: s.custom,
-            label = { it.name },
-            onSelect = { scope.launch { graph.settings.setProgram(type, it.id) } },
-            accent = accent,
+    val preview = LocalInspectionMode.current
+    val u = update
+    val noVoice = voice.status == VoiceState.Status.NO_LANGUAGE || voice.status == VoiceState.Status.NO_ENGINE
+    when {
+        u is UpdateState.ReadyToInstall -> Notice(
+            Icons.Rounded.SystemUpdate, tr("Версия ${u.release.version} е готова", "Version ${u.release.version} is ready"),
+            tr("Изтеглена е. Остава само да я инсталираш.", "It’s downloaded. All that’s left is to install it."),
+            tr("Инсталирай", "Install"), FreeAccent, modifier, onAction = onUpdate,
         )
-        Spacer(Modifier.height(14.dp))
-        Text(programSummary(program, type), style = MaterialTheme.typography.bodyMedium, color = c.text)
-        Spacer(Modifier.height(10.dp))
-        Timeline(program, accent)
-        if (program.id == IntervalProgram.CUSTOM_ID) {
-            Spacer(Modifier.height(8.dp))
-            val p = s.custom
-            fun save(np: IntervalProgram) = scope.launch { graph.settings.setCustom(np) }
-            Stepper(type.workLabel, Fmt.timeStep(p.workSec).let { if (p.workSec < 60) it else Fmt.clock(p.workSec * 1000L) }, { save(p.copy(workSec = stepDown(p.workSec, 5))) }, { save(p.copy(workSec = stepUp(p.workSec))) })
-            Stepper(type.restLabel, Fmt.clock(p.restSec * 1000L), { save(p.copy(restSec = stepDown(p.restSec, 0))) }, { save(p.copy(restSec = stepUp(p.restSec))) })
-            Stepper(tr("Кръгове", "Rounds"), "${p.rounds}", { save(p.copy(rounds = (p.rounds - 1).coerceAtLeast(1))) }, { save(p.copy(rounds = (p.rounds + 1).coerceAtMost(99))) })
-            Stepper(tr("Загрявка", "Warm-up"), if (p.warmupSec == 0) tr("без", "none") else Fmt.clock(p.warmupSec * 1000L), { save(p.copy(warmupSec = (p.warmupSec - 30).coerceAtLeast(0))) }, { save(p.copy(warmupSec = (p.warmupSec + 30).coerceAtMost(1800))) })
-            Stepper(tr("Разпускане", "Cool-down"), if (p.cooldownSec == 0) tr("без", "none") else Fmt.clock(p.cooldownSec * 1000L), { save(p.copy(cooldownSec = (p.cooldownSec - 30).coerceAtLeast(0))) }, { save(p.copy(cooldownSec = (p.cooldownSec + 30).coerceAtMost(1800))) })
-        }
-    }
-}
-
-private fun stepUp(sec: Int) = (sec + if (sec < 60) 5 else 15).coerceAtMost(3600)
-private fun stepDown(sec: Int, min: Int) = (sec - if (sec <= 60) 5 else 15).coerceAtLeast(min)
-
-fun programSummary(p: IntervalProgram, type: ActivityType): String = buildString {
-    append(p.rounds).append(" × ").append(Fmt.timeStep(p.workSec)).append(' ').append(type.workLabel.lowercase())
-    if (p.restSec > 0 && p.rounds > 1) append(" / ").append(Fmt.timeStep(p.restSec)).append(' ').append(type.restLabel.lowercase())
-    if (p.warmupSec > 0) append(tr(" · загрявка ", " · warm-up ")).append(Fmt.timeStep(p.warmupSec))
-    if (p.cooldownSec > 0) append(tr(" · разпускане ", " · cool-down ")).append(Fmt.timeStep(p.cooldownSec))
-    append(tr(" · общо ", " · total ")).append(Fmt.durationShort(p.totalSec * 1000L))
-}
-
-/** The program drawn as coloured blocks: work in the activity colour, rest in blue. */
-@Composable
-private fun Timeline(p: IntervalProgram, accent: Accent) {
-    val c = LocalRitam.current
-    val phases = remember(p) { p.phases() }
-    val total = phases.sumOf { it.durationMs }.coerceAtLeast(1)
-    Canvas(Modifier.fillMaxWidth().height(14.dp)) {
-        val gap = 2.dp.toPx()
-        var x = 0f
-        phases.forEach { ph ->
-            val w = size.width * ph.durationMs / total
-            val color = when (ph.kind) {
-                PhaseKind.WORK -> accent.main
-                PhaseKind.REST -> RestAccent.main
-                else -> c.faint
+        u is UpdateState.Downloading -> Notice(
+            Icons.Rounded.SystemUpdate, tr("Нова версия ${u.release.version}", "New version ${u.release.version}"),
+            tr("Изтегля се… ${(u.progress * 100).toInt()}%", "Downloading… ${(u.progress * 100).toInt()}%"), null, FreeAccent, modifier,
+        )
+        noVoice -> Notice(
+            Icons.Rounded.RecordVoiceOver, tr("Няма български глас", "No English voice"),
+            tr("Изтегли го за „Говорни услуги на Google“.", "Download it for “Speech Services by Google”."),
+            tr("Изтегли", "Download"), accent, modifier,
+        ) { runCatching { context.startActivity(graph.voice.installDataIntent()) } }
+        !preview && !s.batteryTipDismissed && !remember { ignoringBattery(context) } -> Notice(
+            Icons.Rounded.BatteryAlert, tr("За точен глас при заключен екран", "For a voice on time with the screen locked"),
+            tr("Разреши работа без ограничение на батерията.", "Allow Ritam to run without battery limits."),
+            tr("Разреши", "Allow"), accent, modifier, onDismiss = { scope.launch { graph.settings.dismissBatteryTip() } },
+        ) {
+            runCatching {
+                context.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}")))
             }
-            drawRoundRect(color, Offset(x, 0f), Size((w - gap).coerceAtLeast(1f), size.height), CornerRadius(4.dp.toPx()))
-            x += w
         }
     }
 }
 
 @Composable
-internal fun Stepper(label: String, value: String, onMinus: () -> Unit, onPlus: () -> Unit) {
+private fun Notice(
+    icon: ImageVector, title: String, text: String, action: String?, accent: Accent, modifier: Modifier,
+    onDismiss: (() -> Unit)? = null, onAction: () -> Unit = {},
+) {
     val c = LocalRitam.current
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.bodyLarge, color = c.text, modifier = Modifier.weight(1f))
-        StepButton(Icons.Rounded.Remove, onMinus)
-        Text(value, style = NumberStyle.copy(fontSize = 24.sp), color = c.text, modifier = Modifier.width(76.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        StepButton(Icons.Rounded.Add, onPlus)
+    GlassCard(modifier.padding(top = 12.dp).fillMaxWidth(), padding = PaddingValues(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp), shape = RoundedCornerShape(22.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = accent.main, modifier = Modifier.size(24.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, color = c.text)
+                Text(text, style = MaterialTheme.typography.bodySmall, color = c.muted)
+            }
+            if (action != null) {
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    action, style = MaterialTheme.typography.labelLarge, color = accent.on, maxLines = 1,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(Brush.horizontalGradient(listOf(accent.main, accent.deep))).clickable(onClick = onAction).padding(horizontal = 14.dp, vertical = 9.dp),
+                )
+            }
+            if (onDismiss != null) {
+                Icon(Icons.Rounded.Close, tr("Скрий", "Hide"), tint = c.muted, modifier = Modifier.padding(start = 4.dp).size(32.dp).clip(CircleShape).clickable(onClick = onDismiss).padding(6.dp))
+            }
+        }
     }
 }
 
+/** GPS and heart-rate state; on its own, because the signal changes every second. */
 @Composable
-internal fun StepButton(icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
-    val c = LocalRitam.current
-    Box(
-        Modifier.size(38.dp).clip(CircleShape).background(c.text.copy(alpha = 0.08f)).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { Icon(icon, null, tint = c.text, modifier = Modifier.size(20.dp)) }
-}
-
-@Composable
-private fun VoiceCard(s: AppSettings, type: ActivityType, accent: Accent, graph: AppGraph, modifier: Modifier = Modifier, pickerModifier: Modifier = Modifier) {
-    val c = LocalRitam.current
-    val scope = rememberCoroutineScope()
-    val a = s.announceFor(type)
-    GlassCard(modifier.fillMaxWidth()) {
-        Text(tr("Време — на всеки", "Time — every"), style = MaterialTheme.typography.labelLarge, color = c.muted)
-        Spacer(Modifier.height(8.dp))
-        ChoiceRow(TIME_STEPS, a.timeEverySec, Fmt::timeStep, { scope.launch { graph.settings.setAnnounce(type, a.copy(timeEverySec = it)) } }, accent)
+private fun Sensors(graph: AppGraph, type: ActivityType, s: AppSettings, modifier: Modifier) {
+    val context = LocalContext.current
+    // The same height with and without them, so the shape above doesn't jump between activities.
+    Row(modifier.heightIn(min = 32.dp).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (type.usesGps) {
-            Spacer(Modifier.height(14.dp))
-            Text(tr("Разстояние — на всеки", "Distance — every"), style = MaterialTheme.typography.labelLarge, color = c.muted)
-            Spacer(Modifier.height(8.dp))
-            ChoiceRow(DISTANCE_STEPS, a.distanceEveryM, Fmt::distanceStep, { scope.launch { graph.settings.setAnnounce(type, a.copy(distanceEveryM = it)) } }, accent)
-            if (s.intervalsOn[type] != true) {
-                Spacer(Modifier.height(14.dp))
-                PaceTarget(a.targetPaceSec, s.paceToleranceSec, type) { v -> scope.launch { graph.settings.setAnnounce(type, a.copy(targetPaceSec = v)) } }
+            val gps by graph.gps.status.collectAsStateWithLifecycle()
+            GpsPill(gps.state, gps.accuracyM) {
+                if (gps.state == GpsState.DISABLED) runCatching { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
             }
         }
-        if (type.countsJumps) {
-            Spacer(Modifier.height(14.dp))
-            Text(tr("Скокове — на всеки", "Jumps — every"), style = MaterialTheme.typography.labelLarge, color = c.muted)
-            Spacer(Modifier.height(8.dp))
-            ChoiceRow(JUMP_STEPS, a.jumpsEvery, Fmt::jumpStep, { scope.launch { graph.settings.setAnnounce(type, a.copy(jumpsEvery = it)) } }, accent)
+        if (s.hrAddress != null) {
+            val hr by graph.heartRate.state.collectAsStateWithLifecycle()
+            HrPill(s.hrName ?: tr("Пулсомер", "Heart rate sensor"), hr)
         }
-        Spacer(Modifier.height(16.dp))
-        Column(pickerModifier) {
-            Text(tr("Кой говори", "Who speaks"), style = MaterialTheme.typography.labelLarge, color = c.muted)
-            Spacer(Modifier.height(8.dp))
-            val speaking by graph.voice.state.collectAsStateWithLifecycle()
-            val dimitarState by graph.dimitar.state.collectAsStateWithLifecycle()
-            VoicePicker(
-                selected = s.voice,
-                speaking = speaking.speakingVoice,
-                onPick = { v ->
-                    scope.launch { graph.settings.setVoice(v) }
-                    graph.voice.preview(samplePhrase(type, a.timeEverySec, a.distanceEveryM), v)
-                },
-                dimitar = dimitarState,
-                onDownloadDimitar = { graph.downloadDimitar() },
+    }
+}
+
+/** How the workout is set up, at a glance; a tap opens the panel to change it. */
+@Composable
+private fun Tiles(s: AppSettings, type: ActivityType, accent: Accent, modifier: Modifier, onOpen: (HomeSheet) -> Unit) {
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (type == ActivityType.BREATH) {
+            Tile(Icons.Rounded.SelfImprovement, tr("Упражнение", "Exercise"), s.breath.counts, accent, Modifier.weight(1f).tourSpot(TourSpot.MODE)) { onOpen(HomeSheet.EXERCISE) }
+            val cue = when (s.breathCue) {
+                BreathCue.VOICE -> if (s.voiceEnabled) voiceName(s) else tr("Тонове", "Tones")
+                BreathCue.TONES -> tr("Тонове", "Tones")
+                BreathCue.SILENT -> tr("Тихо", "Silent")
+            }
+            Tile(Icons.Rounded.NotificationsActive, tr("Подсказки", "Cues"), cue, accent, Modifier.weight(1f).tourSpot(TourSpot.VOICE)) { onOpen(HomeSheet.CUES) }
+        } else {
+            val program = s.programFor(type)
+            Tile(
+                if (program == null) Icons.Rounded.Timer else Icons.Rounded.Repeat,
+                tr("Режим", "Mode"),
+                program?.let { "${it.rounds} × ${Fmt.timeStep(it.workSec)}" } ?: tr("Свободно", "Free"),
+                accent, Modifier.weight(1f).tourSpot(TourSpot.MODE),
+            ) { onOpen(HomeSheet.MODE) }
+            Tile(Icons.Rounded.Campaign, tr("Казва", "Says"), tells(s, type), accent, Modifier.weight(1f)) { onOpen(HomeSheet.TELLS) }
+            Tile(
+                if (s.voiceEnabled) Icons.Rounded.RecordVoiceOver else Icons.AutoMirrored.Rounded.VolumeOff,
+                tr("Глас", "Voice"), if (s.voiceEnabled) voiceName(s) else tr("Изключен", "Off"),
+                accent, Modifier.weight(1f).tourSpot(TourSpot.VOICE),
+            ) { onOpen(HomeSheet.VOICE) }
+        }
+    }
+}
+
+private fun voiceName(s: AppSettings): String = s.voice.inLang(I18n.lang).title
+
+/** "на 1 мин · 1 км", how often the voice speaks up. */
+private fun tells(s: AppSettings, type: ActivityType): String {
+    val a = s.announceFor(type)
+    val parts = buildList {
+        if (a.timeEverySec > 0) add(Fmt.timeStep(a.timeEverySec))
+        if (type.usesGps && a.distanceEveryM > 0) add(Fmt.distanceStep(a.distanceEveryM))
+        if (type.countsJumps && a.jumpsEvery > 0) add(tr("${a.jumpsEvery} ск.", "${a.jumpsEvery} jumps"))
+    }
+    return if (parts.isEmpty()) tr("Нищо", "Nothing") else tr("на ", "every ") + parts.joinToString(" · ")
+}
+
+/** The line under "Старт": the goal or the length of what is about to begin. */
+private fun summary(s: AppSettings, type: ActivityType): String? {
+    if (type == ActivityType.BREATH) return cyclesText(s.breath.cycles) + " · " + Fmt.countdown(s.breath.totalSec * 1000L)
+    val p = s.programFor(type)
+    if (p != null) return tr("${p.name} · общо ${Fmt.durationShort(p.totalSec * 1000L)}", "${p.name} · ${Fmt.durationShort(p.totalSec * 1000L)} in all")
+    val pace = s.announceFor(type).targetPaceSec
+    return if (type.usesGps && pace > 0) tr("цел ${Fmt.clock(pace * 1000L)} мин/км", "target ${Fmt.clock(pace * 1000L)} min/km") else null
+}
+
+@Composable
+private fun Tile(icon: ImageVector, label: String, value: String, accent: Accent, modifier: Modifier, onClick: () -> Unit) {
+    val c = LocalRitam.current
+    val haptic = LocalHapticFeedback.current
+    val tint by animateColorAsState(accent.main, tween(400), label = "tileTint")
+    GlassCard(
+        modifier, onClick = { haptic.performHapticFeedback(HapticFeedbackType.SegmentTick); onClick() },
+        padding = PaddingValues(horizontal = 13.dp, vertical = 11.dp), shape = RoundedCornerShape(22.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(5.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.height(4.dp))
+        AnimatedContent(
+            value,
+            transitionSpec = { fadeIn(tween(220, 60)) togetherWith fadeOut(tween(120)) using SizeTransform(clip = false) },
+            label = "tileValue",
+        ) {
+            // Long values get smaller letters rather than being cut off.
+            Text(
+                it, style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, letterSpacing = 0.sp), color = c.text, maxLines = 1, softWrap = false,
+                autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 16.sp, stepSize = 0.5.sp), overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.height(22.dp),
             )
         }
-        if (!s.voiceEnabled) {
-            Spacer(Modifier.height(8.dp))
-            Text(tr("Гласът е изключен в Настройки.", "The voice is turned off in Settings."), style = MaterialTheme.typography.bodySmall, color = c.muted)
-        }
     }
 }
 
-/** "Цел темпо": the voice says "по-бързо" / "по-бавно" when the pace drifts from it. */
+/** The way into the workout: as wide as the screen, right under the thumb. */
 @Composable
-private fun PaceTarget(target: Int, tolerance: Int, type: ActivityType, onChange: (Int) -> Unit) {
-    val c = LocalRitam.current
-    val on = target > 0
-    Text(tr("Цел темпо", "Target pace"), style = MaterialTheme.typography.labelLarge, color = c.muted)
-    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            if (on) tr("„По-бързо“ или „по-бавно“ при ±$tolerance с", "“Speed up” or “slow down” beyond ±$tolerance s") else tr("Без цел", "No target"),
-            style = MaterialTheme.typography.bodySmall, color = c.muted, modifier = Modifier.weight(1f),
-        )
-        StepButton(Icons.Rounded.Remove) { onChange(if (on) PaceCoach.stepDown(target) else PaceCoach.defaultTarget(type)) }
-        Text(
-            if (on) Fmt.clock(target * 1000L) else "–:––",
-            style = NumberStyle.copy(fontSize = 24.sp), color = if (on) c.text else c.muted,
-            modifier = Modifier.width(76.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        )
-        StepButton(Icons.Rounded.Add) { onChange(if (on) PaceCoach.stepUp(target) else PaceCoach.defaultTarget(type)) }
-        if (on) {
-            Spacer(Modifier.width(6.dp))
-            StepButton(Icons.Rounded.Close) { onChange(0) }
+private fun StartButton(accent: Accent, note: String?, modifier: Modifier, onClick: () -> Unit) {
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val corner by animateDpAsState(if (pressed) 22.dp else 36.dp, spring(dampingRatio = 0.5f, stiffness = 500f), label = "startCorner")
+    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, spring(dampingRatio = 0.5f, stiffness = 500f), label = "startScale")
+    val glow by animateColorAsState(accent.glow, tween(450), label = "startGlow")
+    val main by animateColorAsState(accent.main, tween(450), label = "startMain")
+    val deep by animateColorAsState(accent.deep, tween(450), label = "startDeep")
+    val ink by animateColorAsState(accent.on, tween(450), label = "startInk")
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(72.dp)
+            .graphicsLayer {
+                scaleX = scale; scaleY = scale
+                shape = RoundedCornerShape(corner)
+                clip = true
+            }
+            .background(Brush.linearGradient(listOf(glow, main, deep)))
+            .clickable(interaction, indication = null) {
+                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                onClick()
+            }
+            .padding(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.PlayArrow, null, tint = ink, modifier = Modifier.size(38.dp))
+        Spacer(Modifier.width(8.dp))
+        Column {
+            Text(tr("Старт", "Start"), style = MaterialTheme.typography.titleLarge.copy(fontSize = 24.sp, lineHeight = 26.sp, fontWeight = FontWeight.ExtraBold), color = ink, maxLines = 1)
+            AnimatedVisibility(note != null) {
+                Text(note.orEmpty(), style = MaterialTheme.typography.labelMedium, color = ink.copy(alpha = 0.86f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
-}
-
-private fun samplePhrase(type: ActivityType, timeSec: Int, distM: Int): String = when {
-    type.usesGps && distM > 0 -> bg.evolution.ritam.core.Phrases.distanceMark(
-        distM * 2, distM, distM * 2 * 330L, distM * 330L,
-        bg.evolution.ritam.core.SpeechStats(distM * 2 * 330L),
-        bg.evolution.ritam.core.SpeechContent(pace = false, heartRate = false),
-    )
-    else -> bg.evolution.ritam.core.Phrases.elapsed(((if (timeSec > 0) timeSec else 60) * 3) * 1000L)
 }
 
 @Composable
@@ -528,7 +479,7 @@ private fun HrPill(name: String, hr: HeartRateState) {
 }
 
 @Composable
-private fun Pill(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, color: Color, onClick: () -> Unit) {
+private fun Pill(icon: ImageVector, text: String, color: Color, onClick: () -> Unit) {
     Row(
         Modifier
             .clip(RoundedCornerShape(50))
@@ -540,83 +491,5 @@ private fun Pill(icon: androidx.compose.ui.graphics.vector.ImageVector, text: St
         Icon(icon, null, tint = color, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(6.dp))
         Text(text, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1)
-    }
-}
-
-@Composable
-private fun InfoCard(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    text: String,
-    action: String,
-    accent: Accent,
-    onDismiss: (() -> Unit)? = null,
-    onAction: () -> Unit,
-) {
-    val c = LocalRitam.current
-    GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(16.dp)) {
-        Row(verticalAlignment = Alignment.Top) {
-            Icon(icon, null, tint = accent.main, modifier = Modifier.size(26.dp))
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, color = c.text)
-                Spacer(Modifier.height(2.dp))
-                Text(text, style = MaterialTheme.typography.bodySmall, color = c.muted)
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    action,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Color.White,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(Brush.horizontalGradient(listOf(accent.main, accent.deep)))
-                        .clickable(onClick = onAction)
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
-            if (onDismiss != null) {
-                Icon(Icons.Rounded.Close, tr("Скрий", "Hide"), tint = c.faint, modifier = Modifier.size(22.dp).clip(CircleShape).clickable(onClick = onDismiss))
-            }
-        }
-    }
-}
-
-@Composable
-private fun UpdateBanner(state: UpdateState, onInstall: () -> Unit) {
-    val ready = state as? UpdateState.ReadyToInstall
-    val downloading = state as? UpdateState.Downloading
-    AnimatedVisibility(ready != null || downloading != null) {
-        Column {
-            Spacer(Modifier.height(12.dp))
-            val version = ready?.release?.version ?: downloading?.release?.version ?: ""
-            InfoCard(
-                icon = Icons.Rounded.SystemUpdate,
-                title = tr("Нова версия $version", "New version $version"),
-                text = if (ready != null) tr("Изтеглена е и е готова за инсталиране.", "Downloaded and ready to install.") else tr("Изтегля се… ${((downloading?.progress ?: 0f) * 100).toInt()}%", "Downloading… ${((downloading?.progress ?: 0f) * 100).toInt()}%"),
-                action = tr("Инсталирай", "Install"),
-                accent = bg.evolution.ritam.ui.theme.FreeAccent,
-            ) { if (ready != null) onInstall() }
-        }
-    }
-}
-
-/** Height the start button takes above the navigation pill. */
-private val StartButtonSpace = 190.dp
-
-@Composable
-private fun StartButton(accent: Accent, modifier: Modifier, onClick: () -> Unit) {
-    val c = LocalRitam.current
-    Box(
-        modifier
-            .fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color.Transparent, c.background.copy(alpha = 0.92f), c.background)))
-            .navigationBarsPadding()
-            .padding(bottom = NavPillSpace - 8.dp, top = 24.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        PulseRings(accent, Modifier.size(150.dp))
-        RoundButton(onClick, Modifier.tourSpot(TourSpot.START), size = 104.dp, background = Brush.linearGradient(listOf(accent.glow, accent.main, accent.deep))) {
-            Text(tr("СТАРТ", "START"), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.5.sp), color = Color.White)
-        }
     }
 }

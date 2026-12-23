@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background>
+        <color android:color="#FFA66BFF" />
+    </background>
+    <foreground android:drawable="@drawable/shortcut_rope_front" />
+</adaptive-icon>

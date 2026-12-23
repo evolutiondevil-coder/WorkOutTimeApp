@@ -100,12 +100,12 @@ enum class TourSpot {
 
     fun text(breath: Boolean): String = when {
         breath && this == MODE -> tr(
-            "4-7-8 на д-р Андрю Уайл, кутия или свое. Под тях настройваш секундите и колко цикъла да направиш.",
-            "Dr. Andrew Weil’s 4-7-8, box or your own. Below them, set the seconds and how many cycles to do.",
+            "4-7-8 на д-р Андрю Уайл, кутия или свое. Там настройваш и секундите, и колко цикъла да направиш.",
+            "Dr. Andrew Weil’s 4-7-8, box or your own. The seconds and the number of cycles are set there too.",
         )
         breath && this == VOICE -> tr(
-            "Глас, тонове или тишина: така разбираш кога да вдишаш, задържиш и издишаш. Докосни глас, за да го чуеш.",
-            "A voice, tones or silence: that’s how you know when to breathe in, hold and breathe out. Tap a voice to hear it.",
+            "Глас, тонове или тишина: така разбираш кога да вдишаш, да задържиш и да издишаш.",
+            "A voice, tones or silence: that’s how you know when to breathe in, hold and breathe out.",
         )
         else -> text
     }
@@ -121,16 +121,16 @@ enum class TourSpot {
 
     val text: String get() = when (this) {
         ACTIVITIES -> tr(
-            "Бягането и ходенето мерят разстоянието с GPS. При въжето телефонът брои скоковете, хронометърът е за всичко останало, а дишането — за спокойствие.",
-            "Running and walking measure the distance with GPS. With the jump rope the phone counts your jumps, the stopwatch is for everything else, and breathing is for calm.",
+            "Плъзни встрани или докосни икона: бягане и ходене с GPS, въже с броене на скоковете, хронометър за всичко останало и дишане — за спокойствие.",
+            "Swipe sideways or tap an icon: running and walking with GPS, the jump rope with a jump counter, a stopwatch for everything else, and breathing for calm.",
         )
         MODE -> tr(
             "„Свободно“ е обикновен хронометър. „Интервали“ редува работа и почивка по програма: Табата, боксови рундове или твоя собствена.",
             "“Free” is a plain stopwatch. “Intervals” alternates work and rest by a program: Tabata, boxing rounds or your own.",
         )
         VOICE -> tr(
-            "Две жени и един мъж. Докосни глас, за да го чуеш. Над тях избираш колко често гласът да казва времето и разстоянието.",
-            "Two women and two men. Tap a voice to hear it. Above them, choose how often it tells you your time and distance.",
+            "Тук избираш гласа; докосни го в списъка, за да го чуеш. До него, в „Казва“, избираш колко често да ти казва времето и разстоянието.",
+            "Choose the voice here; tap one in the list to hear it. Next to it, under “Says”, choose how often it tells you your time and distance.",
         )
         START -> tr(
             "Натисни и след кратко обратно броене тренировката започва. Можеш да заключиш телефона — гласът продължава.",

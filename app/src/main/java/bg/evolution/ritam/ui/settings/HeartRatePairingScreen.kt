@@ -1,6 +1,5 @@
 package bg.evolution.ritam.ui.settings
 
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
@@ -67,7 +66,6 @@ fun HeartRatePairingScreen(graph: AppGraph, onClose: () -> Unit) {
     val state by hrm.state.collectAsStateWithLifecycle()
     val settings by graph.settings.flow.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    BackHandler(onBack = onClose)
 
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { if (hrm.hasPermissions()) hrm.scan() }
     LaunchedEffect(Unit) { if (hrm.hasPermissions()) hrm.scan() else permissions.launch(hrm.permissions()) }

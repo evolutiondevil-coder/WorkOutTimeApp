@@ -1,8 +1,10 @@
 package bg.evolution.ritam.ui
 
 import android.graphics.Bitmap
-import android.graphics.Canvas
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
+import android.view.PixelCopy
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +18,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
@@ -46,7 +52,13 @@ import bg.evolution.ritam.sensors.HeartRateState
 import bg.evolution.ritam.sensors.RoutePoint
 import bg.evolution.ritam.ui.history.HistoryScreen
 import bg.evolution.ritam.ui.history.WorkoutDetailContent
+import bg.evolution.ritam.ui.components.SheetBody
+import bg.evolution.ritam.ui.components.SheetShape
+import bg.evolution.ritam.ui.components.sheetColor
 import bg.evolution.ritam.ui.home.HomeScreen
+import bg.evolution.ritam.ui.home.HomeSheet
+import bg.evolution.ritam.ui.home.HomeSheetContent
+import bg.evolution.ritam.ui.theme.accentOf
 import bg.evolution.ritam.ui.onboarding.LocalTour
 import bg.evolution.ritam.ui.onboarding.TourOverlay
 import bg.evolution.ritam.ui.onboarding.TourState
@@ -68,6 +80,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
@@ -114,6 +127,12 @@ class ScreenshotTest {
     private fun shot(name: String, theme: ThemeMode = ThemeMode.DARK, advanceMs: Long = 1_500, scrollToEnd: Boolean = false, content: @Composable () -> Unit) {
         compose.mainClock.autoAdvance = false
         compose.setContent { RitamTheme(theme) { Box(Modifier.fillMaxSize()) { content() } } }
+        // The journal is read on another thread, on the real clock.
+        for (i in 1..30) {
+            if (graph.repository.journal.value != null) break
+            Thread.sleep(10)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
         compose.mainClock.advanceTimeBy(advanceMs)
         if (scrollToEnd) repeat(4) {
             compose.onRoot().performTouchInput { swipeUp(startY = bottom * 0.6f, endY = top + 10f, durationMillis = 120) }
@@ -121,7 +140,11 @@ class ScreenshotTest {
         }
         val root = compose.activity.window.decorView
         val bmp = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
-        root.draw(Canvas(bmp))
+        // Through the hardware renderer, as on a phone, so that shaders are drawn too.
+        var copied = -1
+        PixelCopy.request(compose.activity.window, bmp, { copied = it }, Handler(Looper.getMainLooper()))
+        shadowOf(Looper.getMainLooper()).idle()
+        check(copied == PixelCopy.SUCCESS) { "no picture of $name: $copied" }
         File(outDir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
@@ -165,15 +188,15 @@ class ScreenshotTest {
     @Test fun homeRun() {
         seed()
         runBlocking { graph.settings.setAnnounce(ActivityType.RUN, AnnounceSettings.defaultFor(ActivityType.RUN).copy(targetPaceSec = 330)) }
-        shot("01-home-run") { HomeScreen(graph, {}, {}) }
+        shot("01-home-run") { HomeScreen(graph, {}) }
     }
 
     @Test @Config(qualifiers = NARROW)
-    fun homeRunNarrow() { shot("01-home-run-narrow") { HomeScreen(graph, {}, {}) } }
+    fun homeRunNarrow() { shot("01-home-run-narrow") { HomeScreen(graph, {}) } }
 
     @Test fun homeRopeIntervals() {
         runBlocking { graph.settings.setLastActivity(ActivityType.ROPE) }
-        shot("02-home-rope-intervals") { HomeScreen(graph, {}, {}) }
+        shot("02-home-rope-intervals") { HomeScreen(graph, {}) }
     }
 
     @Test fun homeCustomLight() {
@@ -182,7 +205,7 @@ class ScreenshotTest {
             graph.settings.setIntervalsOn(ActivityType.FREE, true)
             graph.settings.setProgram(ActivityType.FREE, IntervalProgram.CUSTOM_ID)
         }
-        shot("03-home-custom-light", ThemeMode.LIGHT) { HomeScreen(graph, {}, {}) }
+        shot("03-home-custom-light", ThemeMode.LIGHT) { HomeScreen(graph, {}) }
     }
 
     // ---- workout -----------------------------------------------------------------------------
@@ -277,25 +300,57 @@ class ScreenshotTest {
     @Test @Config(qualifiers = "bg-w411dp-h4200dp-xxhdpi")
     fun settingsFull() { shot("15-settings-full") { SettingsScreen(graph, onPair = {}) } }
 
-    @Test @Config(qualifiers = "bg-w411dp-h1900dp-xxhdpi")
-    fun homeRunFull() {
-        runBlocking { graph.settings.setAnnounce(ActivityType.RUN, AnnounceSettings.defaultFor(ActivityType.RUN).copy(targetPaceSec = 330)) }
-        shot("16-home-run-full") { HomeScreen(graph, {}, {}) }
+    /** A panel of the home screen, as it slides up over it. */
+    private fun sheetShot(name: String, sheet: HomeSheet, type: ActivityType, theme: ThemeMode = ThemeMode.DARK) = shot(name, theme) {
+        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.6f)), contentAlignment = androidx.compose.ui.Alignment.BottomCenter) {
+            SheetBody(sheet.title, Modifier.clip(SheetShape).background(sheetColor())) { HomeSheetContent(sheet, type, accentOf(type), graph) }
+        }
     }
 
-    /** The end of the home screen: the last card must clear the start button and the navigation. */
-    @Test fun homeRunEnd() {
-        seed()
-        shot("17-home-run-end", scrollToEnd = true) { Tabs(Tab.HOME, {}, { HomeScreen(graph, {}, {}) }, {}, {}) }
+    @Test fun sheetModeCustom() {
+        runBlocking {
+            graph.settings.setIntervalsOn(ActivityType.ROPE, true)
+            graph.settings.setProgram(ActivityType.ROPE, IntervalProgram.CUSTOM_ID)
+        }
+        sheetShot("16-sheet-mode-custom", HomeSheet.MODE, ActivityType.ROPE)
+    }
+
+    @Test fun sheetTells() {
+        runBlocking { graph.settings.setAnnounce(ActivityType.RUN, AnnounceSettings.defaultFor(ActivityType.RUN).copy(targetPaceSec = 330)) }
+        sheetShot("16-sheet-tells", HomeSheet.TELLS, ActivityType.RUN)
     }
 
     @Test @Config(qualifiers = NARROW)
-    fun homeRopeEndNarrow() {
-        runBlocking { graph.settings.setLastActivity(ActivityType.ROPE) }
-        shot("17-home-rope-end-narrow", scrollToEnd = true) { Tabs(Tab.HOME, {}, { HomeScreen(graph, {}, {}) }, {}, {}) }
+    fun sheetVoiceNarrowLight() { sheetShot("16-sheet-voice-narrow-light", HomeSheet.VOICE, ActivityType.RUN, ThemeMode.LIGHT) }
+
+    @Test @Config(qualifiers = "bg-w360dp-h640dp-xhdpi")
+    fun homeSmallPhone() {
+        seed()
+        shot("17-home-small") { Tabs(Tab.HOME, {}, { HomeScreen(graph, {}) }, {}, {}) }
     }
 
-    @Test fun tabsBar() { seed(); shot("14-tabs") { Tabs(Tab.HOME, {}, { HomeScreen(graph, {}, {}) }, {}, {}) } }
+    @Test @Config(qualifiers = NARROW)
+    fun homeRopeNarrow() {
+        seed()
+        runBlocking { graph.settings.setLastActivity(ActivityType.ROPE); graph.settings.setIntervalsOn(ActivityType.ROPE, true) }
+        shot("17-home-rope-narrow") { Tabs(Tab.HOME, {}, { HomeScreen(graph, {}) }, {}, {}) }
+    }
+
+    /** Swiping changes the activity, and Start starts the one that is shown. */
+    @Test fun homeSwipeAndStart() {
+        var started: ActivityType? = null
+        runBlocking { graph.settings.setLastActivity(ActivityType.RUN) }
+        compose.setContent { RitamTheme { HomeScreen(graph, { started = it }) } }
+        compose.onNodeWithContentDescription("Въже").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Старт").performClick()
+        com.google.common.truth.Truth.assertThat(started).isEqualTo(ActivityType.ROPE)
+        compose.onNodeWithText("Казва").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Скокове — на всеки").assertExists()
+    }
+
+    @Test fun tabsBar() { seed(); shot("14-tabs") { Tabs(Tab.HOME, {}, { HomeScreen(graph, {}) }, {}, {}) } }
 
     // ---- the first-run guide ------------------------------------------------------------------
 
@@ -312,7 +367,7 @@ class ScreenshotTest {
         val tour = TourState()
         shot(name, advanceMs = 3_000) {
             CompositionLocalProvider(LocalTour provides tour) {
-                Tabs(Tab.HOME, {}, { HomeScreen(graph, {}, {}) }, {}, {})
+                Tabs(Tab.HOME, {}, { HomeScreen(graph, {}) }, {}, {})
                 TourOverlay(tour, onFinish = {}, startIndex = step)
             }
         }
@@ -332,22 +387,18 @@ class ScreenshotTest {
         graph.settings.setBreathTechnique(t)
     }
 
-    @Test @Config(qualifiers = "bg-w411dp-h1900dp-xxhdpi")
-    fun homeBreath478() { breathHome(BreathTechnique.RELAX); shot("50-home-breath-478") { HomeScreen(graph, {}, {}) } }
+    @Test fun homeBreath478() { breathHome(BreathTechnique.RELAX); shot("50-home-breath-478") { Tabs(Tab.HOME, {}, { HomeScreen(graph, {}) }, {}, {}) } }
 
-    @Test @Config(qualifiers = "bg-w411dp-h1900dp-xxhdpi")
-    fun homeBreathBoxLight() {
-        breathHome(BreathTechnique.BOX)
-        runBlocking { graph.settings.setBreathCue(bg.evolution.ritam.core.BreathCue.TONES) }
-        shot("51-home-breath-box-light", ThemeMode.LIGHT) { HomeScreen(graph, {}, {}) }
-    }
+    @Test fun sheetBreathExercise() { breathHome(BreathTechnique.RELAX); sheetShot("51-sheet-breath-478", HomeSheet.EXERCISE, ActivityType.BREATH) }
 
     @Test @Config(qualifiers = NARROW)
-    fun homeBreathOwnEndNarrow() {
+    fun sheetBreathOwnNarrowLight() {
         breathHome(BreathTechnique.OWN)
         runBlocking { graph.settings.setBreath(BreathPattern.own(4, 7, 8, 0, cycles = 6)) }
-        shot("52-home-breath-own-end-narrow", scrollToEnd = true) { Tabs(Tab.HOME, {}, { HomeScreen(graph, {}, {}) }, {}, {}) }
+        sheetShot("52-sheet-breath-own-narrow-light", HomeSheet.EXERCISE, ActivityType.BREATH, ThemeMode.LIGHT)
     }
+
+    @Test fun sheetBreathCues() { breathHome(BreathTechnique.BOX); sheetShot("52-sheet-breath-cues", HomeSheet.CUES, ActivityType.BREATH) }
 
     /** A breathing exercise [intoMs] into the phase of [kind] in cycle [cycle]. */
     private fun breathLive(now: Long, b: BreathPattern, kind: PhaseKind, cycle: Int, intoMs: Long): LiveWorkout {
@@ -409,7 +460,7 @@ class ScreenshotTest {
         val tour = TourState()
         shot(name, advanceMs = 3_000) {
             CompositionLocalProvider(LocalTour provides tour) {
-                Tabs(Tab.HOME, {}, { HomeScreen(graph, {}, {}) }, {}, {})
+                Tabs(Tab.HOME, {}, { HomeScreen(graph, {}) }, {}, {})
                 TourOverlay(tour, onFinish = {}, startIndex = step, breath = true)
             }
         }
@@ -418,8 +469,7 @@ class ScreenshotTest {
     @Test fun tourBreathExercise() { breathTourShot("59-tour-breath-exercise", 1) }
     @Test fun tourBreathCues() { breathTourShot("59-tour-breath-cues", 2) }
 
-    @Test @Config(qualifiers = "bg-w411dp-h1900dp-xxhdpi")
-    fun homeBreathEnglish() { english(); breathHome(BreathTechnique.RELAX); shot("60-en-home-breath") { HomeScreen(graph, {}, {}) } }
+    @Test fun homeBreathEnglish() { english(); breathHome(BreathTechnique.RELAX); shot("60-en-home-breath") { HomeScreen(graph, {}) } }
 
     @Test fun workoutBreathEnglish() {
         english()
@@ -445,7 +495,7 @@ class ScreenshotTest {
     private fun updateShot(name: String, state: UpdateState) {
         seed()
         shot(name, advanceMs = 2_000) {
-            Tabs(Tab.HOME, {}, { HomeScreen(graph, {}, {}) }, {}, {})
+            Tabs(Tab.HOME, {}, { HomeScreen(graph, {}) }, {}, {})
             UpdateSheet(state, "1.3.0", onUpdate = {}, onLater = {}, onAllowInstalls = {})
         }
     }
@@ -489,13 +539,13 @@ class ScreenshotTest {
         english()
         seed()
         runBlocking { graph.settings.setAnnounce(ActivityType.RUN, AnnounceSettings.defaultFor(ActivityType.RUN).copy(targetPaceSec = 330)) }
-        shot("30-en-home") { Tabs(Tab.HOME, {}, { HomeScreen(graph, {}, {}) }, {}, {}) }
+        shot("30-en-home") { Tabs(Tab.HOME, {}, { HomeScreen(graph, {}) }, {}, {}) }
     }
 
     @Test fun englishRope() {
         english()
         runBlocking { graph.settings.setLastActivity(ActivityType.ROPE) }
-        shot("31-en-home-rope", ThemeMode.LIGHT) { HomeScreen(graph, {}, {}) }
+        shot("31-en-home-rope", ThemeMode.LIGHT) { HomeScreen(graph, {}) }
     }
 
     @Test fun englishWorkout() {

@@ -6,23 +6,26 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -30,7 +33,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -94,81 +96,100 @@ private fun hint(kind: PhaseKind, technique: BreathTechnique): String? = when {
  * The breathing exercise: a ball that fills and empties with the breath, inside a track with one
  * stretch per breath of the cycle (a square for box breathing), and a dot going round it. The
  * middle says what to do now and for how many more seconds.
+ *
+ * The ball, the track and the dot read the clock only while drawing; the words change with the
+ * breath and the number once a second.
  */
 @Composable
 fun BreathView(live: LiveWorkout, ticker: State<Long>, onSkipCountdown: () -> Unit, modifier: Modifier = Modifier) {
     val c = LocalRitam.current
     val b = live.breath ?: return
-    val now = ticker.value
-    val active = live.activeMs(now)
-    val phase = live.currentPhase?.takeIf { live.status != WorkoutStatus.COUNTDOWN }
+    val counting = live.status == WorkoutStatus.COUNTDOWN
+    val phase = live.currentPhase?.takeIf { !counting }
     val kind = phase?.kind ?: PhaseKind.INHALE
-    val color by animateColorAsState(if (phase == null) breathColor(PhaseKind.INHALE) else breathColor(kind), tween(700), label = "breathColor")
+    val color by animateColorAsState(breathColor(kind), tween(700), label = "breathColor")
     // The breaths of the cycle under way, for the track; before the first one, the first cycle's.
     val cycle = (phase?.round ?: 1).coerceAtLeast(1)
     val cyclePhases = remember(live.phases, cycle) { live.phases.filter { it.round == cycle } }
     val box = b.technique == BreathTechnique.BOX
-    val full = when {
-        phase == null -> READY_LUNGS
-        else -> lungs(phase, active)
-    }
     // Holding the breath: the ball breathes ever so slightly, so the screen doesn't look frozen.
-    val shimmer = if (phase != null && live.status == WorkoutStatus.RUNNING && (kind == PhaseKind.HOLD_IN || kind == PhaseKind.HOLD_OUT)) {
-        0.012f * sin(now / 380.0).toFloat()
-    } else 0f
+    val holding = live.status == WorkoutStatus.RUNNING && (kind == PhaseKind.HOLD_IN || kind == PhaseKind.HOLD_OUT)
     val trackBase = c.text.copy(alpha = 0.08f)
 
     Box(modifier, contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            val stroke = 10.dp.toPx()
-            val side = size.minDimension
-            val track = if (box) boxTrack(center, side * 0.84f, side * 0.84f * 0.2f) else circleTrack(center, side * 0.44f)
-            val measure = PathMeasure().apply { setPath(track, false) }
-            val length = measure.length
-            drawPath(track, trackBase, style = Stroke(stroke, cap = StrokeCap.Round))
+        Spacer(
+            Modifier.fillMaxSize().drawWithCache {
+                val stroke = 10.dp.toPx()
+                val side = size.minDimension
+                val center = Offset(size.width / 2, size.height / 2)
+                val track = if (box) boxTrack(center, side * 0.84f, side * 0.84f * 0.2f) else circleTrack(center, side * 0.44f)
+                val measure = PathMeasure().apply { setPath(track, false) }
+                val length = measure.length
+                val line = Stroke(stroke, cap = StrokeCap.Round)
+                val inner = if (box) side * 0.84f / 2f - stroke * 2 else side * 0.44f - stroke * 2
 
-            // One stretch per breath of the cycle, as long as the breath; done ones light up.
-            val cycleStart = cyclePhases.firstOrNull()?.startMs ?: 0L
-            val cycleMs = cyclePhases.sumOf { it.durationMs }.coerceAtLeast(1)
-            val gap = if (cyclePhases.size > 1) 6.dp.toPx() else 0f
-            val pos = if (phase != null && phase.round > 0) ((active - cycleStart).toFloat() / cycleMs).coerceIn(0f, 1f) else 0f
-            for (p in cyclePhases) {
-                val from = (p.startMs - cycleStart).toFloat() / cycleMs * length
-                val to = (p.endMs - cycleStart).toFloat() / cycleMs * length
-                segment(measure, from + gap / 2, to - gap / 2, breathColor(p.kind).copy(alpha = 0.28f), stroke)
-                val lit = (pos * length).coerceIn(from, to)
-                if (lit > from + gap / 2) segment(measure, from + gap / 2, (lit).coerceAtMost(to - gap / 2), breathColor(p.kind), stroke)
-            }
+                // One stretch per breath of the cycle, as long as the breath.
+                val cycleStart = cyclePhases.firstOrNull()?.startMs ?: 0L
+                val cycleMs = cyclePhases.sumOf { it.durationMs }.coerceAtLeast(1)
+                val gap = if (cyclePhases.size > 1) 6.dp.toPx() else 0f
+                val stretches = cyclePhases.map { p ->
+                    val from = (p.startMs - cycleStart).toFloat() / cycleMs * length + gap / 2
+                    val to = (p.endMs - cycleStart).toFloat() / cycleMs * length - gap / 2
+                    val whole = Path().also { if (to - from > 0.5f) measure.getSegment(from, to, it, true) }
+                    Stretch(from, to, whole, breathColor(p.kind))
+                }
+                val part = Path()
 
-            // The ball.
-            val inner = if (box) side * 0.84f / 2f - stroke * 2 else side * 0.44f - stroke * 2
-            val r = inner * (0.5f + 0.48f * (full + shimmer).coerceIn(0f, 1f))
-            // Its glow stays inside the track, even with the lungs full.
-            drawCircle(color.copy(alpha = 0.10f), minOf(r * 1.22f, inner + stroke * 0.8f), center)
-            drawCircle(
-                Brush.radialGradient(listOf(color.copy(alpha = 0.95f), color.copy(alpha = 0.55f), color.copy(alpha = 0.18f)), center, r),
-                r, center,
-            )
+                onDrawBehind {
+                    val now = ticker.value
+                    val active = live.activeMs(now)
+                    val pos = if (phase != null && phase.round > 0) ((active - cycleStart).toFloat() / cycleMs).coerceIn(0f, 1f) * length else 0f
+                    drawPath(track, trackBase, style = line)
+                    for (s in stretches) {
+                        when {
+                            // Done ones are lit whole, the one under way as far as the dot.
+                            pos >= s.to -> drawPath(s.path, s.color, style = line)
+                            else -> {
+                                drawPath(s.path, s.color.copy(alpha = 0.28f), style = line)
+                                if (pos > s.from + 0.5f) {
+                                    part.rewind()
+                                    measure.getSegment(s.from, pos, part, true)
+                                    drawPath(part, s.color, style = line)
+                                }
+                            }
+                        }
+                    }
 
-            // The dot that goes round.
-            if (phase != null && phase.round > 0) {
-                val at = measure.getPosition((pos * length).coerceIn(0.5f, length - 0.5f))
-                drawCircle(color.copy(alpha = 0.35f), stroke * 1.3f, at)
-                drawCircle(Color.White, stroke * 0.62f, at)
-            }
-        }
+                    // The ball. Its glow stays inside the track, even with the lungs full.
+                    val shimmer = if (holding) 0.012f * sin(now / 380.0).toFloat() else 0f
+                    val full = if (phase == null) READY_LUNGS else lungs(phase, active)
+                    val r = inner * (0.5f + 0.48f * (full + shimmer).coerceIn(0f, 1f))
+                    drawCircle(color.copy(alpha = 0.10f), minOf(r * 1.22f, inner + stroke * 0.8f), center)
+                    drawCircle(
+                        Brush.radialGradient(listOf(color.copy(alpha = 0.95f), color.copy(alpha = 0.55f), color.copy(alpha = 0.18f)), center, r),
+                        r, center,
+                    )
+
+                    // The dot that goes round.
+                    if (phase != null && phase.round > 0) {
+                        val at = measure.getPosition(pos.coerceIn(0.5f, length - 0.5f))
+                        drawCircle(color.copy(alpha = 0.35f), stroke * 1.3f, at)
+                        drawCircle(Color.White, stroke * 0.62f, at)
+                    }
+                }
+            },
+        )
 
         // What to do now.
-        val paused = live.status == WorkoutStatus.PAUSED
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = if (live.status == WorkoutStatus.COUNTDOWN) {
+            modifier = if (counting) {
                 Modifier.clip(RoundedCornerShape(32.dp)).clickable(remember { MutableInteractionSource() }, null, onClick = onSkipCountdown).padding(16.dp)
             } else Modifier,
         ) {
             val label = when {
-                live.status == WorkoutStatus.COUNTDOWN -> tr("Приготви се", "Get ready")
-                paused -> tr("Пауза", "Paused")
+                counting -> tr("Приготви се", "Get ready")
+                live.status == WorkoutStatus.PAUSED -> tr("Пауза", "Paused")
                 phase != null -> kind.breathTitle
                 else -> ""
             }
@@ -180,25 +201,33 @@ fun BreathView(live: LiveWorkout, ticker: State<Long>, onSkipCountdown: () -> Un
                     textAlign = TextAlign.Center,
                 )
             }
-            val seconds = when {
-                live.status == WorkoutStatus.COUNTDOWN -> ((live.countdownEndsAt - now + 999) / 1000).coerceAtLeast(1)
-                phase != null -> ((phase.endMs - active + 999) / 1000).coerceAtLeast(1)
-                else -> null
+            val seconds by remember(live) {
+                derivedStateOf {
+                    val now = ticker.value
+                    when {
+                        counting -> ((live.countdownEndsAt - now + 999) / 1000).coerceAtLeast(1)
+                        phase != null -> ((phase.endMs - live.activeMs(now) + 999) / 1000).coerceAtLeast(1)
+                        else -> null
+                    }
+                }
             }
-            if (seconds != null) {
-                AnimatedContent(seconds, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(180)) }, label = "breathSeconds") {
+            seconds?.let { left ->
+                AnimatedContent(left, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(180)) }, label = "breathSeconds") {
                     Text("$it", style = NumberStyle.copy(fontSize = 84.sp, lineHeight = 86.sp), color = c.text)
                 }
             }
             val sub = when {
-                live.status == WorkoutStatus.COUNTDOWN -> tr("Докосни за старт", "Tap to start")
+                counting -> tr("Докосни за старт", "Tap to start")
                 phase != null -> hint(kind, b.technique)
                 else -> null
             }
-            if (sub != null) Text(sub, style = MaterialTheme.typography.labelMedium, color = c.text.copy(alpha = 0.8f), textAlign = TextAlign.Center)
+            if (sub != null) Text(sub, style = MaterialTheme.typography.labelMedium, color = c.text.copy(alpha = 0.8f), textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 150.dp))
         }
     }
 }
+
+/** One breath's part of the track. */
+private class Stretch(val from: Float, val to: Float, val path: Path, val color: Color)
 
 /** "1 цикъл", "4 цикъла". */
 fun cyclesText(n: Int): String = if (n == 1) tr("1 цикъл", "1 cycle") else tr("$n цикъла", "$n cycles")
@@ -212,13 +241,6 @@ fun breathProgress(live: LiveWorkout, b: BreathPattern, active: Long): String {
         phase == null || phase.round == 0 -> cyclesText(b.cycles) + tr(" · общо $leftText", " · $leftText in all")
         else -> tr("Цикъл ${phase.round} от ${b.cycles} · остават $leftText", "Cycle ${phase.round} of ${b.cycles} · $leftText left")
     }
-}
-
-private fun DrawScope.segment(measure: PathMeasure, from: Float, to: Float, color: Color, stroke: Float) {
-    if (to - from < 0.5f) return
-    val p = Path()
-    measure.getSegment(from, to, p, true)
-    drawPath(p, color, style = Stroke(stroke, cap = StrokeCap.Round))
 }
 
 /** A circle from the top, clockwise. */

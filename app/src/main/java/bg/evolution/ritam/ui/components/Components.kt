@@ -66,11 +66,13 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -100,40 +102,6 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** The current monotonic time, updated every frame while [active]; read it in draw code for smooth motion. */
-@Composable
-fun rememberTicker(active: Boolean = true): State<Long> {
-    val state = remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    LaunchedEffect(active) {
-        if (active) while (true) withFrameMillis { state.longValue = SystemClock.elapsedRealtime() }
-    }
-    return state
-}
-
-/** Slowly drifting colour glows behind the content, in the colours of the current activity. */
-@Composable
-fun AuroraBackground(accent: Accent, modifier: Modifier = Modifier, intensity: Float = 1f) {
-    val c = LocalRitam.current
-    val main by animateColorAsState(accent.main, tween(900), label = "auroraMain")
-    val deep by animateColorAsState(accent.deep, tween(900), label = "auroraDeep")
-    val strength by animateFloatAsState(intensity, tween(700), label = "auroraIntensity")
-    val t = rememberInfiniteTransition(label = "aurora")
-    val phase by t.animateFloat(0f, (2 * PI).toFloat(), infiniteRepeatable(tween(18_000, easing = LinearEasing)), label = "auroraPhase")
-    Canvas(modifier.fillMaxSize()) {
-        drawRect(c.background)
-        val w = size.width
-        val h = size.height
-        val a = (if (c.dark) 0.42f else 0.24f) * strength
-        blob(Offset(w * (0.15f + 0.12f * cos(phase)), h * (0.06f + 0.04f * sin(phase))), w * 0.95f, main.copy(alpha = a))
-        blob(Offset(w * (0.98f + 0.07f * sin(phase * 2)), h * (0.26f + 0.05f * cos(phase))), w * 0.75f, deep.copy(alpha = a * 0.8f))
-        blob(Offset(w * (0.35f + 0.15f * sin(phase)), h * (1.02f + 0.03f * cos(phase * 2))), w * 0.85f, deep.copy(alpha = a * 0.45f))
-    }
-}
-
-private fun DrawScope.blob(center: Offset, radius: Float, color: Color) {
-    drawCircle(Brush.radialGradient(listOf(color, color.copy(alpha = 0f)), center, radius), radius, center)
-}
-
 /** A rounded card with a hairline border that lets the background glow through a little. */
 @Composable
 fun GlassCard(
@@ -159,88 +127,6 @@ fun GlassCard(
     )
 }
 
-/**
- * Numbers whose digits roll like a mechanical counter when they change. Every digit sits in a
- * fixed-width slot, so the number never jitters sideways.
- */
-@Composable
-fun RollingNumber(text: String, style: TextStyle, modifier: Modifier = Modifier, color: Color = Color.Unspecified, countingUp: Boolean = true) {
-    val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    val digitWidth = remember(style) { with(density) { measurer.measure("0", style).size.width.toDp() } }
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        text.forEachIndexed { i, ch ->
-            key(text.length - i) {
-                if (ch.isDigit()) {
-                    AnimatedContent(
-                        targetState = ch,
-                        transitionSpec = {
-                            val dir = if (countingUp) 1 else -1
-                            (slideInVertically(tween(320)) { it * dir } + fadeIn(tween(220))) togetherWith
-                                (slideOutVertically(tween(320)) { -it * dir } + fadeOut(tween(180))) using SizeTransform(clip = true)
-                        },
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.width(digitWidth),
-                        label = "digit",
-                    ) { d -> Text(d.toString(), style = style, color = color, textAlign = TextAlign.Center, maxLines = 1, softWrap = false) }
-                } else {
-                    Text(ch.toString(), style = style, color = color, maxLines = 1, softWrap = false)
-                }
-            }
-        }
-    }
-}
-
-/** The big ring: track, minute ticks, a gradient arc with a soft glow and a bright knob at its end. */
-@Composable
-fun ProgressRing(progress: () -> Float, accent: Accent, modifier: Modifier = Modifier, stroke: Dp = 14.dp, ticks: Int = 60) {
-    val c = LocalRitam.current
-    val main by animateColorAsState(accent.main, tween(700), label = "ringMain")
-    val deep by animateColorAsState(accent.deep, tween(700), label = "ringDeep")
-    val glow by animateColorAsState(accent.glow, tween(700), label = "ringGlow")
-    Canvas(modifier) {
-        val sw = stroke.toPx()
-        val inset = sw * 1.6f
-        val d = size.minDimension - inset * 2
-        val topLeft = Offset((size.width - d) / 2, (size.height - d) / 2)
-        val arcSize = Size(d, d)
-        val center = Offset(size.width / 2, size.height / 2)
-        val r = d / 2
-        // Minute ticks outside the track.
-        val tickColor = c.faint.copy(alpha = 0.45f)
-        for (i in 0 until ticks) {
-            val ang = (i.toFloat() / ticks) * 2 * PI.toFloat() - PI.toFloat() / 2
-            val long = i % 5 == 0
-            val r1 = r + sw * 0.95f
-            val r2 = r1 + if (long) sw * 0.55f else sw * 0.3f
-            drawLine(
-                tickColor,
-                Offset(center.x + r1 * cos(ang), center.y + r1 * sin(ang)),
-                Offset(center.x + r2 * cos(ang), center.y + r2 * sin(ang)),
-                strokeWidth = if (long) 2.2f * density else 1.2f * density,
-                cap = StrokeCap.Round,
-            )
-        }
-        drawArc(c.text.copy(alpha = if (c.dark) 0.08f else 0.07f), 0f, 360f, false, topLeft, arcSize, style = Stroke(sw, cap = StrokeCap.Round))
-        val p = progress().coerceIn(0f, 1f)
-        val sweep = 360f * p
-        if (sweep > 0.5f) {
-            rotate(-90f, center) {
-                val brush = Brush.sweepGradient(0f to deep, (p * 0.6f) to main, p to glow, 1f to glow, center = center)
-                // Soft glow under the arc.
-                for (k in 1..3) {
-                    drawArc(main.copy(alpha = 0.07f), 0f, sweep, false, topLeft, arcSize, style = Stroke(sw + k * sw * 0.55f, cap = StrokeCap.Round))
-                }
-                drawArc(brush, 0f, sweep, false, topLeft, arcSize, style = Stroke(sw, cap = StrokeCap.Round))
-            }
-        }
-        val ang = sweep / 360f * 2 * PI.toFloat() - PI.toFloat() / 2
-        val knob = Offset(center.x + r * cos(ang), center.y + r * sin(ang))
-        drawCircle(glow.copy(alpha = 0.35f), sw * 1.05f, knob)
-        drawCircle(Color.White, sw * 0.42f, knob)
-    }
-}
-
 /** A round button that shrinks a little when pressed. */
 @Composable
 fun RoundButton(
@@ -248,6 +134,7 @@ fun RoundButton(
     modifier: Modifier = Modifier,
     size: Dp = 64.dp,
     background: Brush,
+    shape: Shape = CircleShape,
     content: @Composable () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -258,7 +145,7 @@ fun RoundButton(
         modifier
             .size(size)
             .scale(scale)
-            .clip(CircleShape)
+            .clip(shape)
             .background(background)
             .clickable(interaction, indication = null) {
                 haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
@@ -277,6 +164,7 @@ fun HoldButton(
     size: Dp = 64.dp,
     holdMs: Int = 900,
     background: Brush,
+    shape: Shape = CircleShape,
     content: @Composable () -> Unit,
 ) {
     val progress = remember { Animatable(0f) }
@@ -306,17 +194,18 @@ fun HoldButton(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.fillMaxSize().clip(CircleShape).background(background), contentAlignment = Alignment.Center) { content() }
-        Canvas(Modifier.fillMaxSize()) {
-            val sw = 4.dp.toPx()
-            if (progress.value > 0f) {
-                drawArc(
-                    accent.glow, -90f, 360f * progress.value, false,
-                    Offset(sw / 2, sw / 2), Size(this.size.width - sw, this.size.height - sw),
-                    style = Stroke(sw, cap = StrokeCap.Round),
-                )
-            }
-        }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clip(shape)
+                .background(background)
+                // Fills from the bottom while it is held.
+                .drawBehind {
+                    val h = this.size.height * progress.value
+                    if (h > 0f) drawRect(Brush.verticalGradient(listOf(accent.glow, accent.main)), Offset(0f, this.size.height - h), Size(this.size.width, h))
+                },
+            contentAlignment = Alignment.Center,
+        ) { content() }
     }
 }
 
@@ -329,7 +218,7 @@ fun <T> ChoiceRow(options: List<T>, selected: T, label: (T) -> String, onSelect:
         options.forEach { o ->
             val on = o == selected
             val bg by animateColorAsState(if (on) accent.main else c.text.copy(alpha = if (c.dark) 0.07f else 0.05f), tween(250), label = "chipBg")
-            val fg by animateColorAsState(if (on) Color.White else c.text, tween(250), label = "chipFg")
+            val fg by animateColorAsState(if (on) accent.on else c.text, tween(250), label = "chipFg")
             Box(
                 Modifier
                     .clip(RoundedCornerShape(50))
@@ -369,7 +258,7 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, acc
         )
         Row(Modifier.fillMaxSize()) {
             options.forEachIndexed { i, label ->
-                val fg by animateColorAsState(if (i == selected) Color.White else c.muted, tween(250), label = "segFg")
+                val fg by animateColorAsState(if (i == selected) accent.on else c.muted, tween(250), label = "segFg")
                 Box(
                     Modifier
                         .weight(1f)
@@ -440,50 +329,29 @@ fun activityIcon(type: ActivityType): ImageVector = when (type) {
     ActivityType.BREATH -> Icons.Rounded.Air
 }
 
-/** A skipping rope: two handles and the rope swinging over them. */
+/** Someone in the middle of a jump, the rope passing under the feet. */
 val JumpRopeIcon: ImageVector by lazy {
     ImageVector.Builder("JumpRope", 24.dp, 24.dp, 24f, 24f).apply {
-        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.7f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
-            moveTo(5f, 14.5f)
-            curveTo(5f, 1.5f, 19f, 1.5f, 19f, 14.5f)
-        }
-        path(stroke = SolidColor(Color.Black), strokeLineWidth = 3.2f, strokeLineCap = StrokeCap.Round) {
-            moveTo(5f, 15.5f); lineTo(5f, 21f)
-            moveTo(19f, 15.5f); lineTo(19f, 21f)
-        }
         path(fill = SolidColor(Color.Black)) {
-            moveTo(12f, 13.2f)
-            arcTo(1.9f, 1.9f, 0f, true, true, 11.99f, 13.2f)
+            moveTo(12f, 1.6f)
+            arcTo(2.1f, 2.1f, 0f, true, true, 11.99f, 1.6f)
             close()
         }
-        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
-            moveTo(12f, 15.2f); lineTo(12f, 19f)
-            moveTo(9.6f, 16.4f); lineTo(12f, 17.2f); lineTo(14.4f, 16.4f)
-            moveTo(10.4f, 22f); lineTo(12f, 19f); lineTo(13.6f, 22f)
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 2.6f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            moveTo(12f, 8.2f); lineTo(12f, 12.2f)
+        }
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            // Arms out to the handles.
+            moveTo(5f, 11.2f); lineTo(8.2f, 10.4f); lineTo(12f, 7.6f); lineTo(15.8f, 10.4f); lineTo(19f, 11.2f)
+            // Legs in the air.
+            moveTo(12f, 12.4f); lineTo(10.4f, 15.2f); lineTo(9.4f, 18.2f)
+            moveTo(12f, 12.4f); lineTo(13.6f, 15.2f); lineTo(14.6f, 18.2f)
+        }
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.4f, strokeLineCap = StrokeCap.Round) {
+            moveTo(4.4f, 11.4f)
+            curveTo(-0.6f, 26f, 24.6f, 26f, 19.6f, 11.4f)
         }
     }.build()
-}
-
-/** A gentle pulsing scale for things that invite a tap (the start button). */
-@Composable
-fun rememberPulse(enabled: Boolean = true): State<Float> {
-    val t = rememberInfiniteTransition(label = "pulse")
-    return t.animateFloat(0f, 1f, infiniteRepeatable(tween(2200, easing = LinearEasing)), label = "pulseT").let { anim ->
-        if (enabled) anim else remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    }
-}
-
-/** Expanding glow rings behind a button. */
-@Composable
-fun PulseRings(accent: Accent, modifier: Modifier = Modifier) {
-    val t by rememberPulse()
-    Canvas(modifier) {
-        val base = size.minDimension / 2
-        for (k in 0..1) {
-            val p = (t + k * 0.5f) % 1f
-            drawCircle(accent.main.copy(alpha = 0.32f * (1f - p)), base * (0.72f + 0.42f * p))
-        }
-    }
 }
 
 /** A thin progress bar with rounded ends. */

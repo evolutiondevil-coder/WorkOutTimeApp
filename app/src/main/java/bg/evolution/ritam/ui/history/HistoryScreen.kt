@@ -1,6 +1,5 @@
 package bg.evolution.ritam.ui.history
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -12,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,12 +34,21 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -51,52 +60,128 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.Fmt
+import bg.evolution.ritam.data.DayTotal
+import bg.evolution.ritam.data.Journal
 import bg.evolution.ritam.data.SplitEntity
 import bg.evolution.ritam.data.Stats
 import bg.evolution.ritam.data.WorkoutEntity
-import bg.evolution.ritam.data.WorkoutRepository
 import bg.evolution.ritam.ui.NavPillSpace
 import bg.evolution.ritam.ui.components.ActivityBadge
 import bg.evolution.ritam.ui.components.AuroraBackground
+import bg.evolution.ritam.ui.components.ChoiceRow
 import bg.evolution.ritam.ui.components.GlassCard
+import bg.evolution.ritam.ui.components.opensInto
+import bg.evolution.ritam.ui.components.rememberLivingClock
+import bg.evolution.ritam.ui.components.wakes
 import bg.evolution.ritam.ui.components.SectionTitle
-import bg.evolution.ritam.ui.components.appear
 import bg.evolution.ritam.ui.theme.LocalRitam
 import bg.evolution.ritam.ui.theme.NumberStyle
 import bg.evolution.ritam.ui.theme.RopeAccent
 import bg.evolution.ritam.ui.theme.RunAccent
 import bg.evolution.ritam.ui.theme.accentOf
+import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.temporal.TemporalAdjusters
 import bg.evolution.ritam.core.tr
 
 @Composable
 fun HistoryScreen(graph: AppGraph, onOpen: (Long) -> Unit) {
-    val workouts by graph.repository.observeAll().collectAsStateWithLifecycle(emptyList())
+    val journal by graph.repository.journal.collectAsStateWithLifecycle()
     val fastest by graph.repository.observeFastestKm().collectAsStateWithLifecycle(null)
-    HistoryContent(workouts, fastest, onOpen)
+    HistoryContent(journal, fastest, onOpen)
 }
 
 @Composable
-fun HistoryContent(workouts: List<WorkoutEntity>, fastestKm: SplitEntity?, onOpen: (Long) -> Unit) {
+fun HistoryContent(journal: Journal?, fastestKm: SplitEntity?, onOpen: (Long) -> Unit) {
     val c = LocalRitam.current
-    val stats = remember(workouts) { WorkoutRepository.stats(workouts) }
-    val grouped = remember(workouts) { workouts.groupBy { Fmt.month(it.startedAt) } }
-    Box(Modifier.fillMaxSize()) {
-        AuroraBackground(RopeAccent, intensity = 0.7f)
+    val workouts = journal?.workouts.orEmpty()
+    val stats = (journal ?: Journal.EMPTY).stats
+    val light = rememberLivingClock()
+    var only by rememberSaveable { mutableStateOf<ActivityType?>(null) }
+    val kinds = remember(workouts) { ActivityType.entries.filter { t -> workouts.any { it.activity == t } } }
+    val filter = only?.takeIf { it in kinds }
+    val grouped = remember(workouts, filter) { workouts.filter { filter == null || it.activity == filter }.groupBy { Fmt.month(it.startedAt) } }
+    Box(Modifier.fillMaxSize().wakes(light)) {
+        AuroraBackground(RopeAccent, intensity = 0.7f, clock = light)
         LazyColumn(
             Modifier.fillMaxSize().statusBarsPadding(),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = NavPillSpace + 40.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item { Text(tr("Дневник", "Journal"), style = MaterialTheme.typography.headlineLarge, color = c.text, modifier = Modifier.padding(bottom = 6.dp)) }
-            item { WeekCard(stats) }
-            if (workouts.isNotEmpty()) item { Records(stats, fastestKm) }
-            if (workouts.isEmpty()) item { Empty() }
+            item(key = "title") { Text(tr("Дневник", "Journal"), style = MaterialTheme.typography.headlineLarge, color = c.text, modifier = Modifier.padding(bottom = 6.dp)) }
+            item(key = "week") { WeekCard(stats) }
+            if (workouts.isNotEmpty()) {
+                item(key = "calendar") { CalendarCard(journal!!.days) }
+                item(key = "records") { Records(stats, fastestKm) }
+            }
+            if (journal != null && workouts.isEmpty()) item(key = "empty") { Empty() }
+            if (kinds.size > 1) item(key = "filter") {
+                ChoiceRow(
+                    listOf<ActivityType?>(null) + kinds, filter, { it?.title ?: tr("Всички", "All") }, { only = it },
+                    accent = filter?.let(::accentOf) ?: RopeAccent, modifier = Modifier.padding(top = 14.dp),
+                )
+            }
             grouped.forEach { (month, list) ->
-                item(key = "m$month") { SectionTitle(month, Modifier.padding(top = 12.dp)) }
-                items(list, key = { it.id }) { w -> WorkoutRow(w) { onOpen(w.id) } }
+                item(key = "m$month") { SectionTitle(month, Modifier.padding(top = 8.dp).animateItem()) }
+                items(list, key = { it.id }, contentType = { "workout" }) { w -> WorkoutRow(w, Modifier.animateItem()) { onOpen(w.id) } }
             }
         }
+    }
+}
+
+private const val WEEKS = 17
+
+/**
+ * The last four months as a wall of days, a column for each week: the more minutes, the brighter
+ * the day, in the colour of what most of it was.
+ */
+@Composable
+private fun CalendarCard(days: Map<LocalDate, DayTotal>) {
+    val c = LocalRitam.current
+    val today = remember { LocalDate.now() }
+    val first = remember(today) { today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).minusWeeks(WEEKS - 1L) }
+    val active = remember(days, first) { days.keys.count { !it.isBefore(first) } }
+    val measurer = rememberTextMeasurer()
+    val label = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, letterSpacing = 0.sp, color = c.muted)
+    val months = remember(first) {
+        // The name of a month over the first full week of it; not in the last column, where it has no room.
+        (0 until WEEKS - 1).mapNotNull { w ->
+            val monday = first.plusWeeks(w.toLong())
+            if (w == 0 || monday.minusWeeks(1).month != monday.month) w to Fmt.monthShort(monday) else null
+        }.let { all -> if (all.size > 1 && all[1].first - all[0].first < 3) all.drop(1) else all }
+    }
+    GlassCard(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("Последните 4 месеца", "The last 4 months"), style = MaterialTheme.typography.titleMedium, color = c.text, modifier = Modifier.weight(1f))
+            Text(if (active == 1) tr("1 активен ден", "1 active day") else tr("$active активни дни", "$active active days"), style = MaterialTheme.typography.labelMedium, color = c.muted)
+        }
+        Spacer(Modifier.height(12.dp))
+        Spacer(
+            Modifier.fillMaxWidth().aspectRatio(WEEKS / 8.1f).drawWithCache {
+                val step = size.width / WEEKS
+                val gap = 3.5.dp.toPx()
+                val cell = Size(step - gap, step - gap)
+                val top = size.height - step * 7
+                val round = CornerRadius(cell.width * 0.32f)
+                val names = months.map { (w, name) -> w to measurer.measure(name, label) }
+                onDrawBehind {
+                    names.forEach { (w, text) -> drawText(text, topLeft = Offset(w * step, 0f)) }
+                    for (w in 0 until WEEKS) for (d in 0 until 7) {
+                        val date = first.plusDays(w * 7L + d)
+                        if (date.isAfter(today)) continue
+                        val at = Offset(w * step, top + d * step)
+                        val day = days[date]
+                        if (day == null) {
+                            drawRoundRect(c.text.copy(alpha = if (c.dark) 0.07f else 0.06f), at, cell, round)
+                        } else {
+                            val minutes = day.activeMs / 60_000f
+                            drawRoundRect(accentOf(day.activity).main.copy(alpha = 0.38f + 0.62f * (minutes / 45f).coerceIn(0f, 1f)), at, cell, round)
+                        }
+                        if (date == today) drawRoundRect(c.text.copy(alpha = 0.55f), at, cell, round, style = Stroke(1.5.dp.toPx()))
+                    }
+                }
+            },
+        )
     }
 }
 
@@ -111,7 +196,7 @@ private fun WeekCard(stats: Stats) {
         Text(tr("Тази седмица", "This week"), style = MaterialTheme.typography.titleMedium, color = c.text)
         Spacer(Modifier.height(4.dp))
         Row {
-            Summary("${stats.weekCount}", tr("тренировки", "workouts"), Modifier.weight(1f))
+            Summary("${stats.weekCount}", if (stats.weekCount == 1) tr("тренировка", "workout") else tr("тренировки", "workouts"), Modifier.weight(1f))
             Summary(Fmt.km(stats.weekDistanceM, 1), tr("км", "km"), Modifier.weight(1f))
             Summary("${stats.weekActiveMs / 60_000}", tr("минути", "minutes"), Modifier.weight(1f))
         }
@@ -182,13 +267,10 @@ private fun RecordCard(r: Record) {
 }
 
 @Composable
-private fun WorkoutRow(w: WorkoutEntity, onClick: () -> Unit) {
+private fun WorkoutRow(w: WorkoutEntity, modifier: Modifier, onClick: () -> Unit) {
     val c = LocalRitam.current
     val accent = accentOf(w.activity)
-    val inspection = LocalInspectionMode.current
-    val anim = remember { Animatable(if (inspection) 1f else 0f) }
-    LaunchedEffect(Unit) { anim.animateTo(1f, tween(450, easing = FastOutSlowInEasing)) }
-    GlassCard(Modifier.fillMaxWidth().appear(anim.value), onClick = onClick, padding = PaddingValues(14.dp)) {
+    GlassCard(modifier.fillMaxWidth().opensInto("workout-${w.id}", 24.dp), onClick = onClick, padding = PaddingValues(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             ActivityBadge(w.activity, accent, size = 46.dp)
             Spacer(Modifier.width(12.dp))

@@ -23,6 +23,7 @@ import bg.evolution.ritam.sensors.GeoFix
 import bg.evolution.ritam.sensors.HeartRateState
 import bg.evolution.ritam.sensors.JumpSensor
 import bg.evolution.ritam.sensors.RoutePoint
+import bg.evolution.ritam.sensors.RouteSketch
 import bg.evolution.ritam.sensors.StepTracker
 import bg.evolution.ritam.voice.Chime
 import bg.evolution.ritam.voice.Haptics
@@ -75,7 +76,7 @@ data class LiveWorkout(
     val startedAtWall: Long = 0,
     /** Set when the workout is over and saved: the summary screen opens it. */
     val savedId: Long? = null,
-    /** Recent route, for the little live map. */
+    /** The route so far, thinned out for the live map. */
     val route: List<RoutePoint> = emptyList(),
 ) {
     fun activeMs(now: Long): Long = accumulatedMs + (runningSince?.let { (now - it).coerceAtLeast(0) } ?: 0)
@@ -123,7 +124,12 @@ class WorkoutController(private val graph: AppGraph) {
     private var lastJumpMark = 0
     private var slowSince = 0L
     private var fastFixes = 0
-    private val hrSamples = ArrayList<Pair<Int, Int>>()
+    /** Heart rate every 5 s as the journal keeps it, and what its average and maximum need. */
+    private val hrSeries = StringBuilder()
+    private var hrSum = 0L
+    private var hrCount = 0
+    private var hrMax = 0
+    private var sketch = RouteSketch()
     private var lastHrSampleSec = -5
     private val pendingPoints = ArrayList<RoutePoint>()
     private var lastSaveAt = 0L
@@ -152,7 +158,7 @@ class WorkoutController(private val graph: AppGraph) {
         // A pace target applies to free runs and walks; interval phases have their own paces.
         paceCoach = if (type.usesGps && program == null && announce.targetPaceSec > 0) PaceCoach(announce.targetPaceSec, s.paceToleranceSec) else null
         stepsExcluded = 0; stepsAtPause = 0; lastJumpMark = 0; slowSince = 0; fastFixes = 0
-        hrSamples.clear(); lastHrSampleSec = -5; pendingPoints.clear(); lapStartMs = 0; lapStartM = 0.0
+        hrSeries.clear(); hrSum = 0; hrCount = 0; hrMax = 0; sketch = RouteSketch(); lastHrSampleSec = -5; pendingPoints.clear(); lapStartMs = 0; lapStartM = 0.0
         _state.value = LiveWorkout(
             activity = type,
             program = program,
@@ -191,7 +197,8 @@ class WorkoutController(private val graph: AppGraph) {
                 handle(eng.tick(t))
                 if (eng.status == WorkoutStatus.FINISHED) break
                 refresh(t)
-                delay(eng.nextWakeIn(t).coerceAtMost(500))
+                // Exactly on time for the next event, otherwise once a second for the numbers.
+                delay(eng.nextWakeIn(t).coerceAtMost(1_000))
             }
         }
     }
@@ -483,7 +490,9 @@ class WorkoutController(private val graph: AppGraph) {
             ),
         )
         if (!r.accepted) return
-        pendingPoints += t.route.last()
+        val here = t.route.last()
+        pendingPoints += here
+        sketch.add(here)
         for (k in r.kilometres) {
             val prev = s.kilometres.lastOrNull()
             val split = Split(SplitKind.KILOMETER, k.markM / 1000, k.atMs, k.splitMs, k.markM.toDouble(), k.markM - (prev?.distanceM ?: 0.0))
@@ -494,7 +503,7 @@ class WorkoutController(private val graph: AppGraph) {
             if (settings.chimes) chime.play(Sound.MARK)
             graph.voice.speak(Phrases.distanceMark(m.markM, m.stepM, m.atMs, m.splitMs, speechStats(m.atMs), settings.speech))
         }
-        _state.update { it.copy(distanceM = t.distanceM, route = t.route.takeLast(600)) }
+        _state.update { it.copy(distanceM = t.distanceM, route = sketch.points()) }
         if (pendingPoints.size >= 20 && s.workoutId > 0) scope.launch { flushPoints(s.workoutId) }
     }
 
@@ -543,7 +552,11 @@ class WorkoutController(private val graph: AppGraph) {
         live.heartRate?.let { bpm ->
             if (e.status == WorkoutStatus.RUNNING && sec - lastHrSampleSec >= 5) {
                 lastHrSampleSec = sec
-                hrSamples += sec to bpm
+                if (hrCount > 0) hrSeries.append(',')
+                hrSeries.append(sec).append(':').append(bpm)
+                hrSum += bpm
+                hrCount++
+                hrMax = maxOf(hrMax, bpm)
             }
         }
         val paceNow = if (e.status == WorkoutStatus.RUNNING) tracker?.currentPace(active) else null
@@ -595,7 +608,6 @@ class WorkoutController(private val graph: AppGraph) {
         val s = _state.value
         val e = engine
         val active = e?.activeMs(t) ?: s.accumulatedMs
-        val hr = hrSamples.map { it.second }
         val workRounds = if (s.breath != null) s.rounds else s.phases.count { it.kind == PhaseKind.WORK }
         val roundsDone = if (s.breath != null) cyclesDone(s, active) else s.phases.filterIndexed { i, p ->
             p.kind == PhaseKind.WORK && (i < s.phaseIndex || (i == s.phaseIndex && active >= p.endMs) || s.programComplete)
@@ -608,14 +620,14 @@ class WorkoutController(private val graph: AppGraph) {
             distanceM = tracker?.distanceM ?: 0.0,
             steps = s.steps,
             jumps = s.jumps,
-            avgHr = if (hr.isEmpty()) null else hr.average().roundToInt(),
-            maxHr = hr.maxOrNull(),
+            avgHr = if (hrCount == 0) null else (hrSum.toDouble() / hrCount).roundToInt(),
+            maxHr = hrMax.takeIf { hrCount > 0 },
             kcal = s.kcal,
             program = s.breath?.saved ?: s.program?.name,
             roundsDone = roundsDone,
             rounds = workRounds,
             finished = finished,
-            hrSeries = hrSamples.joinToString(",") { "${it.first}:${it.second}" }.ifEmpty { null },
+            hrSeries = hrSeries.toString().ifEmpty { null },
         )
     }
 }
