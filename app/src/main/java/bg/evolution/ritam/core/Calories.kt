@@ -28,6 +28,8 @@ object Calories {
                 }
             }
             ActivityType.FREE -> 6.0
+            // Stretching and calisthenics, light effort.
+            ActivityType.BIO -> 2.5
             ActivityType.BREATH -> return null
         }
         return (met * 3.5 * weightKg / 200.0 * minutes).roundToInt()

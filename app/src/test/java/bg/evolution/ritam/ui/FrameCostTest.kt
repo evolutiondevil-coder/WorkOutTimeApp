@@ -12,10 +12,13 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
+import bg.evolution.ritam.core.BioSeries
+import bg.evolution.ritam.core.BioSession
 import bg.evolution.ritam.core.BreathPattern
 import bg.evolution.ritam.core.I18n
 import bg.evolution.ritam.core.IntervalProgram
 import bg.evolution.ritam.core.Lang
+import bg.evolution.ritam.core.PoseStep
 import bg.evolution.ritam.sensors.GpsState
 import bg.evolution.ritam.sensors.GpsStatus
 import bg.evolution.ritam.sensors.HeartRateState
@@ -103,6 +106,20 @@ class FrameCostTest {
         )
         val n = recompositionsPerSecond("breath", clock) { WorkoutContent(live, null, GpsStatus(), noActions, clock) }
         assertThat(n).isAtMost(MAX_PER_SECOND)
+    }
+
+    @Test fun gettingIntoAPose() = bio("bio ready", 0)
+    @Test fun holdingAPose() = bio("bio hold", 1)
+
+    private fun bio(name: String, i: Int) {
+        val clock = mutableLongStateOf(5_000_000)
+        val b = BioSession(BioSeries.BOW, BioSeries.BOW.poses.map { PoseStep(it, 90) })
+        val phases = b.phases()
+        val live = LiveWorkout(
+            workoutId = 1, activity = ActivityType.BIO, status = WorkoutStatus.RUNNING, bio = b, phases = phases, phaseIndex = i,
+            runningSince = 5_000_000L - phases[i].startMs - 3_000,
+        )
+        assertThat(recompositionsPerSecond(name, clock) { WorkoutContent(live, null, GpsStatus(), noActions, clock) }).isAtMost(MAX_PER_SECOND)
     }
 
     @Test fun home() {

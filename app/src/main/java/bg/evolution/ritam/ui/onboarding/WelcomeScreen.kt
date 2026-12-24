@@ -213,8 +213,8 @@ private fun HelloPage(graph: AppGraph, active: Boolean) {
         Headline(
             tr("Здравей!", "Hi there!"),
             tr(
-                "Ритъм е твоят гласов треньор за бягане, ходене, въже, интервали и дишане. Следи времето и ти казва всичко на глас, без да гледаш телефона.",
-                "Ritam is your voice coach for running, walking, jump rope, intervals and breathing. It keeps the time and tells you everything out loud, so you never have to look at your phone.",
+                "Ритъм е твоят гласов треньор за бягане, ходене, въже, интервали, дишане и биоенергетика. Следи времето и ти казва всичко на глас, без да гледаш телефона.",
+                "Ritam is your voice coach for running, walking, jump rope, intervals, breathing and bioenergetics. It keeps the time and tells you everything out loud, so you never have to look at your phone.",
             ),
         )
         Spacer(Modifier.height(28.dp))
@@ -268,7 +268,7 @@ private class Step(val icon: ImageVector, val color: Color, val title: String, v
 @Composable
 private fun HowPage(active: Boolean) {
     val steps = listOf(
-        Step(Icons.Rounded.Bolt, RunAccent.main, tr("Избираш тренировка", "Pick a workout"), tr("Бягане, ходене, въже, хронометър или дишане; свободно или на интервали.", "Run, walk, jump rope, stopwatch or breathing; free or in intervals.")),
+        Step(Icons.Rounded.Bolt, RunAccent.main, tr("Избираш тренировка", "Pick a workout"), tr("Бягане, ходене, въже, хронометър, дишане или биоенергетика.", "Run, walk, jump rope, stopwatch, breathing or bioenergetics.")),
         Step(Icons.Rounded.Timer, WalkAccent.main, tr("Натискаш „Старт“", "Tap “Start”"), tr("След 3, 2, 1 часовникът тръгва.", "After 3, 2, 1 the clock is running.")),
         Step(Icons.AutoMirrored.Rounded.VolumeUp, RopeAccent.main, tr("Слушаш", "Listen"), tr("Гласът казва времето, разстоянието, темпото и кога да смениш интервала.", "The voice tells you the time, distance, pace and when the interval changes.")),
         Step(Icons.Rounded.Lock, FreeAccent.main, tr("Заключваш телефона", "Lock the phone"), tr("Всичко продължава; паузата и обиколката са и в известието.", "Everything keeps going; pause and lap are in the notification too.")),

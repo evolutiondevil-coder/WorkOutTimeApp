@@ -1,5 +1,6 @@
 package bg.evolution.ritam.workout
 
+import bg.evolution.ritam.core.Cue
 import bg.evolution.ritam.core.IntervalProgram
 import bg.evolution.ritam.core.Phase
 import bg.evolution.ritam.core.PhaseKind
@@ -17,6 +18,8 @@ sealed interface EngineEvent {
     /** 3, 2, 1 seconds before the current interval phase ends. */
     data class PhaseEnding(val secondsLeft: Int) : EngineEvent
     data object Halfway : EngineEvent
+    /** Something to say or sound at this moment of [phase]. */
+    data class CueDue(val cue: Cue, val phase: Phase) : EngineEvent
     data object ProgramComplete : EngineEvent
 }
 
@@ -30,14 +33,19 @@ sealed interface EngineEvent {
  */
 class WorkoutEngine(
     private val timeEveryMs: Long,
-    /** The interval phases or the breaths, in order; empty for a plain stopwatch. */
-    val phases: List<Phase>,
-    /** How many rounds (or breathing cycles) [phases] has. */
+    phases: List<Phase>,
+    /** How many rounds (or breathing cycles, or poses) [phases] has. */
     val rounds: Int,
     private val countdownSec: Int,
+    /** What is said during a phase, by the time since its beginning. */
+    private val cuesOf: ((Phase) -> List<Cue>)? = null,
 ) {
     constructor(timeEveryMs: Long, program: IntervalProgram?, countdownSec: Int) :
         this(timeEveryMs, program?.phases().orEmpty(), program?.rounds ?: 0, countdownSec)
+
+    /** The interval phases, breaths or poses, in order; empty for a plain stopwatch. */
+    var phases: List<Phase> = phases
+        private set
 
     var status: WorkoutStatus = WorkoutStatus.IDLE
         private set
@@ -61,6 +69,9 @@ class WorkoutEngine(
     private var lastMark = 0L
     private var phaseEndingSaid = Int.MAX_VALUE
     private var halfwaySaid = false
+    private var cues: List<Cue> = emptyList()
+    /** The cues up to this moment of the phase have been given. */
+    private var cuesUpTo = -1L
     var programComplete = false
         private set
 
@@ -90,9 +101,42 @@ class WorkoutEngine(
         val out = mutableListOf<EngineEvent>(EngineEvent.Started)
         if (phases.isNotEmpty()) {
             phaseIndex = 0
+            newCues()
             out += EngineEvent.PhaseStarted(phases[0], 0, rounds)
         }
         return out
+    }
+
+    private fun newCues() {
+        cues = cuesOf?.invoke(phases[phaseIndex]).orEmpty()
+        cuesUpTo = -1
+    }
+
+    /** Ends the current phase now; the rest of them move up. The active time stays as it was. */
+    fun skipPhase(now: Long): List<EngineEvent> {
+        val p = currentPhase?.takeIf { status == WorkoutStatus.RUNNING && !programComplete } ?: return emptyList()
+        val active = activeMs(now)
+        if (active >= p.endMs) return tick(now)
+        // Nearly all of it counts as all of it.
+        reshape(active - p.endMs, cut = (p.endMs - active) * 3 > p.durationMs)
+        return tick(now)
+    }
+
+    /** Makes the current phase [ms] longer. */
+    fun extendPhase(ms: Long) {
+        if (currentPhase == null || programComplete || status == WorkoutStatus.FINISHED) return
+        reshape(ms, cut = false)
+        cues = cuesOf?.invoke(phases[phaseIndex]).orEmpty()
+    }
+
+    private fun reshape(ms: Long, cut: Boolean) {
+        phases = phases.mapIndexed { i, p ->
+            when {
+                i < phaseIndex -> p
+                i == phaseIndex -> p.copy(durationMs = p.durationMs + ms, cut = p.cut || cut)
+                else -> p.copy(startMs = p.startMs + ms)
+            }
+        }
     }
 
     fun pause(now: Long): Boolean {
@@ -147,13 +191,20 @@ class WorkoutEngine(
                 phaseIndex = idx
                 phaseEndingSaid = Int.MAX_VALUE
                 halfwaySaid = false
+                newCues()
                 out += EngineEvent.PhaseStarted(phases[idx], idx, rounds)
             }
             val phase = phases[idx]
             val left = phase.endMs - active
+            if (cues.isNotEmpty()) {
+                val at = active - phase.startMs
+                val due = cues.filter { it.atMs in cuesUpTo + 1..at }
+                cuesUpTo = at
+                due.forEachIndexed { i, c -> if (i == due.lastIndex || at - c.atMs < 2_000) out += EngineEvent.CueDue(c, phase) }
+            }
             // 3-2-1 before the phase ends, if the phase is long enough for it to make sense. A
-            // breath is timed by its own sound, not by ticks.
-            if (!phase.kind.breath && phase.durationMs >= 6_000 && left <= 3_000) {
+            // breath or a pose is timed by its own sound, not by ticks.
+            if (!phase.kind.breath && !phase.kind.pose && phase.durationMs >= 6_000 && left <= 3_000) {
                 val s = ((left + 999) / 1000).toInt()
                 if (s in 1..3 && s < phaseEndingSaid) {
                     phaseEndingSaid = s
@@ -194,7 +245,8 @@ class WorkoutEngine(
                 if (timeEveryMs > 0) best = minOf(best, (active / timeEveryMs + 1) * timeEveryMs - active)
                 currentPhase?.takeIf { !programComplete }?.let { p ->
                     val left = p.endMs - active
-                    best = minOf(best, if (p.kind.breath) left else if (left > 3_000) left - 3_000 else ((left - 1).mod(1000L)) + 1)
+                    cues.firstOrNull { it.atMs > cuesUpTo }?.let { best = minOf(best, p.startMs + it.atMs - active) }
+                    best = minOf(best, if (p.kind.breath || p.kind.pose) left else if (left > 3_000) left - 3_000 else ((left - 1).mod(1000L)) + 1)
                     if (p.kind == PhaseKind.WORK && !halfwaySaid) {
                         val toHalf = p.startMs + p.durationMs / 2 - active
                         if (toHalf > 0) best = minOf(best, toHalf)

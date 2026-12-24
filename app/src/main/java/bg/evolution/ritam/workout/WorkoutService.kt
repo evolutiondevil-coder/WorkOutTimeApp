@@ -117,7 +117,7 @@ class WorkoutService : Service() {
                     // Only what the notification shows, so it is not rebuilt for every tick.
                     NotificationKey(
                         s.status, s.phaseIndex, (s.distanceM / 10).roundToInt(), s.autoPaused, s.accumulatedMs.takeIf { s.runningSince == null },
-                        s.runningSince, s.savedId, barStep(s),
+                        s.runningSince, s.savedId, barStep(s), s.totalMs,
                     ) to s
                 }
                 .distinctUntilChanged { a, b -> a.first == b.first }
@@ -134,6 +134,8 @@ class WorkoutService : Service() {
     private data class NotificationKey(
         val status: WorkoutStatus, val phase: Int, val dist10: Int, val auto: Boolean,
         val pausedAt: Long?, val since: Long?, val saved: Long?, val bar: Int,
+        /** Changes when a pose is ended early or held longer. */
+        val end: Long,
     )
 
     /** How far the bar of a program has moved: a new notification every fiftieth of it, or every 5 s of a short one. */
@@ -142,7 +144,7 @@ class WorkoutService : Service() {
         return (s.activeMs(SystemClock.elapsedRealtime()) / (total * 20L).coerceAtLeast(5_000)).toInt()
     }
 
-    private fun totalSec(s: LiveWorkout): Int? = (s.breath?.totalSec ?: s.program?.totalSec)?.takeIf { it > 0 }
+    private fun totalSec(s: LiveWorkout): Int? = (s.totalMs / 1000).toInt().takeIf { it > 0 }
 
     private fun build(s: LiveWorkout): Notification {
         val open = PendingIntent.getActivity(
@@ -168,6 +170,9 @@ class WorkoutService : Service() {
                     PhaseKind.WARMUP -> tr("Загрявка", "Warm-up")
                     PhaseKind.COOLDOWN -> tr("Разпускане", "Cool-down")
                     PhaseKind.CLEANSE -> phase.kind.breathTitle
+                    PhaseKind.POSE_READY -> tr("Приготви се: ${phase.pose?.title}", "Get ready: ${phase.pose?.title}")
+                    PhaseKind.POSE_HOLD -> phase.pose?.title + tr(" · ${phase.round} от ${s.rounds}", " · ${phase.round} of ${s.rounds}")
+                    PhaseKind.POSE_REST -> tr("Усети тялото", "Feel your body")
                     else -> phase.kind.breathTitle + tr(" · цикъл ${phase.round} от ${s.rounds}", " · cycle ${phase.round} of ${s.rounds}")
                 }
                 tr("$label · общо ${Fmt.clock(active)}", "$label · total ${Fmt.clock(active)}")
@@ -217,7 +222,7 @@ class WorkoutService : Service() {
 
     /** The program as a bar of coloured stretches, with the app's mark where it has got to. */
     private fun programBar(s: LiveWorkout, doneSec: Int): NotificationCompat.ProgressStyle {
-        val segments = ProgramBar.stretches(s.phases, byRound = s.breath != null).map {
+        val segments = ProgramBar.stretches(s.phases, byRound = s.breath != null || s.bio != null).map {
             NotificationCompat.ProgressStyle.Segment(it.sec).setColor(if (it.rest) RestAccent.main.toArgb() else accentArgb(s.activity))
         }
         return NotificationCompat.ProgressStyle().setProgressSegments(segments).setProgress(doneSec).setStyledByProgress(true)

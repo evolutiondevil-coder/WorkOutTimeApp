@@ -75,6 +75,7 @@ private fun petals(type: ActivityType) = when (type) {
     ActivityType.ROPE -> Petals(14, 0.040f)
     ActivityType.FREE -> Petals(2, 0.0f)
     ActivityType.BREATH -> Petals(6, 0.105f)
+    ActivityType.BIO -> Petals(3, 0.090f)
 }
 
 /** Room for the title and the line under it, also with large letters. */
@@ -210,7 +211,7 @@ private fun resultLine(type: ActivityType, best: Best?, strong: Color) = buildAn
     append(tr("Последно ", "Last "))
     withStyle(bold) { append(result(best.last)) }
     append(" · ")
-    if (best.count > 1 && type != ActivityType.BREATH && best.top.id != best.last.id) {
+    if (best.count > 1 && type != ActivityType.BREATH && type != ActivityType.BIO && best.top.id != best.last.id) {
         append(tr("рекорд ", "best "))
         withStyle(bold) { append(result(best.top)) }
     } else {
@@ -252,7 +253,7 @@ internal fun ActivityDock(pager: PagerState, modifier: Modifier = Modifier) {
     ) {
         types.forEachIndexed { i, t ->
             val on = pager.targetPage == i
-            val tint by animateColorAsState(if (on) accents[i].main else c.muted, tween(250), label = "dockTint")
+            val tint by animateColorAsState(if (on) accents[i].ink(c.dark) else c.muted, tween(250), label = "dockTint")
             Box(
                 Modifier
                     .weight(1f)

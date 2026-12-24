@@ -117,12 +117,17 @@ class WearTextFitTest {
                 live("breath $phase $st", Snapshot(activity = "BREATH", status = st, activeMs = 1_480_000, phase = phase, phaseLeftMs = 11_800, phaseDurationMs = 12_000, round = 18, rounds = 20))
             }
         }
+        for (st in listOf(LinkStatus.RUNNING, LinkStatus.PAUSED)) for (pose in listOf("Основна стойка", "Наклон напред", "Кръгове с таза", "Shaking loose")) {
+            live("pose $pose $st", Snapshot(activity = "BIO", status = st, activeMs = 1_480_000, phase = LinkPhase.POSE, phaseLeftMs = 892_800, phaseDurationMs = 900_000, round = 78, rounds = 80, label = pose))
+            live("ready $pose $st", Snapshot(activity = "BIO", status = st, activeMs = 1_480_000, phase = LinkPhase.READY, phaseLeftMs = 11_800, phaseDurationMs = 32_000, round = 78, rounds = 80, label = pose))
+        }
+        live("feel", Snapshot(activity = "BIO", status = LinkStatus.RUNNING, activeMs = 1_480_000, phase = LinkPhase.FEEL, phaseLeftMs = 11_800, phaseDurationMs = 32_000, rounds = 80, label = "Крака нагоре"))
         live("countdown", Snapshot(activity = "FREE", status = LinkStatus.COUNTDOWN, countdownLeftMs = 9_400))
         live("ambient", Snapshot(activity = "RUN", status = LinkStatus.RUNNING, activeMs = long, distanceM = 42_195.0, paceNow = 1434), ambient = true)
         for (a in listOf("RUN", "ROPE", "FREE")) check("done $a") {
             DoneScreen(Snapshot(activity = a, status = LinkStatus.FINISHED, activeMs = long, distanceM = if (a == "RUN") 42_195.0 else 0.0, paceAvg = 1434, jumps = if (a == "ROPE") 12_345 else 0))
         }
-        for (a in listOf("RUN", "FREE", "BREATH")) check("waiting $a") { Waiting(kind(a)) }
+        for (a in listOf("RUN", "FREE", "BREATH", "BIO")) check("waiting $a") { Waiting(kind(a)) }
         check("no phone") { NoPhone {} }
         assertEquals("", found.joinToString("\n"))
     }

@@ -30,8 +30,8 @@ android {
         applicationId = "bg.evolution.ritam"
         minSdk = 26
         targetSdk = 36
-        versionCode = 13
-        versionName = "2.2.1"
+        versionCode = 14
+        versionName = "2.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // GitHub repository whose Releases page the app checks for new versions, and the prefix
         // of the release tags that belong to this app (e.g. "v1.2.0").

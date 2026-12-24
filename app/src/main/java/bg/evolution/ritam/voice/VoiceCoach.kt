@@ -293,6 +293,7 @@ class VoiceCoach(
             // A breath's cue has to come on the second, so the breathing words are made early.
             val s = settings.value
             if (type == ActivityType.BREATH && s.breathCue == BreathCue.VOICE) addAll(s.breath.cues())
+            if (type == ActivityType.BIO) s.bio.let { b -> b.phases().take(2).forEach { p -> addAll(b.cues(p).map { it.text }) } }
         }
         preparing?.cancel()
         preparing = scope.launch(Dispatchers.Default) {

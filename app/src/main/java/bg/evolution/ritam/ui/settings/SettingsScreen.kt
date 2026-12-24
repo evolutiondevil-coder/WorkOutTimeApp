@@ -71,6 +71,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.BuildConfig
 import bg.evolution.ritam.core.ActivityType
+import bg.evolution.ritam.core.BioGuide
 import bg.evolution.ritam.core.BreathCue
 import bg.evolution.ritam.core.I18n
 import bg.evolution.ritam.core.Phrases
@@ -448,6 +449,7 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Uni
 /** The voice of [type], or the one of all activities; null when they differ or there is none. */
 private fun shownVoice(s: AppSettings, type: ActivityType?): VoicePreset? = when {
     type == ActivityType.BREATH && s.breathCue != BreathCue.VOICE -> null
+    type == ActivityType.BIO && s.bioGuide == BioGuide.TONES -> null
     type != null -> s.voiceFor(type)
     else -> ActivityType.entries.map { s.voiceFor(it).inLang(I18n.lang) }.distinct().singleOrNull()
 }
@@ -456,6 +458,7 @@ private fun shownVoice(s: AppSettings, type: ActivityType?): VoicePreset? = when
 private fun voiceNote(s: AppSettings, type: ActivityType?): String? = when {
     shownVoice(s, type) != null -> null
     type == null -> ActivityType.entries.joinToString(" · ") { it.title + ":\u00A0" + s.voiceFor(it).inLang(I18n.lang).title }
+    type == ActivityType.BIO -> tr("Сега биоенергетиката е само с тонове. Докосни някой, за да го включиш.", "Bioenergetics has only tones now. Tap one to turn it on.")
     else -> tr("Сега дишането е без глас. Докосни някой, за да го включиш.", "Breathing has no voice now. Tap one to turn it on.")
 }
 

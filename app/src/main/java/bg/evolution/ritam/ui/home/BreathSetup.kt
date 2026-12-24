@@ -154,7 +154,7 @@ internal fun BreathVoiceSheet(s: AppSettings, accent: Accent, graph: AppGraph) {
         // The voices stay in sight without the voice too: a tap on one turns it on.
         Text(
             if (spoken) tr("Кой говори", "Who speaks") else tr("Докосни глас, за да ти говори", "Tap a voice to have it guide you"),
-            style = MaterialTheme.typography.labelLarge, color = if (spoken) c.muted else accent.main,
+            style = MaterialTheme.typography.labelLarge, color = if (spoken) c.muted else accent.ink(c.dark),
         )
         Spacer(Modifier.height(8.dp))
         ActivityVoice(

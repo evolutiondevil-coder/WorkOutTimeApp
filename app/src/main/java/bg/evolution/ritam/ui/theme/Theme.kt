@@ -35,6 +35,9 @@ import bg.evolution.ritam.core.ThemeMode
 data class Accent(val main: Color, val deep: Color, val glow: Color) {
     /** Text and icons on top of the accent: white on the dark ones, almost black on the bright ones. */
     val on: Color = if (main.luminance() > 0.42f) Color(0xFF07140F) else Color.White
+
+    /** For small letters and icons on the background: the bright greens can't be read on white. */
+    fun ink(dark: Boolean): Color = if (dark || main.luminance() < 0.55f) main else deep
 }
 
 val RunAccent = Accent(Color(0xFFFF5E3A), Color(0xFFE8265E), Color(0xFFFF8A5C))
@@ -44,6 +47,8 @@ val FreeAccent = Accent(Color(0xFF22D3B6), Color(0xFF0EA5E9), Color(0xFF7CF0DC))
 val RestAccent = Accent(Color(0xFF38BDF8), Color(0xFF6366F1), Color(0xFF93DBFF))
 /** Breathing: fresh mint into deep green. */
 val BreathAccent = Accent(Color(0xFF4ADE9A), Color(0xFF0E9F7A), Color(0xFF9AF5C4))
+/** Bioenergetics: the green of new leaves. */
+val BioAccent = Accent(Color(0xFFB9DC45), Color(0xFF4F9A2A), Color(0xFFDFF59A))
 
 fun accentOf(type: ActivityType): Accent = when (type) {
     ActivityType.RUN -> RunAccent
@@ -51,6 +56,7 @@ fun accentOf(type: ActivityType): Accent = when (type) {
     ActivityType.ROPE -> RopeAccent
     ActivityType.FREE -> FreeAccent
     ActivityType.BREATH -> BreathAccent
+    ActivityType.BIO -> BioAccent
 }
 
 fun accentArgb(type: ActivityType): Int = accentOf(type).main.toArgb()

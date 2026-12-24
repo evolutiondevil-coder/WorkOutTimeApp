@@ -98,7 +98,7 @@ class WearBridge(private val graph: AppGraph) {
     private fun onState(live: LiveWorkout) {
         val now = SystemClock.elapsedRealtime()
         val speaking = graph.voice.state.value.speaking
-        val key = listOf(live.status, live.phaseIndex, live.laps.size, live.kilometres.size, live.programComplete, live.paceZone, live.savedId, speaking)
+        val key = listOf(live.status, live.phaseIndex, live.laps.size, live.kilometres.size, live.programComplete, live.paceZone, live.savedId, speaking, live.totalMs)
         val due = live.isLive && now - lastSentAt >= 5_000
         if (key == lastKey && !due) return
         lastKey = key
@@ -136,6 +136,7 @@ class WearBridge(private val graph: AppGraph) {
             lastLapMs = live.laps.lastOrNull()?.durationMs ?: 0,
             speaking = graph.voice.state.value.speaking.orEmpty(),
             problem = problem,
+            label = phase?.pose?.title.orEmpty(),
         )
     }
 
@@ -147,6 +148,9 @@ class WearBridge(private val graph: AppGraph) {
         PhaseKind.INHALE -> LinkPhase.INHALE
         PhaseKind.HOLD_IN, PhaseKind.HOLD_OUT -> LinkPhase.HOLD
         PhaseKind.EXHALE, PhaseKind.CLEANSE -> LinkPhase.EXHALE
+        PhaseKind.POSE_READY -> LinkPhase.READY
+        PhaseKind.POSE_HOLD -> LinkPhase.POSE
+        PhaseKind.POSE_REST -> LinkPhase.FEEL
     }
 
     private fun send(s: Snapshot, to: String? = null) {
@@ -203,6 +207,7 @@ class WearBridge(private val graph: AppGraph) {
             Command.Resume -> w.resume()
             Command.Lap -> w.lap()
             Command.Finish -> w.finish()
+            Command.Next -> w.next()
             Command.SkipCountdown -> w.skipCountdown()
         }
     }

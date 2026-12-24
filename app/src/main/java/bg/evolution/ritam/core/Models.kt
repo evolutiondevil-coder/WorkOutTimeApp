@@ -12,6 +12,8 @@ enum class ActivityType(
     FREE(usesGps = false, countsSteps = false, countsJumps = false),
     /** Breathing exercises ([BreathPattern]): breathing in, holding and breathing out, timed. */
     BREATH(usesGps = false, countsSteps = false, countsJumps = false),
+    /** Alexander Lowen's bioenergetic exercises ([BioSession]): poses held for a time, with the voice telling how. */
+    BIO(usesGps = false, countsSteps = false, countsJumps = false),
     ;
 
     val title: String get() = when (this) {
@@ -20,6 +22,7 @@ enum class ActivityType(
         ROPE -> tr("Въже", "Jump rope")
         FREE -> tr("Хронометър", "Stopwatch")
         BREATH -> tr("Дишане", "Breathing")
+        BIO -> tr("Биоенергетика", "Bioenergetics")
     }
 
     val subtitle: String get() = when (this) {
@@ -28,6 +31,7 @@ enum class ActivityType(
         ROPE -> tr("Интервали, скокове", "Intervals, jumps")
         FREE -> tr("Всякакъв спорт", "Any workout")
         BREATH -> tr("4-7-8, кутия или свое", "4-7-8, box or your own")
+        BIO -> tr("Лъкът и още, по Лоуен", "Lowen’s bow and more")
     }
 
     /** What the two interval phases are called for this activity. */
@@ -152,6 +156,7 @@ data class AnnounceSettings(
             ActivityType.ROPE -> AnnounceSettings(timeEverySec = 60, jumpsEvery = 0)
             ActivityType.FREE -> AnnounceSettings(timeEverySec = 60)
             ActivityType.BREATH -> AnnounceSettings(timeEverySec = 0)
+            ActivityType.BIO -> AnnounceSettings(timeEverySec = 30)
         }
     }
 }
@@ -220,6 +225,8 @@ data class IntervalProgram(
 enum class PhaseKind(
     /** A phase of a breathing exercise rather than of an interval workout. */
     val breath: Boolean = false,
+    /** A phase of the bioenergetic exercises. */
+    val pose: Boolean = false,
 ) {
     WARMUP, WORK, REST, COOLDOWN,
     /** Breathing out fully once, before the cycles (4-7-8). */
@@ -230,6 +237,12 @@ enum class PhaseKind(
     EXHALE(breath = true),
     /** Holding with the lungs empty. */
     HOLD_OUT(breath = true),
+    /** Getting into a pose. */
+    POSE_READY(pose = true),
+    /** Holding it, or moving in it. */
+    POSE_HOLD(pose = true),
+    /** Standing for a moment after the last one. */
+    POSE_REST(pose = true),
 }
 
 /** What the screen says during a breathing phase. */
@@ -346,11 +359,20 @@ data class BreathPattern(
     }
 }
 
-/** The title of what a saved workout followed: an interval program or a breathing exercise. */
-fun programTitle(activity: ActivityType, saved: String): String =
-    if (activity == ActivityType.BREATH) BreathPattern.displayName(saved) else IntervalProgram.displayName(saved)
+/** The title of what a saved workout followed: an interval program, a breathing exercise or a series of poses. */
+fun programTitle(activity: ActivityType, saved: String): String = when (activity) {
+    ActivityType.BREATH -> BreathPattern.displayName(saved)
+    ActivityType.BIO -> BioSession.displayName(saved)
+    else -> IntervalProgram.displayName(saved)
+}
 
-data class Phase(val kind: PhaseKind, val round: Int, val startMs: Long, val durationMs: Long) {
+data class Phase(
+    val kind: PhaseKind, val round: Int, val startMs: Long, val durationMs: Long,
+    /** For the bioenergetic exercises: which one, and on which leg. */
+    val pose: Pose? = null, val side: Side? = null,
+    /** Ended by hand well before its time. */
+    val cut: Boolean = false,
+) {
     val endMs: Long get() = startMs + durationMs
 }
 

@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import bg.evolution.ritam.core.ActivityType
+import bg.evolution.ritam.core.BioSeries
 import bg.evolution.ritam.core.BreathPattern
 import bg.evolution.ritam.core.I18n
 import bg.evolution.ritam.core.IntervalProgram
@@ -52,7 +53,7 @@ class TextFitWorkoutTest : TextFit() {
     }
 
     @Test fun workoutPaused() {
-        for (t in ActivityType.entries) if (t != ActivityType.BREATH) {
+        for (t in ActivityType.entries) if (t != ActivityType.BREATH && t != ActivityType.BIO) {
             workout("paused ${t.name}", { running(it, t, 4_022_300).paused() })
         }
         workout("auto paused", { running(it, ActivityType.RUN, 0).paused().copy(autoPaused = true, targetPace = 300, paceZone = PaceZone.SLOW) })
@@ -72,7 +73,8 @@ class TextFitWorkoutTest : TextFit() {
         })
         for (t in ActivityType.entries) workout("countdown ${t.name}", { now ->
             val b = BreathPattern.relax().takeIf { t == ActivityType.BREATH }
-            LiveWorkout(activity = t, status = WorkoutStatus.COUNTDOWN, countdownEndsAt = now + 2_400, breath = b, phases = b?.phases().orEmpty())
+            val series = bio(BioSeries.FULL).takeIf { t == ActivityType.BIO }
+            LiveWorkout(activity = t, status = WorkoutStatus.COUNTDOWN, countdownEndsAt = now + 2_400, breath = b, bio = series, phases = (b?.phases() ?: series?.phases()).orEmpty())
         })
         check("workout tip", covered = true) { WorkoutTip {} }
         report("workoutRunning")

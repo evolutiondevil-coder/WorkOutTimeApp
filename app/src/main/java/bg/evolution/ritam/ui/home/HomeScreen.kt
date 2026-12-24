@@ -92,6 +92,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.BreathCue
+import bg.evolution.ritam.core.BioGuide
 import bg.evolution.ritam.core.Fmt
 import bg.evolution.ritam.core.I18n
 import bg.evolution.ritam.core.tr
@@ -115,6 +116,7 @@ import bg.evolution.ritam.ui.theme.FreeAccent
 import bg.evolution.ritam.ui.theme.LocalRitam
 import bg.evolution.ritam.ui.theme.accentOf
 import bg.evolution.ritam.ui.workout.cyclesText
+import bg.evolution.ritam.ui.workout.posesText
 import bg.evolution.ritam.update.UpdateState
 import bg.evolution.ritam.voice.VoiceState
 import kotlinx.coroutines.flow.drop
@@ -182,7 +184,7 @@ fun HomeScreen(
 @Composable
 private fun WarmUp(graph: AppGraph, type: ActivityType, s: AppSettings) {
     if (LocalInspectionMode.current) return
-    LaunchedEffect(type, s.voiceFor(type), s.breathCue) {
+    LaunchedEffect(type, s.voiceFor(type), s.breathCue, s.bioSeries, s.bioGuide) {
         kotlinx.coroutines.delay(1_500)
         graph.voice.warmUp(type)
     }
@@ -359,6 +361,15 @@ private fun Tiles(s: AppSettings, type: ActivityType, accent: Accent, modifier: 
                 if (spoken) Icons.Rounded.RecordVoiceOver else if (s.breathCue == BreathCue.SILENT) Icons.AutoMirrored.Rounded.VolumeOff else Icons.Rounded.NotificationsActive,
                 tr("Глас", "Voice"), breathVoice(s), accent, Modifier.weight(1f).tourSpot(TourSpot.VOICE),
             ) { onOpen(HomeSheet.VOICE) }
+        } else if (type == ActivityType.BIO) {
+            val spoken = s.bio.guide != BioGuide.TONES
+            Tile(Icons.Rounded.SelfImprovement, tr("Серия", "Series"), s.bioSeries.label, accent, Modifier.weight(1f).tourSpot(TourSpot.MODE)) { onOpen(HomeSheet.EXERCISE) }
+            Tile(if (spoken) Icons.Rounded.Campaign else Icons.Rounded.NotificationsActive, tr("Казва", "Says"), guideTitle(s.bio.guide), accent, Modifier.weight(1f)) { onOpen(HomeSheet.TELLS) }
+            Tile(
+                if (spoken) Icons.Rounded.RecordVoiceOver else Icons.AutoMirrored.Rounded.VolumeOff,
+                tr("Глас", "Voice"), if (spoken) s.voiceFor(type).inLang(I18n.lang).title else tr("Без думи", "No words"),
+                accent, Modifier.weight(1f).tourSpot(TourSpot.VOICE),
+            ) { onOpen(HomeSheet.VOICE) }
         } else {
             val program = s.programFor(type)
             Tile(
@@ -396,6 +407,7 @@ private fun tells(s: AppSettings, type: ActivityType): String {
 /** The line under "Старт": the goal or the length of what is about to begin. */
 private fun summary(s: AppSettings, type: ActivityType): String? {
     if (type == ActivityType.BREATH) return cyclesText(s.breath.cycles) + " · " + Fmt.countdown(s.breath.totalSec * 1000L)
+    if (type == ActivityType.BIO) return s.bio.let { posesText(it.steps.size) + " · " + Fmt.countdown(it.totalSec * 1000L) }
     val p = s.programFor(type)
     if (p != null) return tr("${p.name} · общо ${Fmt.durationShort(p.totalSec * 1000L)}", "${p.name} · ${Fmt.durationShort(p.totalSec * 1000L)} in all")
     val pace = s.announceFor(type).targetPaceSec
@@ -406,7 +418,7 @@ private fun summary(s: AppSettings, type: ActivityType): String? {
 private fun Tile(icon: ImageVector, label: String, value: String, accent: Accent, modifier: Modifier, onClick: () -> Unit) = LimitedLetters(1.2f) {
     val c = LocalRitam.current
     val haptic = LocalHapticFeedback.current
-    val tint by animateColorAsState(accent.main, tween(400), label = "tileTint")
+    val tint by animateColorAsState(accent.ink(LocalRitam.current.dark), tween(400), label = "tileTint")
     GlassCard(
         modifier, onClick = { haptic.performHapticFeedback(HapticFeedbackType.SegmentTick); onClick() },
         padding = PaddingValues(horizontal = 11.dp, vertical = 11.dp), shape = RoundedCornerShape(22.dp),

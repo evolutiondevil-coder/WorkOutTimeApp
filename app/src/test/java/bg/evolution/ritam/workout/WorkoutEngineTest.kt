@@ -1,8 +1,12 @@
 package bg.evolution.ritam.workout
 
+import bg.evolution.ritam.core.BioSeries
+import bg.evolution.ritam.core.BioSession
 import bg.evolution.ritam.core.BreathPattern
 import bg.evolution.ritam.core.IntervalProgram
 import bg.evolution.ritam.core.PhaseKind
+import bg.evolution.ritam.core.Pose
+import bg.evolution.ritam.core.PoseStep
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
@@ -124,5 +128,81 @@ class WorkoutEngineTest {
         e.start(0)
         assertThat(e.nextWakeIn(59_700)).isEqualTo(300)
         assertThat(e.nextWakeIn(10_000)).isEqualTo(1_000)
+    }
+
+    // ---- the bioenergetic exercises -----------------------------------------------------------
+
+    private val bow = BioSession(BioSeries.BOW, listOf(PoseStep(Pose.BOW, 60), PoseStep(Pose.BEND, 60)))
+
+    private fun engine(s: BioSession) = WorkoutEngine(0, s.phases(), s.steps.size, 0, s::cues)
+
+    @Test fun cuesComeOnTimeWithEveryPhase() {
+        val e = engine(bow)
+        val events = e.start(0).map { 0L to it } + run(e, 50, bow.totalSec * 1000L, 50)
+        val said = events.mapNotNull { (t, ev) -> (ev as? EngineEvent.CueDue)?.let { Triple(t, it.cue, it.phase) } }
+        val expected = bow.phases().flatMap { p -> bow.cues(p).map { p.startMs + it.atMs to it.text } }
+        assertThat(said.map { it.second.text }).isEqualTo(expected.map { it.second })
+        said.zip(expected).forEach { (s, x) -> assertThat(s.first - x.first).isIn(0L..50L) }
+        // No ticks and no "halfway" of the interval programs.
+        assertThat(events.none { it.second is EngineEvent.PhaseEnding || it.second is EngineEvent.Halfway }).isTrue()
+        assertThat(events.last().second).isEqualTo(EngineEvent.ProgramComplete)
+    }
+
+    @Test fun theEngineWakesForTheNextCue() {
+        val e = engine(bow)
+        e.start(0)
+        val phase = bow.phases().first()
+        val first = bow.cues(phase)[1]
+        e.tick(first.atMs - 300)
+        assertThat(e.nextWakeIn(first.atMs - 300)).isEqualTo(300)
+        assertThat(e.tick(first.atMs)).containsExactly(EngineEvent.CueDue(first, phase))
+    }
+
+    @Test fun aPoseCanBeBegunAtOnceAndEndedEarly() {
+        val e = engine(bow)
+        e.start(0)
+        val total = e.phases.last().endMs
+        val ready = e.phases[0].durationMs
+        // Into the pose after 5 s: everything after it moves up.
+        val begun = e.skipPhase(5_000)
+        assertThat((begun.first() as EngineEvent.PhaseStarted).phase.kind).isEqualTo(PhaseKind.POSE_HOLD)
+        assertThat(begun.filterIsInstance<EngineEvent.CueDue>().single().cue.text).isEqualTo("Остани така. Една минута.")
+        assertThat(e.phases[1].startMs).isEqualTo(5_000)
+        assertThat(e.phases.last().endMs).isEqualTo(total - (ready - 5_000))
+        // Out of it after 20 s of 60: it doesn't count as done.
+        e.skipPhase(25_000)
+        assertThat(e.phases[1].cut).isTrue()
+        assertThat(e.phases[1].durationMs).isEqualTo(20_000)
+        assertThat(e.currentPhase?.pose).isEqualTo(Pose.BEND)
+        // Ended a few seconds before its time, it does.
+        e.skipPhase(30_000)
+        e.skipPhase(85_000)
+        assertThat(e.phases[3].cut).isFalse()
+        assertThat(e.currentPhase?.kind).isEqualTo(PhaseKind.POSE_REST)
+    }
+
+    @Test fun aPoseCanBeHeldLonger() {
+        val e = engine(bow)
+        e.start(0)
+        e.skipPhase(1_000)
+        val said = run(e, 1_050, 52_000).map { it.second }.filterIsInstance<EngineEvent.CueDue>().map { it.cue.text }
+        assertThat(said).contains("Още десет секунди.")
+        e.extendPhase(30_000)
+        assertThat(e.phases[1].durationMs).isEqualTo(90_000)
+        assertThat(e.phases[2].startMs).isEqualTo(91_000)
+        val more = run(e, 52_050, 91_000).map { it.second }
+        assertThat(more.filterIsInstance<EngineEvent.CueDue>().map { it.cue.text }).containsAtLeast("Измина една минута.", "Още десет секунди.").inOrder()
+        assertThat(more.filterIsInstance<EngineEvent.PhaseStarted>().single().phase.pose).isEqualTo(Pose.BEND)
+    }
+
+    @Test fun nothingCanBeSkippedWhilePausedOrOver() {
+        val e = engine(bow)
+        e.start(0)
+        e.pause(3_000)
+        assertThat(e.skipPhase(4_000)).isEmpty()
+        assertThat(e.phases).isEqualTo(bow.phases())
+        e.resume(5_000)
+        e.finish(6_000)
+        assertThat(e.skipPhase(7_000)).isEmpty()
     }
 }

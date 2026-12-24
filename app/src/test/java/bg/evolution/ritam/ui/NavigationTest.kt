@@ -1,5 +1,7 @@
 package bg.evolution.ritam.ui
 
+import android.Manifest
+import android.app.Application
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
@@ -29,6 +31,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -84,5 +87,43 @@ class NavigationTest {
         assertThat(compose.onAllNodesWithText("Калории".uppercase()).fetchSemanticsNodes()).isEmpty()
         compose.onNodeWithText("Вчера", substring = true).assertIsDisplayed()
         compose.onNodeWithContentDescription("Назад").assertDoesNotExist()
+    }
+
+    /** What to know before the bioenergetic exercises is told once, before the first series only. */
+    @Test fun theWarningBeforeTheFirstSeriesComesOnce() {
+        Shadows.shadowOf(ApplicationProvider.getApplicationContext<Application>()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        runBlocking { graph.settings.setLastActivity(ActivityType.BIO) }
+        compose.setContent { RitamTheme { Box(Modifier.fillMaxSize()) { RitamRoot(graph) } } }
+        try {
+            waitFor("Старт")
+            compose.onNodeWithText("Старт").performClick()
+            waitFor("Преди първия път")
+            assertThat(graph.workout.inProgress).isFalse()
+            compose.onNodeWithText("По-късно").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Преди първия път").fetchSemanticsNodes().isEmpty() }
+            assertThat(graph.workout.inProgress).isFalse()
+
+            compose.onNodeWithText("Старт").performClick()
+            waitFor("Преди първия път")
+            // From here on something always moves on the screen, so it is never idle.
+            compose.mainClock.autoAdvance = false
+            compose.onNodeWithText("Разбрах, започвам").performClick()
+            fun soon(done: () -> Boolean) {
+                for (i in 1..200) {
+                    if (done()) return
+                    compose.mainClock.advanceTimeBy(32)
+                    shadowOf(Looper.getMainLooper()).idle()
+                    Thread.sleep(10)
+                }
+                error("it never happened")
+            }
+            soon { graph.workout.inProgress }
+            assertThat(graph.workout.state.value.activity).isEqualTo(ActivityType.BIO)
+            soon { "bio" in graph.settings.current.tipsSeen }
+            compose.mainClock.advanceTimeBy(1_500)
+            assertThat(compose.onAllNodesWithText("Преди първия път").fetchSemanticsNodes()).isEmpty()
+        } finally {
+            graph.workout.discard()
+        }
     }
 }

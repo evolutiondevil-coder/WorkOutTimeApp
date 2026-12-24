@@ -5,12 +5,15 @@ import androidx.test.core.app.ApplicationProvider
 import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.BgNumbers
 import bg.evolution.ritam.core.BgPhrases
+import bg.evolution.ritam.core.BgPosePhrases
 import bg.evolution.ritam.core.BreathTechnique
 import bg.evolution.ritam.core.I18n
 import bg.evolution.ritam.core.Lang
 import bg.evolution.ritam.core.Noun
 import bg.evolution.ritam.core.PaceZone
 import bg.evolution.ritam.core.PhaseKind
+import bg.evolution.ritam.core.Pose
+import bg.evolution.ritam.core.Side
 import bg.evolution.ritam.core.SpeechContent
 import bg.evolution.ritam.core.SpeechStats
 import bg.evolution.ritam.core.VoicePreset
@@ -42,7 +45,7 @@ class VoiceBankTest {
     /** What the phrases of [text] say, with the endings they were recorded with. */
     private fun said(text: String) = SpeechPlan.of(text, units::containsKey).joinToString(" ") { it.trimEnd(',', '~') }.replace(",", "")
 
-    private fun wanted(text: String) = text.lowercase().replace(",", "").let { if (it.last() in ".!") it else "$it." }
+    private fun wanted(text: String) = text.lowercase().filterNot { it in ",„“" }.let { if (it.last() in ".!") it else "$it." }
 
     @Test fun everySentenceIsSaidWordForWord() {
         val wrong = everything().filter { said(it) != wanted(it) }.take(20).toList()
@@ -150,6 +153,13 @@ class VoiceBankTest {
             }
             for (n in 0..20) yield(p.countdown(n))
             yieldAll(listOf(p.START, p.PAUSE, p.AUTO_PAUSE, p.RESUME, p.GPS_LOST, p.HR_LOST, p.TEST, p.HALFWAY, p.breathFinished(4_000L, 0, false)))
+            val b = BgPosePhrases
+            for (pose in Pose.entries) {
+                yieldAll(listOf(b.name(pose), b.leave(pose), b.half(pose)) + b.steps(pose, null) + b.steps(pose, Side.RIGHT) + b.reminders(pose))
+                for (sec in Pose.MIN_SEC..Pose.MAX_SEC + 60) yield(b.hold(pose, sec * 1000L))
+            }
+            yieldAll(listOf(b.turnOver, b.otherLeg, b.tenLeft, b.rest, b.feel))
+            for (sec in 1..3 * 3600) for (done in listOf(true, false)) yield(b.finished(sec * 1000L, done))
             for (t in BreathTechnique.entries) for (k in PhaseKind.entries.filter { it.breath }) for (first in listOf(true, false)) yield(p.breath(k, t, first))
         }
     }

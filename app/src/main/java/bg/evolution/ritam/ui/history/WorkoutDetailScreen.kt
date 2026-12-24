@@ -89,6 +89,7 @@ import bg.evolution.ritam.ui.components.RouteCanvas
 import bg.evolution.ritam.ui.components.opensInto
 import bg.evolution.ritam.ui.components.rememberLivingClock
 import bg.evolution.ritam.ui.components.wakes
+import bg.evolution.ritam.ui.components.PosePicture
 import bg.evolution.ritam.ui.components.RoundButton
 import bg.evolution.ritam.ui.components.SectionTitle
 import bg.evolution.ritam.ui.components.StatTile
@@ -103,6 +104,7 @@ import bg.evolution.ritam.ui.theme.accentOf
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import kotlin.random.Random
+import bg.evolution.ritam.core.BioSession
 import bg.evolution.ritam.core.tr
 
 /** What can be done with a saved workout besides looking at it; null actions are not offered. */
@@ -211,6 +213,11 @@ fun WorkoutDetailContent(d: WorkoutDetail, fresh: Boolean, onClose: () -> Unit, 
             Hero(d, accent)
             Spacer(Modifier.height(14.dp))
             Tiles(d)
+            w.program?.takeIf { w.activity == ActivityType.BIO }?.let(BioSession::parse)?.let {
+                Spacer(Modifier.height(22.dp))
+                SectionTitle(tr("В серията", "In the series"))
+                SeriesCard(it, accent)
+            }
             if (d.route.size >= 2) {
                 Spacer(Modifier.height(22.dp))
                 SectionTitle(tr("Маршрут", "Route"))
@@ -271,6 +278,7 @@ private fun cheer(type: ActivityType, ms: Long): String = when {
     type == ActivityType.RUN -> tr("Още едно бягане в дневника.", "One more run in the journal.")
     type == ActivityType.ROPE -> tr("Въжето е отметнато за днес.", "Rope done for today.")
     type == ActivityType.BREATH -> tr("Добре издишано. До следващия път.", "Nicely breathed. Until next time.")
+    type == ActivityType.BIO -> tr("Постой още миг и усети краката си.", "Stay a moment longer and feel your legs.")
     else -> tr("Тренировката е запазена.", "Workout saved.")
 }
 
@@ -337,6 +345,7 @@ private fun Hero(d: WorkoutDetail, accent: Accent) = LimitedLetters(1.15f) {
             w.activity.usesGps -> Triple(tr("РАЗСТОЯНИЕ", "DISTANCE"), Fmt.km(countUp(w.distanceM.toFloat()).toDouble()), tr("км", "km"))
             w.jumps > 0 -> Triple(tr("СКОКОВЕ", "JUMPS"), Fmt.int(countUp(w.jumps.toFloat()).roundToInt()), "")
             w.rounds > 0 && w.activity == ActivityType.BREATH -> Triple(tr("ЦИКЛИ", "CYCLES"), "${w.roundsDone}/${w.rounds}", "")
+            w.rounds > 0 && w.activity == ActivityType.BIO -> Triple(tr("УПРАЖНЕНИЯ", "EXERCISES"), "${w.roundsDone}/${w.rounds}", "")
             w.rounds > 0 -> Triple(tr("КРЪГОВЕ", "ROUNDS"), "${w.roundsDone}/${w.rounds}", "")
             else -> Triple("", "", "")
         }
@@ -345,7 +354,7 @@ private fun Hero(d: WorkoutDetail, accent: Accent) = LimitedLetters(1.15f) {
                 Text(label, style = MaterialTheme.typography.labelSmall, color = c.muted)
                 // The letters are chosen for the final number, so they don't change while it counts up.
                 val whole = if (w.activity.usesGps) Fmt.km(w.distanceM) else if (w.jumps > 0) Fmt.int(w.jumps) else value
-                NumberWithUnit(value, unit.ifEmpty { null }, big, accent.main, MaterialTheme.typography.titleMedium, c.muted, widest = whole)
+                NumberWithUnit(value, unit.ifEmpty { null }, big, accent.ink(c.dark), MaterialTheme.typography.titleMedium, c.muted, widest = whole)
             }
         }
     }
@@ -383,6 +392,26 @@ private fun Tiles(d: WorkoutDetail) {
                 if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
+    }
+}
+
+/** The poses of a series with the time each was meant to be held. */
+@Composable
+private fun SeriesCard(s: BioSession, accent: Accent) {
+    val c = LocalRitam.current
+    GlassCard(Modifier.fillMaxWidth()) {
+        s.poses.forEach { (pose, sec) ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                PosePicture(pose, accent, Modifier.size(44.dp))
+                Spacer(Modifier.width(12.dp))
+                FitText(pose.title, MaterialTheme.typography.bodyLarge, c.text, Modifier.weight(1f), maxLines = 2)
+                Spacer(Modifier.width(8.dp))
+                LimitedLetters(1.3f) {
+                    Text((if (pose.sides) "2 × " else "") + Fmt.clock(sec * 1000L), style = NumberStyle.copy(fontSize = 22.sp), color = c.muted, maxLines = 1)
+                }
+            }
+        }
+        if (s.rounds > 1) Text(tr("${s.rounds} пъти подред", "${s.rounds} times in a row"), style = MaterialTheme.typography.bodySmall, color = c.muted, modifier = Modifier.padding(top = 6.dp))
     }
 }
 

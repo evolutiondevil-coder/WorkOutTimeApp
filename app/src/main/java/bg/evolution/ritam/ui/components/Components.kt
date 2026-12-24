@@ -291,6 +291,33 @@ fun activityIcon(type: ActivityType): ImageVector = when (type) {
     ActivityType.ROPE -> JumpRopeIcon
     ActivityType.FREE -> Icons.Rounded.Timer
     ActivityType.BREATH -> Icons.Rounded.Air
+    ActivityType.BIO -> BowIcon
+}
+
+/** Someone in the bow: arched back, hips forward, fists in the small of the back. */
+val BowIcon: ImageVector by lazy {
+    ImageVector.Builder("Bow", 24.dp, 24.dp, 24f, 24f).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(7.6f, 1.7f)
+            arcTo(2.15f, 2.15f, 0f, true, true, 7.59f, 1.7f)
+            close()
+        }
+        // From the neck over the hips to the feet, one line drawn like a bow.
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 2.7f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            moveTo(9.3f, 7.3f); quadTo(12.9f, 9.6f, 13.6f, 12.9f)
+        }
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 2.2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            moveTo(13.6f, 12.9f); lineTo(14.6f, 17.2f); lineTo(10.4f, 21.6f); lineTo(14.2f, 21.6f)
+        }
+        // The arm: the elbow behind, the fist at the waist.
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.7f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            moveTo(9.1f, 7.6f); lineTo(5.9f, 11.4f); lineTo(10.6f, 12.6f)
+        }
+        // The bow itself.
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.2f, strokeLineCap = StrokeCap.Round) {
+            moveTo(15.4f, 3.2f); quadTo(21.8f, 12.2f, 18.6f, 21.4f)
+        }
+    }.build()
 }
 
 /** Someone in the middle of a jump, the rope passing under the feet. */

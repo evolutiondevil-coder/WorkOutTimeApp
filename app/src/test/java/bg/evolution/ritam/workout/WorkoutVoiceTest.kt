@@ -4,12 +4,16 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
+import bg.evolution.ritam.core.BioGuide
+import bg.evolution.ritam.core.BioSeries
 import bg.evolution.ritam.core.BreathCue
 import bg.evolution.ritam.core.BreathPattern
 import bg.evolution.ritam.core.BreathTechnique
 import bg.evolution.ritam.core.I18n
 import bg.evolution.ritam.core.Lang
+import bg.evolution.ritam.core.PhaseKind
 import bg.evolution.ritam.core.Phrases
+import bg.evolution.ritam.core.Pose
 import bg.evolution.ritam.core.VoicePreset
 import bg.evolution.ritam.data.AppSettings
 import com.google.common.truth.Truth.assertThat
@@ -92,6 +96,44 @@ class WorkoutVoiceTest {
             until { graph.voice.state.value.speaking == null }
             graph.workout.clearFinished()
         }
+    }
+
+    /** Every sentence of a series is heard, in order and in its own voice. */
+    @Test fun aBioenergeticSeriesIsGuidedFromStartToEnd() {
+        for (guide in listOf(BioGuide.FULL, BioGuide.BRIEF)) {
+            set({ it.bioGuide == guide && it.bioSeries == BioSeries.BOW && it.bio.poses.all { p -> p.holdSec == 45 } && it.voiceFor(ActivityType.BIO) == VoicePreset.KALOYAN }) {
+                graph.settings.setVoice(ActivityType.BIO, VoicePreset.KALOYAN)
+                graph.settings.setBioGuide(guide)
+                graph.settings.setBioSeries(BioSeries.BOW)
+                for (p in BioSeries.BOW.poses) graph.settings.setBioHold(p, 45)
+            }
+            synchronized(heard) { heard.clear() }
+            val session = graph.settings.current.bio
+            graph.workout.start(ActivityType.BIO)
+            assertThat(until { graph.workout.state.value.status == WorkoutStatus.FINISHED }).isTrue()
+            assertThat(until { heardNow().any { "Упражненията приключиха" in it.first } }).isTrue()
+            assertThat(heardNow().map { it.second }.toSet()).containsExactly(VoicePreset.KALOYAN)
+            val spoken = heardNow().map { it.first }
+            assertThat(spoken.take(3)).containsExactly("Три", "Две", "Едно").inOrder()
+            assertThat(spoken.drop(3).dropLast(1)).isEqualTo(session.phases().flatMap(session::cues).map { it.text })
+            until { graph.voice.state.value.speaking == null }
+            until { graph.workout.state.value.savedId != null }
+            graph.workout.clearFinished()
+        }
+    }
+
+    /** "Next" cuts a hold short and the voice goes on with the next pose. */
+    @Test fun nextGoesOnToTheNextPose() {
+        set({ it.bioSeries == BioSeries.BOW && it.bioGuide == BioGuide.BRIEF }) {
+            graph.settings.setBioGuide(BioGuide.BRIEF)
+            graph.settings.setBioSeries(BioSeries.BOW)
+        }
+        graph.workout.start(ActivityType.BIO)
+        assertThat(until { graph.workout.state.value.let { it.phases.getOrNull(it.phaseIndex) }?.kind == PhaseKind.POSE_HOLD }).isTrue()
+        assertThat(until { heardNow().any { "Остани така" in it.first } }).isTrue()
+        graph.workout.next()
+        assertThat(until { graph.workout.state.value.let { it.phases.getOrNull(it.phaseIndex) }?.let { it.kind == PhaseKind.POSE_READY && it.pose == Pose.BEND } == true }).isTrue()
+        assertThat(until { heardNow().any { it.first == "Наклон напред." } }).isTrue()
     }
 
     @Test fun silentBreathingSaysNothing() {

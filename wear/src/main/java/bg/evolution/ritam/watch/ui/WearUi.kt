@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Loop
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.foundation.text.BasicText
@@ -52,7 +53,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathBuilder
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -109,15 +114,32 @@ internal class Kind(val key: String, private val bg: String, private val en: Str
     val title: String get() = tr(bg, en)
 }
 
+/** Someone in the bow, as in the app on the phone. */
+private val Bow: ImageVector by lazy {
+    fun ImageVector.Builder.line(width: Float, draw: PathBuilder.() -> Unit) =
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = width, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round, pathBuilder = draw)
+    ImageVector.Builder("Bow", 24.dp, 24.dp, 24f, 24f).apply {
+        path(fill = SolidColor(Color.Black)) { moveTo(7.6f, 1.7f); arcTo(2.15f, 2.15f, 0f, true, true, 7.59f, 1.7f); close() }
+        line(2.7f) { moveTo(9.3f, 7.3f); quadTo(12.9f, 9.6f, 13.6f, 12.9f) }
+        line(2.2f) { moveTo(13.6f, 12.9f); lineTo(14.6f, 17.2f); lineTo(10.4f, 21.6f); lineTo(14.2f, 21.6f) }
+        line(1.7f) { moveTo(9.1f, 7.6f); lineTo(5.9f, 11.4f); lineTo(10.6f, 12.6f) }
+        line(1.2f) { moveTo(15.4f, 3.2f); quadTo(21.8f, 12.2f, 18.6f, 21.4f) }
+    }.build()
+}
+
 private val KINDS = listOf(
     Kind("RUN", "Бягане", "Run", Color(0xFFFF5E3A), Color(0xFFE8265E), Icons.AutoMirrored.Rounded.DirectionsRun),
     Kind("WALK", "Ходене", "Walk", Color(0xFFFFB020), Color(0xFFFF6A00), Icons.AutoMirrored.Rounded.DirectionsWalk),
     Kind("ROPE", "Въже", "Jump rope", Color(0xFFA66BFF), Color(0xFF4F46E5), Icons.Rounded.Loop),
     Kind("FREE", "Хронометър", "Stopwatch", Color(0xFF22D3B6), Color(0xFF0EA5E9), Icons.Rounded.Timer),
     Kind("BREATH", "Дишане", "Breathing", Color(0xFF4ADE9A), Color(0xFF0E9F7A), Icons.Rounded.Air),
+    Kind("BIO", "Биоенергетика", "Bioenergetics", Color(0xFFB9DC45), Color(0xFF4F9A2A), Bow),
 )
 
 internal fun kind(key: String) = KINDS.firstOrNull { it.key == key } ?: KINDS.first { it.key == "FREE" }
+
+/** The phases of the bioenergetic exercises. */
+private val POSES = setOf(LinkPhase.READY, LinkPhase.POSE, LinkPhase.FEEL)
 
 private val BREATHS = setOf(LinkPhase.INHALE, LinkPhase.HOLD, LinkPhase.EXHALE)
 
@@ -294,7 +316,7 @@ internal fun LiveScreen(r: Received, ownHr: Int?, ambient: Boolean, ambientTick:
     val active = s.activeMs + if (running) since else 0
     val phaseLeft = (s.phaseLeftMs - if (running) since else 0).coerceAtLeast(0)
     val countdownLeft = (s.countdownLeftMs - since).coerceAtLeast(0)
-    val rest = s.phase == LinkPhase.REST || s.phase == LinkPhase.COOLDOWN
+    val rest = s.phase == LinkPhase.REST || s.phase == LinkPhase.COOLDOWN || s.phase == LinkPhase.READY || s.phase == LinkPhase.FEEL
     val breath = s.phase in BREATHS
     val color = if (rest) Rest else breathColor(s.phase, k.color)
     val gps = s.activity == "RUN" || s.activity == "WALK"
@@ -335,6 +357,9 @@ internal fun LiveScreen(r: Received, ownHr: Int?, ambient: Boolean, ambientTick:
                 s.phase == LinkPhase.INHALE -> tr("ВДИШАЙ", "BREATHE IN")
                 s.phase == LinkPhase.HOLD -> tr("ЗАДРЪЖ", "HOLD")
                 s.phase == LinkPhase.EXHALE -> tr("ИЗДИШАЙ", "BREATHE OUT")
+                s.phase == LinkPhase.READY -> tr("ПРИГОТВИ СЕ", "GET READY")
+                s.phase == LinkPhase.POSE -> tr("УПРАЖНЕНИЕ", "EXERCISE")
+                s.phase == LinkPhase.FEEL -> tr("УСЕТИ ТЯЛОТО", "FEEL YOUR BODY")
                 else -> k.title.uppercase()
             }
             FitLine(label, TextStyle(color = if (ambient) Muted else color, fontSize = 12.sp, fontFamily = Sofia, fontWeight = FontWeight.SemiBold, letterSpacing = 1.5.sp), Modifier.padding(horizontal = 22.dp))
@@ -349,6 +374,7 @@ internal fun LiveScreen(r: Received, ownHr: Int?, ambient: Boolean, ambientTick:
             val line = when {
                 gps -> tr("${km(s.distanceM)} км · ${pace(s.paceNow)}", "${km(s.distanceM)} km · ${pace(s.paceNow)}")
                 breath && s.rounds > 0 -> tr("Цикъл ${s.round.coerceAtLeast(1)}/${s.rounds}", "Cycle ${s.round.coerceAtLeast(1)}/${s.rounds}")
+                s.phase in POSES -> s.label.takeIf { it.isNotEmpty() && s.phase != LinkPhase.FEEL }
                 s.rounds > 0 -> tr("Кръг ${s.round.coerceAtLeast(1)}/${s.rounds}", "Round ${s.round.coerceAtLeast(1)}/${s.rounds}") + if (s.jumps > 0) " · ${s.jumps}" else ""
                 s.jumps > 0 -> tr("${s.jumps} скока", "${s.jumps} jumps")
                 s.laps > 0 -> tr("Обиколки ${s.laps} · ${clock(s.lastLapMs)}", "Laps ${s.laps} · ${clock(s.lastLapMs)}")
@@ -360,7 +386,8 @@ internal fun LiveScreen(r: Received, ownHr: Int?, ambient: Boolean, ambientTick:
             // Side by side: one under the other they would push the buttons off the round screen.
             val total = s.phase != LinkPhase.NONE && !ambient
             Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (total) FitLine(tr("общо ${clock(active)}", "total ${clock(active)}"), TextStyle(fontFamily = Sofia, color = Muted, fontSize = 11.sp), Modifier.weight(1f, fill = false))
+                if (total && s.phase in POSES && s.round > 0) FitLine(tr("${s.round} от ${s.rounds}", "${s.round} of ${s.rounds}"), TextStyle(fontFamily = Sofia, color = Muted, fontSize = 11.sp), Modifier.weight(1f, fill = false))
+                else if (total) FitLine(tr("общо ${clock(active)}", "total ${clock(active)}"), TextStyle(fontFamily = Sofia, color = Muted, fontSize = 11.sp), Modifier.weight(1f, fill = false))
                 if (hr != null) {
                     if (total) Spacer(Modifier.width(4.dp))
                     Icon(Icons.Rounded.Favorite, null, tint = if (ambient) Muted else Heart, modifier = Modifier.size(13.dp))
@@ -401,6 +428,11 @@ private fun Controls(s: Snapshot, color: Color, onFinish: () -> Unit) {
             else -> {
                 if (s.phase == LinkPhase.NONE) {
                     FilledIconButton(onClick = { PhoneLink.command(Command.Lap) }, colors = side, modifier = Modifier.size(42.dp)) { Icon(Icons.Rounded.Flag, tr("Обиколка", "Lap")) }
+                }
+                if (s.phase == LinkPhase.READY || s.phase == LinkPhase.POSE) {
+                    FilledIconButton(onClick = { PhoneLink.command(Command.Next) }, colors = side, modifier = Modifier.size(42.dp)) {
+                        Icon(Icons.Rounded.SkipNext, if (s.phase == LinkPhase.READY) tr("Започни", "Begin") else tr("Следващо", "Next"))
+                    }
                 }
                 FilledIconButton(onClick = { PhoneLink.command(Command.Pause) }, colors = main) { Icon(Icons.Rounded.Pause, tr("Пауза", "Pause")) }
             }

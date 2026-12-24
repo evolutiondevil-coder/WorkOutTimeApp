@@ -308,6 +308,7 @@ private fun secondValue(w: WorkoutEntity): String = when {
     w.activity.usesGps && w.distanceM >= 50 -> Fmt.clock(w.activeMs) + " · " + Fmt.pace((w.activeMs / 1000.0) / w.distanceM * 1000) + tr(" /км", " /km")
     w.jumps > 0 -> Fmt.clock(w.activeMs)
     w.rounds > 0 && w.activity == ActivityType.BREATH -> tr("${w.roundsDone} от ${w.rounds} цикъла", "${w.roundsDone} of ${w.rounds} cycles")
+    w.rounds > 0 && w.activity == ActivityType.BIO -> tr("${w.roundsDone} от ${w.rounds} упражнения", "${w.roundsDone} of ${w.rounds} exercises")
     w.rounds > 0 -> tr("${w.roundsDone} от ${w.rounds} кръга", "${w.roundsDone} of ${w.rounds} rounds")
     else -> w.activity.title
 }
@@ -316,7 +317,7 @@ private fun secondValue(w: WorkoutEntity): String = when {
 private fun Empty() {
     val c = LocalRitam.current
     GlassCard(Modifier.fillMaxWidth().padding(top = 10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy((-10).dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy((-12).dp)) {
             ActivityType.entries.forEach { ActivityBadge(it, accentOf(it), size = 46.dp) }
         }
         Spacer(Modifier.height(16.dp))

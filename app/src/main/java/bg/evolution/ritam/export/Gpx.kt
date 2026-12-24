@@ -69,6 +69,7 @@ object Gpx {
             ActivityType.ROPE -> "rope"
             ActivityType.FREE -> "workout"
             ActivityType.BREATH -> "breathing"
+            ActivityType.BIO -> "bioenergetics"
         }
         val time = DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmm").format(Instant.ofEpochMilli(w.startedAt).atZone(zone))
         return "ritam-$kind-$time.gpx"

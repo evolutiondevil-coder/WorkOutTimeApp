@@ -32,7 +32,7 @@ def marked(text):
 
 def spoken(text):
     """How many words the voice says: "петстотин" is read as two, "GPS" as three letters."""
-    return sum(3 if w == "GPS" else 2 if w.lower().endswith("стотин") else 1 for w in re.findall(r"[^\W_]+", text))
+    return sum(3 if w == "GPS" else 2 if w.lower().endswith("стотин") else 1 for w in re.findall(r"[^\W_]+", text.replace("+", "")))
 
 
 def trim(x, db=-42, keep=0.02):

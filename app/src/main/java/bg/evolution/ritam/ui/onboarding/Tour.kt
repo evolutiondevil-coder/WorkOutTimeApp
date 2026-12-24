@@ -76,6 +76,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.tr
 import bg.evolution.ritam.ui.theme.LocalRitam
 import bg.evolution.ritam.ui.theme.RunAccent
@@ -92,19 +93,31 @@ import kotlin.math.roundToInt
 enum class TourSpot {
     ACTIVITIES, MODE, VOICE, START, JOURNAL, SETTINGS;
 
-    /** The title, for the home screen as it is: with breathing chosen, two spots are its own. */
-    fun title(breath: Boolean): String = when {
-        breath && this == MODE -> tr("Упражнение за дишане", "Breathing exercise")
-        breath && this == VOICE -> tr("Глас при дишане", "Voice for breathing")
+    /** The title, for the home screen as it is: with breathing or the poses chosen, two spots are their own. */
+    fun title(type: ActivityType?): String = when {
+        bio(type) && this == MODE -> tr("Коя серия", "Which series")
+        breath(type) && this == MODE -> tr("Упражнение за дишане", "Breathing exercise")
+        breath(type) && this == VOICE -> tr("Глас при дишане", "Voice for breathing")
         else -> title
     }
 
-    fun text(breath: Boolean): String = when {
-        breath && this == MODE -> tr(
+    private fun breath(type: ActivityType?) = type == ActivityType.BREATH
+    private fun bio(type: ActivityType?) = type == ActivityType.BIO
+
+    fun text(type: ActivityType?): String = when {
+        bio(type) && this == MODE -> tr(
+            "Лъкът и наклонът на Лоуен, кратка, пълна или своя серия. Там виждаш и как се прави всяко упражнение и колко време се държи.",
+            "Lowen’s bow and bend, a short, full or your own series. There you also see how each exercise is done and for how long.",
+        )
+        bio(type) && this == VOICE -> tr(
+            "Гласът те води стъпка по стъпка. До него, в „Казва“, избираш колко да говори: подробно, кратко или само тонове.",
+            "The voice guides you step by step. Next to it, under “Says”, choose how much it says: in full, briefly or just tones.",
+        )
+        breath(type) && this == MODE -> tr(
             "4-7-8 на д-р Андрю Уайл, кутия или свое. Там настройваш и секундите, и колко цикъла да направиш.",
             "Dr. Andrew Weil’s 4-7-8, box or your own. The seconds and the number of cycles are set there too.",
         )
-        breath && this == VOICE -> tr(
+        breath(type) && this == VOICE -> tr(
             "Глас, тонове или тишина: така разбираш кога да вдишаш, да задържиш и да издишаш.",
             "A voice, tones or silence: that’s how you know when to breathe in, hold and breathe out.",
         )
@@ -122,8 +135,8 @@ enum class TourSpot {
 
     val text: String get() = when (this) {
         ACTIVITIES -> tr(
-            "Плъзни встрани или докосни икона: бягане и ходене с GPS, въже с броене на скоковете, хронометър за всичко останало и дишане — за спокойствие.",
-            "Swipe sideways or tap an icon: running and walking with GPS, the jump rope with a jump counter, a stopwatch for everything else, and breathing for calm.",
+            "Плъзни встрани или докосни икона: бягане и ходене с GPS, въже с броене на скоковете, хронометър за всичко останало, дишане и биоенергетика.",
+            "Swipe sideways or tap an icon: running and walking with GPS, the jump rope with a jump counter, a stopwatch for everything else, breathing and bioenergetics.",
         )
         MODE -> tr(
             "„Свободно“ е обикновен хронометър. „Интервали“ редува работа и почивка по програма: Табата, боксови рундове или твоя собствена.",
@@ -177,7 +190,7 @@ fun Modifier.tourSpot(spot: TourSpot, roomBelowPx: Float = 0f): Modifier = compo
  * ring circles, with a card that says what it is. Tap anywhere to go on.
  */
 @Composable
-fun TourOverlay(tour: TourState, onFinish: () -> Unit, modifier: Modifier = Modifier, startIndex: Int = 0, breath: Boolean = false) {
+fun TourOverlay(tour: TourState, onFinish: () -> Unit, modifier: Modifier = Modifier, startIndex: Int = 0, type: ActivityType? = null) {
     val c = LocalRitam.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -310,11 +323,11 @@ fun TourOverlay(tour: TourState, onFinish: () -> Unit, modifier: Modifier = Modi
                     .padding(18.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(s.title(breath), style = MaterialTheme.typography.titleMedium, color = c.text, modifier = Modifier.weight(1f))
+                    Text(s.title(type), style = MaterialTheme.typography.titleMedium, color = c.text, modifier = Modifier.weight(1f))
                     Text("${i + 1}/${spots.size}", style = MaterialTheme.typography.labelMedium, color = c.faint)
                 }
                 Spacer(Modifier.height(6.dp))
-                Text(s.text(breath), style = MaterialTheme.typography.bodyMedium, color = c.muted)
+                Text(s.text(type), style = MaterialTheme.typography.bodyMedium, color = c.muted)
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     BoxWithConstraints(Modifier.weight(1f)) {

@@ -102,6 +102,16 @@ class WearScreenshotTest {
         )
     }
 
+    private fun pose(phase: LinkPhase, status: LinkStatus = LinkStatus.RUNNING) = received(
+        Snapshot(
+            activity = "BIO", status = status, activeMs = 131_000, phase = phase, phaseLeftMs = if (phase == LinkPhase.READY) 18_300 else 41_300,
+            phaseDurationMs = if (phase == LinkPhase.READY) 32_000 else 60_000, round = 3, rounds = 4, label = "Лък",
+        ),
+    )
+
+    @Test fun poseReady() = shot("w10-pose-ready") { LiveScreen(pose(LinkPhase.READY), null, false, 0) }
+    @Test fun poseHold() = shot("w10-pose-hold") { LiveScreen(pose(LinkPhase.POSE), 84, false, 0) }
+
     @Test fun paused() = shot("w5-paused") {
         LiveScreen(received(Snapshot(activity = "FREE", status = LinkStatus.PAUSED, activeMs = 754_000, laps = 2, lastLapMs = 290_000)), null, false, 0)
     }

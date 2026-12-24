@@ -13,8 +13,9 @@ object Shortcuts {
     private val icons = listOf(
         ActivityType.RUN to R.drawable.shortcut_run,
         ActivityType.ROPE to R.drawable.shortcut_rope,
-        ActivityType.FREE to R.drawable.shortcut_free,
         ActivityType.BREATH to R.drawable.shortcut_breath,
+        ActivityType.BIO to R.drawable.shortcut_bio,
+        ActivityType.FREE to R.drawable.shortcut_free,
     )
 
     /** In the app's language, so it is called again when that changes. */

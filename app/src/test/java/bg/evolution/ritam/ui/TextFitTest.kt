@@ -2,14 +2,19 @@ package bg.evolution.ritam.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.AnnounceSettings
+import bg.evolution.ritam.core.BioGuide
+import bg.evolution.ritam.core.BioSeries
 import bg.evolution.ritam.core.BreathCue
 import bg.evolution.ritam.core.BreathPattern
 import bg.evolution.ritam.core.BreathTechnique
 import bg.evolution.ritam.core.IntervalProgram
+import bg.evolution.ritam.core.Pose
 import bg.evolution.ritam.core.Split
 import bg.evolution.ritam.core.VoicePreset
+import bg.evolution.ritam.core.tr
 import bg.evolution.ritam.data.WorkoutDetail
 import bg.evolution.ritam.data.WorkoutEntity
 import bg.evolution.ritam.sensors.FoundDevice
@@ -17,6 +22,8 @@ import bg.evolution.ritam.ui.components.SheetBody
 import bg.evolution.ritam.ui.history.ExportActions
 import bg.evolution.ritam.ui.history.HistoryScreen
 import bg.evolution.ritam.ui.history.WorkoutDetailContent
+import bg.evolution.ritam.ui.home.BioSafety
+import bg.evolution.ritam.ui.home.BioSheet
 import bg.evolution.ritam.ui.home.HomeScreen
 import bg.evolution.ritam.ui.home.HomeSheet
 import bg.evolution.ritam.ui.home.HomeSheetContent
@@ -79,6 +86,15 @@ class TextFitTest : TextFit() {
             runBlocking { graph.settings.setBreathCue(cue); graph.settings.setBreathTechnique(t) }
             check("home breath $cue $t", screen = homeTabs())
         }
+        last(ActivityType.BIO)
+        for (series in BioSeries.entries) for (guide in BioGuide.entries) {
+            runBlocking {
+                graph.settings.setBioSeries(series)
+                graph.settings.setBioGuide(guide)
+                graph.settings.setBioRounds(series, 10)
+            }
+            check("home bio $series $guide", screen = homeTabs())
+        }
         report("homeSetUp")
     }
 
@@ -87,7 +103,7 @@ class TextFitTest : TextFit() {
         try {
             for ((name, s) in listOf("ready" to UpdateState.ReadyToInstall(release(), File("u.apk")), "downloading" to UpdateState.Downloading(release(), 0.42f))) {
                 state.value = s
-                for (t in listOf(ActivityType.RUN, ActivityType.BREATH)) {
+                for (t in listOf(ActivityType.RUN, ActivityType.BREATH, ActivityType.BIO)) {
                     last(t)
                     check("notice $name ${t.name}", screen = homeTabs())
                 }
@@ -126,6 +142,24 @@ class TextFitTest : TextFit() {
             }
             sheet("exercise $t", HomeSheet.EXERCISE, ActivityType.BREATH)
         }
+        for (guide in BioGuide.entries) {
+            runBlocking { graph.settings.setBioGuide(guide) }
+            sheet("bio tells $guide", HomeSheet.TELLS, ActivityType.BIO)
+            sheet("bio voice $guide", HomeSheet.VOICE, ActivityType.BIO)
+        }
+        runBlocking { graph.settings.setBioGuide(BioGuide.FULL) }
+        for (series in BioSeries.entries) {
+            runBlocking {
+                graph.settings.setBioSeries(series)
+                graph.settings.setBioRounds(series, 10)
+                for (p in Pose.entries) graph.settings.setBioHold(p, 14 * 60 + 30)
+            }
+            sheet("bio $series", HomeSheet.EXERCISE, ActivityType.BIO)
+        }
+        for (p in Pose.entries) check("bio how to $p", whole = true, on = listOf(phones[0], phones[4], phones[7])) {
+            SheetBody(HomeSheet.EXERCISE.title(ActivityType.BIO)) { BioSheet(graph.settings.flow.collectAsState().value, accentOf(ActivityType.BIO), graph, startOpen = p) }
+        }
+        check("bio safety", whole = true) { SheetBody(tr("Преди първия път", "Before the first time")) { BioSafety({}, {}) } }
         runBlocking { graph.settings.setVoiceEnabled(false) }
         sheet("voice off", HomeSheet.VOICE, ActivityType.RUN)
         report("sheets")
@@ -151,6 +185,7 @@ class TextFitTest : TextFit() {
             "rope" to detail(WorkoutEntity(id = 1, activity = ActivityType.ROPE, startedAt = now, endedAt = now, activeMs = 4_515_000, jumps = 12_345, kcal = 410, finished = true)),
             "free" to detail(WorkoutEntity(id = 1, activity = ActivityType.FREE, startedAt = now, endedAt = now, activeMs = 14_515_000, kcal = 410, finished = true), laps = laps(12)),
             "breath" to detail(WorkoutEntity(id = 1, activity = ActivityType.BREATH, startedAt = now, endedAt = now, activeMs = 1_480_000, program = BreathPattern.own(12, 12, 12, 12, cycles = 20).saved, rounds = 20, roundsDone = 20, finished = true)),
+            "bio" to detail(WorkoutEntity(id = 1, activity = ActivityType.BIO, startedAt = now, endedAt = now, activeMs = 5_026_000, program = bio(BioSeries.FULL, 10).saved, rounds = 80, roundsDone = 78, kcal = 410, finished = true)),
         )
         for ((name, d) in all) for (fresh in listOf(true, false)) {
             check("results $name fresh=$fresh", whole = true, advanceMs = 4_000) {
@@ -171,6 +206,7 @@ class TextFitTest : TextFit() {
             graph.settings.setSpeechRate(1.3f)
             graph.settings.setHrDevice("AA:BB", "Polar H10 8A2B4C21")
             graph.settings.setProfile(150, 100)
+            graph.settings.setBioGuide(BioGuide.TONES)
         }
         check("settings changed", whole = true) { SettingsScreen(graph, onPair = {}) }
         report("settings")
@@ -202,14 +238,14 @@ class TextFitTest : TextFit() {
 
     @Test fun tour() {
         seed()
-        for (breath in listOf(false, true)) {
-            last(if (breath) ActivityType.BREATH else ActivityType.RUN)
+        for (type in listOf(ActivityType.RUN, ActivityType.BREATH, ActivityType.BIO)) {
+            last(type)
             for (i in 0..5) {
                 val tour = TourState()
-                check("tour $i breath=$breath", covered = true, advanceMs = 3_000) {
+                check("tour $i $type", covered = true, advanceMs = 3_000) {
                     CompositionLocalProvider(LocalTour provides tour) {
                         Tabs(Tab.HOME, {}, { HomeScreen(graph, {}) }, {}, {})
-                        TourOverlay(tour, onFinish = {}, startIndex = i, breath = breath)
+                        TourOverlay(tour, onFinish = {}, startIndex = i, type = type)
                     }
                 }
             }

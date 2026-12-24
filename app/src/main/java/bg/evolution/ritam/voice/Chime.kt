@@ -14,7 +14,11 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /** Short, soft sounds synthesised on the phone (no audio files): bells instead of harsh beeps. */
-enum class Sound(val notes: List<Pair<Double, Int>>, val gain: Float) {
+enum class Sound(
+    val notes: List<Pair<Double, Int>>, val gain: Float,
+    /** How long it rings after the last note, and how fast it fades. */
+    val ringMs: Int = 550, val fade: Double = 7.5,
+) {
     /** Countdown "3, 2, 1". */
     TICK(listOf(880.0 to 0), 0.55f),
     /** Start / work phase begins: rising fifth. */
@@ -31,6 +35,10 @@ enum class Sound(val notes: List<Pair<Double, Int>>, val gain: Float) {
     BREATH_HOLD(listOf(587.0 to 0), 0.3f),
     /** Breathing: breathe out, a slow fall. */
     BREATH_OUT(listOf(523.0 to 0, 392.0 to 220), 0.42f),
+    /** A pose begins: a singing bowl. */
+    POSE_ON(listOf(293.7 to 0, 440.0 to 30), 0.55f, ringMs = 1_900, fade = 2.2),
+    /** A pose ends: two lower strokes of it. */
+    POSE_OFF(listOf(440.0 to 0, 293.7 to 420), 0.5f, ringMs = 1_600, fade = 2.6),
 }
 
 class Chime(private val context: Context) {
@@ -45,14 +53,14 @@ class Chime(private val context: Context) {
     /** A bell-like tone: a sine with a few soft overtones and an exponential fade. */
     private fun render(sound: Sound): ShortArray {
         val lastStart = sound.notes.maxOf { it.second }
-        val length = (rate * (lastStart / 1000.0 + 0.55)).toInt()
+        val length = (rate * ((lastStart + sound.ringMs) / 1000.0)).toInt()
         val buf = FloatArray(length)
         for ((freq, startMs) in sound.notes) {
             val start = rate * startMs / 1000
             for (i in 0 until length - start) {
                 val t = i.toDouble() / rate
                 val attack = min(1.0, t / 0.004)
-                val env = attack * exp(-t * 7.5)
+                val env = attack * exp(-t * sound.fade)
                 val v = sin(2 * PI * freq * t) + 0.28 * sin(2 * PI * freq * 2 * t) * exp(-t * 6) + 0.1 * sin(2 * PI * freq * 3 * t) * exp(-t * 12)
                 buf[start + i] += (v * env).toFloat()
             }

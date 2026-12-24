@@ -67,6 +67,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -143,7 +144,6 @@ import bg.evolution.ritam.workout.WorkoutStatus
 import bg.evolution.ritam.core.tr
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.draw.shadow
-import bg.evolution.ritam.core.BreathPattern
 import bg.evolution.ritam.core.IntervalProgram
 import bg.evolution.ritam.core.breathTitle
 import kotlinx.coroutines.delay
@@ -158,8 +158,8 @@ fun WorkoutScreen(graph: AppGraph) {
     val c = LocalController(graph)
     val context = LocalContext.current
     BackHandler { (context as? Activity)?.moveTaskToBack(true) }
-    // Breathing is followed on the screen, so it stays on.
-    if (settings.keepScreenOn || live.activity == ActivityType.BREATH) {
+    // Breathing and the poses are followed on the screen, so it stays on.
+    if (settings.keepScreenOn || live.breath != null || live.bio != null) {
         val view = LocalView.current
         DisposableEffect(Unit) {
             view.keepScreenOn = true
@@ -218,12 +218,15 @@ class WorkoutActions(
     val finish: () -> Unit,
     val discard: () -> Unit,
     val skipCountdown: () -> Unit,
+    /** The bioenergetic exercises: on to the next part, and holding the pose longer. */
+    val next: () -> Unit = {},
+    val longer: () -> Unit = {},
 )
 
 @Composable
 private fun LocalController(graph: AppGraph) = remember(graph) {
     val w = graph.workout
-    WorkoutActions(w::pause, w::resume, w::lap, { w.finish() }, w::discard, w::skipCountdown)
+    WorkoutActions(w::pause, w::resume, w::lap, { w.finish() }, w::discard, w::skipCountdown, w::next, { w.extend() })
 }
 
 @Composable
@@ -233,10 +236,10 @@ fun WorkoutContent(
     gps: GpsStatus,
     actions: WorkoutActions,
     // The clock stands still while paused, and so does the screen.
-    ticker: State<Long> = rememberTicker(live.status == WorkoutStatus.RUNNING || live.status == WorkoutStatus.COUNTDOWN, smooth = live.breath != null),
+    ticker: State<Long> = rememberTicker(live.status == WorkoutStatus.RUNNING || live.status == WorkoutStatus.COUNTDOWN, smooth = live.breath != null || live.bio != null),
 ) {
     val phase = live.currentPhase?.takeIf { !live.programComplete }
-    val calm = phase != null && phase.kind != PhaseKind.WORK && !phase.kind.breath
+    val calm = phase != null && phase.kind != PhaseKind.WORK && phase.kind != PhaseKind.POSE_HOLD && !phase.kind.breath
     val accent = if (calm) RestAccent else accentOf(live.activity)
     val paused = live.status == WorkoutStatus.PAUSED
     var locked by remember { mutableStateOf(false) }
@@ -250,7 +253,10 @@ fun WorkoutContent(
         val clock: @Composable ColumnScope.() -> Unit = {
             if (live.breath != null) {
                 BreathView(live, ticker, actions.skipCountdown, Modifier.fillMaxWidth().weight(1f))
-                BreathProgress(live, live.breath, ticker)
+                Progress(live, ticker) { breathProgress(live, live.breath, it) }
+            } else if (live.bio != null) {
+                PoseView(live, ticker, accent, actions, Modifier.fillMaxWidth().weight(1f))
+                Progress(live, ticker) { poseProgress(live, it) }
             } else {
                 Dial(live, ticker, accent, actions, Modifier.fillMaxWidth().weight(1f))
                 Subtitle(speaking, accent)
@@ -368,9 +374,9 @@ private fun LiveRoute(live: LiveWorkout, accent: Accent, modifier: Modifier) {
 
 /** "Цикъл 2 от 4 · остават 0:57": new text once a second, not once a frame. */
 @Composable
-private fun BreathProgress(live: LiveWorkout, breath: BreathPattern, ticker: State<Long>) {
-    val text by remember(live, breath) { derivedStateOf { breathProgress(live, breath, live.activeMs(ticker.value)) } }
-    Text(text, style = MaterialTheme.typography.labelLarge, color = LocalRitam.current.muted, modifier = Modifier.padding(vertical = 8.dp))
+private fun Progress(live: LiveWorkout, ticker: State<Long>, line: (activeMs: Long) -> String) {
+    val text by remember(live) { derivedStateOf { line(live.activeMs(ticker.value)) } }
+    FitText(text, MaterialTheme.typography.labelLarge, LocalRitam.current.muted, Modifier.padding(vertical = 8.dp))
 }
 
 @Composable
@@ -386,11 +392,12 @@ private fun TopBar(live: LiveWorkout, gps: GpsStatus, accent: Accent, locked: Bo
                 live.autoPaused -> tr("Автопауза", "Auto pause")
                 live.status == WorkoutStatus.PAUSED -> tr("Пауза", "Paused")
                 live.breath != null -> live.breath.counts
+                live.bio != null -> live.bio.title
                 live.program != null -> IntervalProgram.displayName(live.program.name)
                 else -> tr("Свободно", "Free")
             }
             AnimatedContent(sub, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(200)) }, label = "sub") {
-                FitText(it, MaterialTheme.typography.bodySmall, if (live.status == WorkoutStatus.PAUSED) accent.main else c.muted)
+                FitText(it, MaterialTheme.typography.bodySmall, if (live.status == WorkoutStatus.PAUSED) accent.ink(c.dark) else c.muted)
             }
         }
         if (live.activity.usesGps) GpsDot(live, gps)
@@ -600,9 +607,11 @@ private fun Modifier.fadingEdges(scroll: ScrollState) = graphicsLayer {
 private fun RoundDots(live: LiveWorkout, accent: Accent) {
     val c = LocalRitam.current
     val rounds = live.rounds.takeIf { it > 0 } ?: return
-    val current = live.currentPhase?.round ?: 0
-    // A round is done after its work; a breathing cycle only after its last breath.
-    val workNow = live.currentPhase?.kind == PhaseKind.WORK || live.breath != null
+    // After the last pose all of them are over.
+    val current = live.currentPhase?.let { if (it.kind == PhaseKind.POSE_REST) rounds + 1 else it.round } ?: 0
+    // A round is done after its work; a breathing cycle only after its last breath, and a pose after its hold.
+    val workNow = live.currentPhase?.kind == PhaseKind.WORK || live.breath != null || live.bio != null
+    val skipped = remember(live.phases) { live.phases.filter { it.cut && it.kind == PhaseKind.POSE_HOLD }.map { it.round }.toSet() }
     val pulse = rememberInfiniteTransition(label = "dot").animateFloat(0.4f, 1f, infiniteRepeatable(tween(700, easing = LinearEasing), RepeatMode.Reverse), label = "dotPulse")
     val main = accentOf(live.activity)
     Canvas(Modifier.fillMaxWidth().height(12.dp).padding(horizontal = 8.dp)) {
@@ -614,6 +623,7 @@ private fun RoundDots(live: LiveWorkout, accent: Accent) {
         for (i in 1..n) {
             val done = i < current || (i == current && !workNow) || live.programComplete
             val color = when {
+                done && i in skipped -> main.main.copy(alpha = 0.35f)
                 done -> main.main
                 i == current -> main.main.copy(alpha = pulse.value)
                 else -> c.text.copy(alpha = 0.12f)
@@ -655,8 +665,8 @@ private fun tiles(live: LiveWorkout): List<Tile> = buildList {
             kcal?.let(::add)
             if (live.program != null) add(Tile(tr("Кръг", "Round"), "${live.currentPhase?.round?.coerceAtLeast(1) ?: 1}/${live.program.rounds}"))
         }
-        // The pulse is in the top bar; nothing else to look at while breathing.
-        ActivityType.BREATH -> Unit
+        // The pulse is in the top bar; nothing else to look at while breathing or in a pose.
+        ActivityType.BREATH, ActivityType.BIO -> Unit
         ActivityType.FREE -> {
             add(Tile(tr("Обиколки", "Laps"), "${live.laps.size}"))
             add(Tile(tr("Последна", "Last"), live.laps.lastOrNull()?.let { Fmt.clock(it.durationMs) } ?: "–:––"))
@@ -725,6 +735,8 @@ private fun Controls(live: LiveWorkout, accent: Accent, actions: WorkoutActions,
         when {
             counting -> Side(tr("Отказ", "Cancel")) { RoundButton(actions.discard, size = SIDE, background = sideBg, shape = SideShape) { Icon(Icons.Rounded.Close, tr("Отказ", "Cancel"), tint = c.text) } }
             paused -> Side(tr("Изтрий", "Delete")) { RoundButton(onDiscard, size = SIDE, background = sideBg, shape = SideShape) { Icon(Icons.Rounded.DeleteOutline, tr("Изтрий", "Delete"), tint = c.text) } }
+            live.currentPhase?.kind == PhaseKind.POSE_READY -> Side(tr("Започни", "Begin")) { RoundButton(actions.next, size = SIDE, background = sideBg, shape = SideShape) { Icon(Icons.Rounded.SkipNext, tr("Започни", "Begin"), tint = c.text) } }
+            live.currentPhase?.kind == PhaseKind.POSE_HOLD -> Side(tr("Следващо", "Next")) { RoundButton(actions.next, size = SIDE, background = sideBg, shape = SideShape) { Icon(Icons.Rounded.SkipNext, tr("Следващо", "Next"), tint = c.text) } }
             live.phases.isEmpty() -> Side(tr("Обиколка", "Lap")) { RoundButton(actions.lap, size = SIDE, background = sideBg, shape = SideShape) { Icon(Icons.Rounded.Flag, tr("Обиколка", "Lap"), tint = c.text) } }
         }
         MainButton(

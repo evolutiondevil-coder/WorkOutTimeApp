@@ -34,10 +34,14 @@ import androidx.test.core.app.ApplicationProvider
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.AppLanguage
+import bg.evolution.ritam.core.BioGuide
+import bg.evolution.ritam.core.BioSeries
+import bg.evolution.ritam.core.BioSession
 import bg.evolution.ritam.core.BreathPattern
 import bg.evolution.ritam.core.I18n
 import bg.evolution.ritam.core.IntervalProgram
 import bg.evolution.ritam.core.Lang
+import bg.evolution.ritam.core.PoseStep
 import bg.evolution.ritam.core.Split
 import bg.evolution.ritam.core.SplitKind
 import bg.evolution.ritam.data.WorkoutEntity
@@ -263,7 +267,11 @@ abstract class TextFit {
         r.insert(WorkoutEntity(activity = ActivityType.FREE, startedAt = now - 3 * day, endedAt = now, activeMs = 5_260_000, rounds = 12, roundsDone = 10, program = IntervalProgram.PRESETS[2].name, finished = true))
         r.insert(WorkoutEntity(activity = ActivityType.FREE, startedAt = now - 13 * day, endedAt = now, activeMs = 7_260_000, finished = true))
         r.insert(WorkoutEntity(activity = ActivityType.BREATH, startedAt = now - 4 * day, endedAt = now, activeMs = 80_000, program = BreathPattern.relax().saved, rounds = 4, roundsDone = 4, finished = true))
+        r.insert(WorkoutEntity(activity = ActivityType.BIO, startedAt = now - 14 * day, endedAt = now, activeMs = 5_026_000, program = bio(BioSeries.FULL, 10).saved, rounds = 80, roundsDone = 78, finished = true))
     }
+
+    protected fun bio(series: BioSeries, rounds: Int = 1, guide: BioGuide = BioGuide.FULL) =
+        BioSession(series, series.poses.map { PoseStep(it, it.defaultSec) }, rounds, guide)
 
     protected val noActions = WorkoutActions({}, {}, {}, {}, {}, {})
 

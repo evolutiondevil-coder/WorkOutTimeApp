@@ -68,6 +68,7 @@ import kotlinx.coroutines.launch
 import bg.evolution.ritam.sensors.GpsState
 import bg.evolution.ritam.ui.history.HistoryScreen
 import bg.evolution.ritam.ui.history.WorkoutDetailScreen
+import bg.evolution.ritam.ui.home.BioSafetySheet
 import bg.evolution.ritam.ui.home.HomeScreen
 import bg.evolution.ritam.ui.settings.HeartRatePairingScreen
 import bg.evolution.ritam.ui.settings.SettingsScreen
@@ -145,6 +146,8 @@ enum class Tab { HOME, HISTORY, SETTINGS }
 /** "Later" on the update screen: offer that version again the next day. */
 private const val LATER_MS = 24 * 3600_000L
 
+private const val TIP_BIO = "bio"
+
 /** Screens opened on top of the tabs. */
 sealed interface Overlay {
     data class Detail(val id: Long) : Overlay
@@ -176,7 +179,14 @@ fun RitamRoot(graph: AppGraph, startRequest: ActivityType? = null, onStartHandle
         graph.workout.start(type)
     }
 
-    fun start(type: ActivityType) {
+    // What to know before the first series of poses.
+    var askFirst by rememberSaveable { mutableStateOf(false) }
+
+    fun start(type: ActivityType, warned: Boolean = false) {
+        if (type == ActivityType.BIO && !warned && TIP_BIO !in graph.settings.current.tipsSeen) {
+            askFirst = true
+            return
+        }
         val needed = buildList {
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
             if (type.usesGps) { add(Manifest.permission.ACCESS_FINE_LOCATION); add(Manifest.permission.ACCESS_COARSE_LOCATION) }
@@ -244,6 +254,17 @@ fun RitamRoot(graph: AppGraph, startRequest: ActivityType? = null, onStartHandle
     }
     LaunchedEffect(update.release() == null) { if (update.release() == null) updateSheet = false }
     val showUpdate = updateSheet && route == "tabs"
+
+    if (askFirst) {
+        BioSafetySheet(
+            onStart = {
+                askFirst = false
+                scope.launch { graph.settings.markTipSeen(TIP_BIO) }
+                start(ActivityType.BIO, warned = true)
+            },
+            onLater = { askFirst = false },
+        )
+    }
 
     CompositionLocalProvider(LocalTour provides tour) {
     // The theme's own background, or the dark window would show through when screens change.
@@ -318,7 +339,7 @@ fun RitamRoot(graph: AppGraph, startRequest: ActivityType? = null, onStartHandle
         WelcomeScreen(graph, onDone = { welcomeSeen = true })
     }
     if (showTour) {
-        TourOverlay(tour, onFinish = { scope.launch { graph.settings.setOnboardingDone(true) } }, breath = settings.lastActivity == ActivityType.BREATH)
+        TourOverlay(tour, onFinish = { scope.launch { graph.settings.setOnboardingDone(true) } }, type = settings.lastActivity)
     }
     AnimatedVisibility(
         showUpdate,

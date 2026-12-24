@@ -6,6 +6,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.PixelCopy
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
@@ -30,6 +31,11 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
 import bg.evolution.ritam.AppGraph
+import bg.evolution.ritam.core.BioGuide
+import bg.evolution.ritam.core.BioSeries
+import bg.evolution.ritam.core.BioSession
+import bg.evolution.ritam.core.Pose
+import bg.evolution.ritam.core.PoseStep
 import bg.evolution.ritam.core.SpeechStats
 import bg.evolution.ritam.core.SpeechContent
 import bg.evolution.ritam.core.Phrases
@@ -59,6 +65,8 @@ import bg.evolution.ritam.ui.history.WorkoutDetailContent
 import bg.evolution.ritam.ui.components.SheetBody
 import bg.evolution.ritam.ui.components.SheetShape
 import bg.evolution.ritam.ui.components.sheetColor
+import bg.evolution.ritam.ui.home.BioSafety
+import bg.evolution.ritam.ui.home.BioSheet
 import bg.evolution.ritam.ui.home.HomeScreen
 import bg.evolution.ritam.ui.home.HomeSheet
 import bg.evolution.ritam.ui.home.HomeSheetContent
@@ -90,7 +98,9 @@ import org.robolectric.annotation.GraphicsMode
 import bg.evolution.ritam.core.BreathCue
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.robolectric.util.ReflectionHelpers
+import org.robolectric.shadows.ShadowSystemClock
 import java.io.File
+import java.time.Duration
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -131,7 +141,7 @@ class ScreenshotTest {
 
     private fun <T> withContext(block: suspend () -> T): T = runBlocking(Dispatchers.IO) { block() }
 
-    private fun shot(name: String, theme: ThemeMode = ThemeMode.DARK, advanceMs: Long = 1_500, scrollToEnd: Boolean = false, content: @Composable () -> Unit) {
+    private fun shot(name: String, theme: ThemeMode = ThemeMode.DARK, advanceMs: Long = 1_500, scrollToEnd: Boolean = false, clockMs: Long = 0, content: @Composable () -> Unit) {
         compose.mainClock.autoAdvance = false
         compose.setContent { RitamTheme(theme) { Box(Modifier.fillMaxSize()) { content() } } }
         // The journal is read on another thread, on the real clock.
@@ -141,6 +151,11 @@ class ScreenshotTest {
             shadowOf(Looper.getMainLooper()).idle()
         }
         compose.mainClock.advanceTimeBy(advanceMs)
+        // What moves by the phone's own clock, which stands still here.
+        for (i in 0 until clockMs / 100) {
+            ShadowSystemClock.advanceBy(Duration.ofMillis(100))
+            compose.mainClock.advanceTimeBy(16)
+        }
         if (scrollToEnd) repeat(4) {
             compose.onRoot().performTouchInput { swipeUp(startY = bottom * 0.6f, endY = top + 10f, durationMillis = 120) }
             compose.mainClock.advanceTimeBy(1_500)
@@ -559,7 +574,7 @@ class ScreenshotTest {
         shot(name, advanceMs = 3_000) {
             CompositionLocalProvider(LocalTour provides tour) {
                 Tabs(Tab.HOME, {}, { HomeScreen(graph, {}) }, {}, {})
-                TourOverlay(tour, onFinish = {}, startIndex = step, breath = true)
+                TourOverlay(tour, onFinish = {}, startIndex = step, type = ActivityType.BREATH)
             }
         }
     }
@@ -575,6 +590,110 @@ class ScreenshotTest {
         val ticker = mutableLongStateOf(now)
         shot("61-en-workout-breath") { WorkoutContent(breathLive(now, BreathPattern.relax(), PhaseKind.HOLD_IN, 1, 2_000), "Hold.", GpsStatus(), noActions, ticker) }
     }
+
+    // ---- bioenergetics -----------------------------------------------------------------------
+
+    private fun bioHome(series: BioSeries = BioSeries.SHORT, guide: BioGuide = BioGuide.FULL) = runBlocking {
+        graph.settings.setLastActivity(ActivityType.BIO)
+        graph.settings.setBioSeries(series)
+        graph.settings.setBioGuide(guide)
+    }
+
+    @Test fun homeBio() { bioHome(); shot("80-home-bio") { Tabs(Tab.HOME, {}, { HomeScreen(graph, {}) }, {}, {}) } }
+
+    @Test @Config(qualifiers = NARROW)
+    fun homeBioNarrowLight() { bioHome(BioSeries.FULL, BioGuide.TONES); shot("80-home-bio-narrow-light", ThemeMode.LIGHT) { Tabs(Tab.HOME, {}, { HomeScreen(graph, {}) }, {}, {}) } }
+
+    @Test @Config(qualifiers = "bg-w411dp-h1500dp-xhdpi")
+    fun sheetBio() { bioHome(); sheetShot("81-sheet-bio", HomeSheet.EXERCISE, ActivityType.BIO) }
+
+    @Test @Config(qualifiers = "bg-w360dp-h1900dp-xhdpi")
+    fun sheetBioOwnNarrowLight() {
+        bioHome(BioSeries.OWN)
+        runBlocking { graph.settings.setBioRounds(BioSeries.OWN, 2) }
+        sheetShot("81-sheet-bio-own-narrow-light", HomeSheet.EXERCISE, ActivityType.BIO, ThemeMode.LIGHT)
+    }
+
+    /** How the bow is done, opened in the list. */
+    @Test @Config(qualifiers = "bg-w411dp-h1900dp-xhdpi")
+    fun sheetBioHowTo() {
+        bioHome(BioSeries.BOW)
+        shot("82-sheet-bio-how-to", advanceMs = 2_000, clockMs = 17_500) {
+            Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.6f)), contentAlignment = androidx.compose.ui.Alignment.BottomCenter) {
+                SheetBody("Упражнения", Modifier.clip(SheetShape).background(sheetColor())) { BioSheet(graph.settings.flow.collectAsState().value, accentOf(ActivityType.BIO), graph, startOpen = Pose.BOW) }
+            }
+        }
+    }
+
+    @Test fun sheetBioTells() { bioHome(); sheetShot("83-sheet-bio-tells", HomeSheet.TELLS, ActivityType.BIO) }
+
+    @Test @Config(qualifiers = NARROW)
+    fun sheetBioVoiceTones() { bioHome(guide = BioGuide.TONES); sheetShot("83-sheet-bio-voice-tones", HomeSheet.VOICE, ActivityType.BIO) }
+
+    @Test fun bioSafety() { bioHome(); shot("84-bio-safety") {
+        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.6f)), contentAlignment = androidx.compose.ui.Alignment.BottomCenter) {
+            SheetBody("Преди първия път", Modifier.clip(SheetShape).background(sheetColor())) { BioSafety({}, {}) }
+        }
+    } }
+
+    /** The series of [series] [part] of the way into the phase of [kind] of [pose]. */
+    private fun bioLive(now: Long, series: BioSeries, pose: Pose, kind: PhaseKind, part: Float): LiveWorkout {
+        val b = BioSession(series, series.poses.map { PoseStep(it, it.defaultSec) })
+        val phases = b.phases()
+        val i = phases.indexOfFirst { it.kind == kind && it.pose == pose }
+        return LiveWorkout(
+            workoutId = 1, activity = ActivityType.BIO, status = WorkoutStatus.RUNNING, bio = b, phases = phases, phaseIndex = i,
+            accumulatedMs = 0, runningSince = now - (phases[i].startMs + (phases[i].durationMs * part).toLong()), heartRate = 84,
+            hrConnection = HeartRateState.Connection.CONNECTED,
+        )
+    }
+
+    private fun bioShot(name: String, series: BioSeries, pose: Pose, kind: PhaseKind, part: Float, theme: ThemeMode = ThemeMode.DARK, change: (LiveWorkout) -> LiveWorkout = { it }) {
+        val now = SystemClock.elapsedRealtime() + 1_500
+        val ticker = mutableLongStateOf(now)
+        val live = change(bioLive(now, series, pose, kind, part))
+        shot(name, theme) { WorkoutContent(live, null, GpsStatus(), noActions, ticker) }
+    }
+
+    @Test fun workoutBioReady() { bioShot("85-workout-bio-ready", BioSeries.SHORT, Pose.BOW, PhaseKind.POSE_READY, 0.62f) }
+    @Test fun workoutBioBow() { bioShot("86-workout-bio-bow", BioSeries.SHORT, Pose.BOW, PhaseKind.POSE_HOLD, 0.4f) }
+    @Test fun workoutBioRest() { bioShot("87-workout-bio-rest", BioSeries.FULL, Pose.LEGS_UP, PhaseKind.POSE_REST, 0.8f) }
+    @Test fun workoutBioPaused() { bioShot("88-workout-bio-paused", BioSeries.FULL, Pose.ONE_LEG, PhaseKind.POSE_HOLD, 0.5f) { it.copy(status = WorkoutStatus.PAUSED, accumulatedMs = SystemClock.elapsedRealtime() + 1_500 - it.runningSince!!, runningSince = null) } }
+
+    @Test @Config(qualifiers = NARROW)
+    fun workoutBioBendNarrowLight() { bioShot("86-workout-bio-bend-narrow-light", BioSeries.SHORT, Pose.BEND, PhaseKind.POSE_HOLD, 0.7f, ThemeMode.LIGHT) }
+
+    @Test @Config(qualifiers = "bg-w800dp-h360dp-land-xhdpi")
+    fun workoutBioSideways() { bioShot("88-workout-bio-on-its-side", BioSeries.FULL, Pose.KICK, PhaseKind.POSE_HOLD, 0.3f) }
+
+    @Test fun workoutBioCountdown() {
+        val now = SystemClock.elapsedRealtime() + 1_500
+        val live = bioLive(now, BioSeries.SHORT, Pose.STANCE, PhaseKind.POSE_READY, 0f).copy(status = WorkoutStatus.COUNTDOWN, countdownEndsAt = now + 2_400)
+        val ticker = mutableLongStateOf(now)
+        shot("85-workout-bio-countdown") { WorkoutContent(live, "Три", GpsStatus(), noActions, ticker) }
+    }
+
+    private fun bioDetail(): WorkoutDetail {
+        val now = System.currentTimeMillis()
+        val b = BioSession(BioSeries.FULL, BioSeries.FULL.poses.map { PoseStep(it, it.defaultSec) })
+        val w = WorkoutEntity(
+            id = 1, activity = ActivityType.BIO, startedAt = now - 1_200_000, endedAt = now, activeMs = b.totalSec * 1000L,
+            program = b.saved, rounds = 8, roundsDone = 8, kcal = 48, finished = true,
+        )
+        return WorkoutDetail(w, emptyList(), emptyList(), emptyList(), emptyList())
+    }
+
+    @Test @Config(qualifiers = "bg-w411dp-h1300dp-xhdpi")
+    fun summaryBio() { shot("89-summary-bio", advanceMs = 4_000) { WorkoutDetailContent(bioDetail(), fresh = true, onClose = {}, onDelete = {}) } }
+
+    @Test fun historyBio() {
+        withContext { graph.repository.insert(bioDetail().workout.copy(id = 0)) }
+        shot("89-history-bio") { HistoryScreen(graph) {} }
+    }
+
+    @Test fun homeBioEnglish() { english(); bioHome(); shot("90-en-home-bio") { HomeScreen(graph, {}) } }
+
+    @Test fun workoutBioEnglish() { english(); bioShot("91-en-workout-bio", BioSeries.BOW, Pose.BOW, PhaseKind.POSE_READY, 0.75f) }
 
     // The welcome pages resting (nothing of the pages beside) and halfway through a swipe.
     @Test fun welcomeSwipe() { shot("20-welcome-swipe", advanceMs = 2_500) { WelcomeScreen(graph, {}, startPage = 1, startOffset = 0.35f) } }

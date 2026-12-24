@@ -17,7 +17,12 @@ import bg.evolution.ritam.core.AnnounceSettings
 import bg.evolution.ritam.core.BreathCue
 import bg.evolution.ritam.core.BreathPattern
 import bg.evolution.ritam.core.BreathTechnique
+import bg.evolution.ritam.core.BioGuide
+import bg.evolution.ritam.core.BioSeries
+import bg.evolution.ritam.core.BioSession
 import bg.evolution.ritam.core.IntervalProgram
+import bg.evolution.ritam.core.Pose
+import bg.evolution.ritam.core.PoseStep
 import bg.evolution.ritam.core.SpeechContent
 import bg.evolution.ritam.core.ThemeMode
 import bg.evolution.ritam.core.VoicePreset
@@ -66,6 +71,14 @@ data class AppSettings(
     val box: BreathPattern = BreathPattern.box(),
     val ownBreath: BreathPattern = BreathPattern.own(),
     val breathCue: BreathCue = BreathCue.VOICE,
+    // Bioenergetics
+    val bioSeries: BioSeries = BioSeries.BOW,
+    /** How long each pose is held, in seconds, in every series. */
+    val bioHold: Map<Pose, Int> = Pose.entries.associateWith { it.defaultSec },
+    val bioRounds: Map<BioSeries, Int> = BioSeries.entries.associateWith { 1 },
+    val bioOwn: Set<Pose> = BioSeries.OWN.poses.toSet(),
+    val bioGuide: BioGuide = BioGuide.FULL,
+    val bioReadySec: Int = 10,
     // Profile
     val weightKg: Int = 0,
     val age: Int = 0,
@@ -108,6 +121,19 @@ data class AppSettings(
         BreathTechnique.RELAX -> relax
         BreathTechnique.BOX -> box
         BreathTechnique.OWN -> ownBreath
+    }
+
+    /** The series of bioenergetic exercises chosen on the home screen, with its times. */
+    val bio: BioSession get() = bioOf(bioSeries)
+
+    fun bioOf(series: BioSeries): BioSession {
+        val poses = if (series == BioSeries.OWN) BioSeries.ordered(bioOwn) else series.poses
+        return BioSession(
+            series, poses.map { PoseStep(it, bioHold[it] ?: it.defaultSec) }, bioRounds[series] ?: 1,
+            // Without a voice, tones stand in for it.
+            guide = if (voiceEnabled) bioGuide else BioGuide.TONES,
+            readySec = bioReadySec, everySec = announceFor(ActivityType.BIO).timeEverySec, rate = speechRate,
+        )
     }
 }
 
@@ -157,6 +183,10 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         val ownHoldOut = intPreferencesKey("own_hold_out")
         val ownCycles = intPreferencesKey("own_cycles")
         val breathCue = stringPreferencesKey("breath_cue")
+        val bioSeries = stringPreferencesKey("bio_series")
+        val bioOwn = stringSetPreferencesKey("bio_own")
+        val bioGuide = stringPreferencesKey("bio_guide")
+        val bioReady = intPreferencesKey("bio_ready")
         val weight = intPreferencesKey("weight")
         val age = intPreferencesKey("age")
         val hrAddress = stringPreferencesKey("hr_address")
@@ -174,9 +204,14 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         fun pace(t: ActivityType) = intPreferencesKey("target_pace_${t.name}")
         fun intervals(t: ActivityType) = booleanPreferencesKey("intervals_${t.name}")
         fun program(t: ActivityType) = stringPreferencesKey("program_${t.name}")
+        fun hold(p: Pose) = intPreferencesKey("bio_hold_${p.key}")
+        fun rounds(s: BioSeries) = intPreferencesKey("bio_rounds_${s.key}")
     }
 
     companion object {
+        /** Time to get into a pose, in seconds. */
+        val READY_SEC = 5..60
+
         /**
          * The stored voice. Older versions had a voice "DIMITAR", and the oldest only "MALE" or
          * "FEMALE"; the voices of the phone's engine become the Bulgarian ones most like them
@@ -245,6 +280,12 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
                 cycles = p[K.ownCycles] ?: d.ownBreath.cycles,
             ),
             breathCue = p[K.breathCue]?.let { runCatching { BreathCue.valueOf(it) }.getOrNull() } ?: d.breathCue,
+            bioSeries = p[K.bioSeries]?.let { runCatching { BioSeries.valueOf(it) }.getOrNull() } ?: d.bioSeries,
+            bioHold = Pose.entries.associateWith { (p[K.hold(it)] ?: it.defaultSec).coerceIn(Pose.MIN_SEC, Pose.MAX_SEC) },
+            bioRounds = BioSeries.entries.associateWith { (p[K.rounds(it)] ?: 1).coerceIn(1, BioSession.MAX_ROUNDS) },
+            bioOwn = p[K.bioOwn]?.mapNotNull(Pose::of)?.toSet() ?: d.bioOwn,
+            bioGuide = p[K.bioGuide]?.let { runCatching { BioGuide.valueOf(it) }.getOrNull() } ?: d.bioGuide,
+            bioReadySec = (p[K.bioReady] ?: d.bioReadySec).coerceIn(READY_SEC),
             weightKg = p[K.weight] ?: d.weightKg,
             age = p[K.age] ?: d.age,
             hrAddress = p[K.hrAddress]?.takeIf { it.isNotBlank() },
@@ -281,10 +322,11 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         p[K.voice] = v.name
         ActivityType.entries.forEach { p.remove(K.voice(it)) }
     }
-    /** [v] speaks in [t] only. Whoever picks a voice for breathing wants to hear it there. */
+    /** [v] speaks in [t] only. Whoever picks a voice for breathing or for the poses wants to hear it there. */
     suspend fun setVoice(t: ActivityType, v: VoicePreset) = edit { p ->
         p[K.voice(t)] = v.name
         if (t == ActivityType.BREATH) p[K.breathCue] = BreathCue.VOICE.name
+        if (t == ActivityType.BIO && p[K.bioGuide] == BioGuide.TONES.name) p[K.bioGuide] = BioGuide.FULL.name
     }
     suspend fun setSpeechRate(v: Float) = edit { it[K.speechRate] = v }
     suspend fun setPitchAdjust(v: Float) = edit { it[K.pitchAdjust] = v }
@@ -325,6 +367,13 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
             }
         }
     }
+    suspend fun setBioSeries(v: BioSeries) = edit { it[K.bioSeries] = v.name }
+    suspend fun setBioGuide(v: BioGuide) = edit { it[K.bioGuide] = v.name }
+    suspend fun setBioReady(v: Int) = edit { it[K.bioReady] = v.coerceIn(READY_SEC) }
+    suspend fun setBioHold(pose: Pose, sec: Int) = edit { it[K.hold(pose)] = sec.coerceIn(Pose.MIN_SEC, Pose.MAX_SEC) }
+    suspend fun setBioRounds(series: BioSeries, rounds: Int) = edit { it[K.rounds(series)] = rounds.coerceIn(1, BioSession.MAX_ROUNDS) }
+    /** The poses of the user's own series; the last one can't be taken out. */
+    suspend fun setBioOwn(poses: Set<Pose>) = edit { p -> if (poses.isNotEmpty()) p[K.bioOwn] = poses.map { it.key }.toSet() }
     suspend fun setProfile(weightKg: Int, age: Int) = edit { it[K.weight] = weightKg; it[K.age] = age }
     suspend fun setHrDevice(address: String?, name: String?) = edit { it[K.hrAddress] = address.orEmpty(); it[K.hrName] = name.orEmpty() }
     suspend fun setTheme(v: ThemeMode) = edit { it[K.theme] = v.name }

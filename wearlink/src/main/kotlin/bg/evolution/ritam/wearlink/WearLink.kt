@@ -26,7 +26,11 @@ object WearPaths {
 enum class LinkStatus { IDLE, COUNTDOWN, RUNNING, PAUSED, FINISHED }
 
 /** New phases go at the end: the watch reads them by position. */
-enum class LinkPhase { NONE, WARMUP, WORK, REST, COOLDOWN, INHALE, HOLD, EXHALE }
+enum class LinkPhase {
+    NONE, WARMUP, WORK, REST, COOLDOWN, INHALE, HOLD, EXHALE,
+    /** The bioenergetic exercises: getting into a pose, holding it, and the moment after the last one. */
+    READY, POSE, FEEL,
+}
 
 /** Where the pace is against the target; NONE without a target. */
 enum class LinkPaceZone { NONE, SLOW, ON_TARGET, FAST }
@@ -36,7 +40,7 @@ enum class LinkPaceZone { NONE, SLOW, ON_TARGET, FAST }
  * moves the clock on by itself between messages.
  */
 data class Snapshot(
-    /** ActivityType name on the phone: RUN, WALK, ROPE, FREE or BREATH. */
+    /** ActivityType name on the phone: RUN, WALK, ROPE, FREE, BREATH or BIO. */
     val activity: String = "FREE",
     val status: LinkStatus = LinkStatus.IDLE,
     val activeMs: Long = 0,
@@ -63,6 +67,8 @@ data class Snapshot(
     val speaking: String = "",
     /** Set when the phone could not start a workout the watch asked for. */
     val problem: String = "",
+    /** The name of the pose, for the phases that have one. */
+    val label: String = "",
 ) {
     val isLive: Boolean get() = status == LinkStatus.COUNTDOWN || status == LinkStatus.RUNNING || status == LinkStatus.PAUSED
 
@@ -91,6 +97,7 @@ data class Snapshot(
             o.writeLong(lastLapMs)
             o.writeUTF(speaking.take(400))
             o.writeUTF(problem.take(200))
+            o.writeUTF(label.take(60))
         }
         return bytes.toByteArray()
     }
@@ -124,6 +131,8 @@ data class Snapshot(
                     lastLapMs = i.readLong(),
                     speaking = i.readUTF(),
                     problem = i.readUTF(),
+                    // Not there in messages from before 2.3.
+                    label = if (i.available() > 0) i.readUTF() else "",
                 )
             }
         }.getOrNull()
@@ -138,6 +147,8 @@ sealed class Command {
     data object Lap : Command()
     data object Finish : Command()
     data object SkipCountdown : Command()
+    /** On to the next phase of the bioenergetic exercises. */
+    data object Next : Command()
 
     fun encode(): ByteArray = when (this) {
         is Start -> "start:$activity"
@@ -146,6 +157,7 @@ sealed class Command {
         Lap -> "lap"
         Finish -> "finish"
         SkipCountdown -> "skip"
+        Next -> "next"
     }.toByteArray(Charsets.UTF_8)
 
     companion object {
@@ -158,11 +170,12 @@ sealed class Command {
                 s == "lap" -> Lap
                 s == "finish" -> Finish
                 s == "skip" -> SkipCountdown
+                s == "next" -> Next
                 else -> null
             }
         }
 
-        val ACTIVITIES = setOf("RUN", "WALK", "ROPE", "FREE", "BREATH")
+        val ACTIVITIES = setOf("RUN", "WALK", "ROPE", "FREE", "BREATH", "BIO")
     }
 }
 

@@ -71,9 +71,9 @@ enum class HomeSheet {
 
     fun title(type: ActivityType): String = when (this) {
         MODE -> tr("Режим", "Mode")
-        TELLS -> tr("Гласът ти казва", "The voice tells you")
+        TELLS -> if (type == ActivityType.BIO) tr("Как те води", "How it guides you") else tr("Гласът ти казва", "The voice tells you")
         VOICE -> tr("Глас", "Voice") + " · " + type.title
-        EXERCISE -> tr("Упражнение", "Exercise")
+        EXERCISE -> if (type == ActivityType.BIO) tr("Упражнения", "Exercises") else tr("Упражнение", "Exercise")
     }
 }
 
@@ -88,9 +88,13 @@ internal fun HomeSheetContent(sheet: HomeSheet, type: ActivityType, accent: Acce
     val s by graph.settings.flow.collectAsStateWithLifecycle()
     when (sheet) {
         HomeSheet.MODE -> ModeSheet(s, type, accent, graph)
-        HomeSheet.TELLS -> TellsSheet(s, type, accent, graph)
-        HomeSheet.VOICE -> if (type == ActivityType.BREATH) BreathVoiceSheet(s, accent, graph) else VoiceSheet(s, type, graph)
-        HomeSheet.EXERCISE -> ExerciseSheet(s, accent, graph)
+        HomeSheet.TELLS -> if (type == ActivityType.BIO) BioTellsSheet(s, accent, graph) else TellsSheet(s, type, accent, graph)
+        HomeSheet.VOICE -> when (type) {
+            ActivityType.BREATH -> BreathVoiceSheet(s, accent, graph)
+            ActivityType.BIO -> BioVoiceSheet(s, accent, graph)
+            else -> VoiceSheet(s, type, graph)
+        }
+        HomeSheet.EXERCISE -> if (type == ActivityType.BIO) BioSheet(s, accent, graph) else ExerciseSheet(s, accent, graph)
     }
 }
 
