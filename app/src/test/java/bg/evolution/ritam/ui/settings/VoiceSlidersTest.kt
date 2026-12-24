@@ -11,6 +11,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import bg.evolution.ritam.AppGraph
+import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.I18n
 import bg.evolution.ritam.core.Lang
 import bg.evolution.ritam.core.VoicePreset
@@ -85,8 +86,23 @@ class VoiceSlidersTest {
         val pitch = graph.settings.current.pitchAdjust
         compose.onAllNodesWithText("Рая").onFirst().performClick()
         compose.mainClock.advanceTimeBy(500)
-        settled { graph.settings.current.voice == VoicePreset.RAYA }
-        assertEquals(VoicePreset.RAYA, graph.settings.current.voice)
+        settled { graph.settings.current.voices.values.all { it == VoicePreset.RAYA } }
+        assertEquals(setOf(VoicePreset.RAYA), graph.settings.current.voices.values.toSet())
         assertEquals(pitch, graph.settings.current.pitchAdjust, 0.001f)
+    }
+
+    @Test
+    fun anActivityCanHaveItsOwnVoice() {
+        show()
+        compose.onAllNodesWithText("Ходене").onFirst().performClick()
+        compose.mainClock.advanceTimeBy(500)
+        compose.onAllNodesWithText("Мартин").onFirst().performClick()
+        settled { graph.settings.current.voiceFor(ActivityType.WALK) == VoicePreset.MARTIN }
+        assertEquals(VoicePreset.MARTIN, graph.settings.current.voiceFor(ActivityType.WALK))
+        assertEquals(VoicePreset.IVA, graph.settings.current.voiceFor(ActivityType.RUN))
+        // Everywhere again: the note says who speaks where.
+        compose.onAllNodesWithText("Навсякъде").onFirst().performClick()
+        compose.mainClock.advanceTimeBy(500)
+        compose.onAllNodesWithText("Ходене:\u00A0Мартин", substring = true).onFirst().assertExists()
     }
 }

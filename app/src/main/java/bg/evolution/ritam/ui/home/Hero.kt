@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -77,7 +78,15 @@ private fun petals(type: ActivityType) = when (type) {
     ActivityType.BREATH -> Petals(6, 0.105f)
 }
 
-private const val TITLE_HEIGHT = 92
+/** Room for the title and the line under it, also with large letters. */
+@Composable
+private fun titleHeight() = (78 * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
+
+/**
+ * The radius of the shape in a space of [width] by [height]. Its outermost petals reach 1.32 times
+ * as far, so they stay inside even when a notice above leaves little room.
+ */
+private fun shapeRadius(width: Float, height: Float) = minOf(width * 0.36f, height * 0.378f)
 
 /** The page between two activities the pager is on right now, read while drawing: 1.4 is on the way from 1 to 2. */
 private val PagerState.position: Float get() = (currentPage + currentPageOffsetFraction).coerceIn(0f, (pageCount - 1).coerceAtLeast(0).toFloat())
@@ -92,7 +101,7 @@ internal fun Hero(pager: PagerState, best: Map<ActivityType, Best>?, clock: Livi
     Box(modifier) {
         Column(Modifier.fillMaxSize()) {
             HeroShape(pager, clock, Modifier.fillMaxWidth().weight(1f))
-            Spacer(Modifier.height(TITLE_HEIGHT.dp))
+            Spacer(Modifier.height(titleHeight()))
         }
         HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
             HeroPage(types[page], best?.get(types[page])) { abs(pager.position - page) }
@@ -109,7 +118,7 @@ private fun HeroShape(pager: PagerState, clock: LivingClock, modifier: Modifier)
     Spacer(
         modifier.drawWithCache {
             val center = Offset(size.width / 2, size.height / 2)
-            val r = minOf(size.width * 0.36f, size.height * 0.43f)
+            val r = shapeRadius(size.width, size.height)
             val path = Path()
 
             /** The outline at [pos] between two activities, turned by [turn] radians. */
@@ -170,7 +179,7 @@ private fun HeroPage(type: ActivityType, best: Best?, distance: () -> Float) {
                 modifier = Modifier
                     // As large as the shape it is on leaves room for.
                     .layout { measurable, constraints ->
-                        val side = (minOf(constraints.maxWidth * 0.36f, constraints.maxHeight * 0.43f) * 1.02f).toInt()
+                        val side = (shapeRadius(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat()) * 1.02f).toInt()
                         val p = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(side, side))
                         layout(side, side) { p.place(0, 0) }
                     }
@@ -183,7 +192,7 @@ private fun HeroPage(type: ActivityType, best: Best?, distance: () -> Float) {
             )
         }
         Column(
-            Modifier.fillMaxWidth().height(TITLE_HEIGHT.dp).padding(horizontal = 24.dp).graphicsLayer { alpha = (1f - 1.5f * distance()).coerceIn(0f, 1f) },
+            Modifier.fillMaxWidth().height(titleHeight()).padding(horizontal = 24.dp).graphicsLayer { alpha = (1f - 1.5f * distance()).coerceIn(0f, 1f) },
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(type.title, style = MaterialTheme.typography.displaySmall, color = c.text, maxLines = 1)

@@ -143,7 +143,7 @@ fun HomeScreen(
 
     // The activity is remembered once the pages come to rest on it.
     LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.drop(1).collect { graph.settings.setLastActivity(types[it]) } }
-    WarmUp(graph, s.lastActivity)
+    WarmUp(graph, s.lastActivity, s)
 
     Box(Modifier.fillMaxSize().wakes(light)) {
         AuroraBackground(accent, clock = light)
@@ -176,11 +176,11 @@ fun HomeScreen(
  * pressed, and the voice, so the countdown is on time.
  */
 @Composable
-private fun WarmUp(graph: AppGraph, type: ActivityType) {
+private fun WarmUp(graph: AppGraph, type: ActivityType, s: AppSettings) {
     if (LocalInspectionMode.current) return
-    LaunchedEffect(Unit) {
+    LaunchedEffect(type, s.voiceFor(type), s.breathCue) {
         kotlinx.coroutines.delay(1_500)
-        graph.voice.warmUp()
+        graph.voice.warmUp(type)
     }
     DisposableEffect(type.usesGps) {
         val owner = Any()
@@ -290,7 +290,7 @@ private fun Notice(
     onDismiss: (() -> Unit)? = null, onAction: () -> Unit = {},
 ) {
     val c = LocalRitam.current
-    GlassCard(modifier.padding(top = 12.dp).fillMaxWidth(), padding = PaddingValues(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp), shape = RoundedCornerShape(22.dp)) {
+    GlassCard(modifier.padding(top = 12.dp, bottom = 6.dp).fillMaxWidth(), padding = PaddingValues(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp), shape = RoundedCornerShape(22.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, tint = accent.main, modifier = Modifier.size(24.dp))
             Spacer(Modifier.width(12.dp))
@@ -337,12 +337,11 @@ private fun Tiles(s: AppSettings, type: ActivityType, accent: Accent, modifier: 
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (type == ActivityType.BREATH) {
             Tile(Icons.Rounded.SelfImprovement, tr("Упражнение", "Exercise"), s.breath.counts, accent, Modifier.weight(1f).tourSpot(TourSpot.MODE)) { onOpen(HomeSheet.EXERCISE) }
-            val cue = when (s.breathCue) {
-                BreathCue.VOICE -> if (s.voiceEnabled) voiceName(s) else tr("Тонове", "Tones")
-                BreathCue.TONES -> tr("Тонове", "Tones")
-                BreathCue.SILENT -> tr("Тихо", "Silent")
-            }
-            Tile(Icons.Rounded.NotificationsActive, tr("Подсказки", "Cues"), cue, accent, Modifier.weight(1f).tourSpot(TourSpot.VOICE)) { onOpen(HomeSheet.CUES) }
+            val spoken = s.voiceEnabled && s.breathCue == BreathCue.VOICE
+            Tile(
+                if (spoken) Icons.Rounded.RecordVoiceOver else if (s.breathCue == BreathCue.SILENT) Icons.AutoMirrored.Rounded.VolumeOff else Icons.Rounded.NotificationsActive,
+                tr("Глас", "Voice"), breathVoice(s), accent, Modifier.weight(1f).tourSpot(TourSpot.VOICE),
+            ) { onOpen(HomeSheet.VOICE) }
         } else {
             val program = s.programFor(type)
             Tile(
@@ -354,14 +353,12 @@ private fun Tiles(s: AppSettings, type: ActivityType, accent: Accent, modifier: 
             Tile(Icons.Rounded.Campaign, tr("Казва", "Says"), tells(s, type), accent, Modifier.weight(1f)) { onOpen(HomeSheet.TELLS) }
             Tile(
                 if (s.voiceEnabled) Icons.Rounded.RecordVoiceOver else Icons.AutoMirrored.Rounded.VolumeOff,
-                tr("Глас", "Voice"), if (s.voiceEnabled) voiceName(s) else tr("Изключен", "Off"),
+                tr("Глас", "Voice"), if (s.voiceEnabled) s.voiceFor(type).inLang(I18n.lang).title else tr("Изключен", "Off"),
                 accent, Modifier.weight(1f).tourSpot(TourSpot.VOICE),
             ) { onOpen(HomeSheet.VOICE) }
         }
     }
 }
-
-private fun voiceName(s: AppSettings): String = s.voice.inLang(I18n.lang).title
 
 /** "на 1 мин · 1 км", how often the voice speaks up. */
 private fun tells(s: AppSettings, type: ActivityType): String {

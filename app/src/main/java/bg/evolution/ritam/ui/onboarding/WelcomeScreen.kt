@@ -247,11 +247,11 @@ private fun VoicesPage(graph: AppGraph) {
         Spacer(Modifier.height(24.dp))
         Headline(
             tr("Избери глас", "Choose a voice"),
-            tr("Три жени и трима мъже. Докосни глас, за да го чуеш. Можеш да го смениш по всяко време.", "Two women and two men. Tap a voice to hear it. You can change it any time."),
+            tr("Три жени и трима мъже. Докосни глас, за да го чуеш. После можеш да избереш друг за всяка дейност.", "Two women and two men. Tap a voice to hear it. Later you can choose another for each activity."),
         )
         Spacer(Modifier.height(22.dp))
         VoicePicker(
-            selected = s.voice,
+            selected = s.voiceFor(s.lastActivity),
             speaking = voice.speakingVoice,
             onPick = { v ->
                 scope.launch { graph.settings.setVoice(v) }

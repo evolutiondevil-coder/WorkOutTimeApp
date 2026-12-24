@@ -44,11 +44,13 @@ import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.DISTANCE_STEPS
 import bg.evolution.ritam.core.Fmt
+import bg.evolution.ritam.core.I18n
 import bg.evolution.ritam.core.IntervalProgram
 import bg.evolution.ritam.core.JUMP_STEPS
 import bg.evolution.ritam.core.PaceCoach
 import bg.evolution.ritam.core.PhaseKind
 import bg.evolution.ritam.core.TIME_STEPS
+import bg.evolution.ritam.core.VoicePreset
 import bg.evolution.ritam.core.tr
 import bg.evolution.ritam.data.AppSettings
 import bg.evolution.ritam.ui.components.ChoiceRow
@@ -63,21 +65,20 @@ import kotlinx.coroutines.launch
 
 /** The panels that open from the home screen's tiles. */
 enum class HomeSheet {
-    MODE, TELLS, VOICE, EXERCISE, CUES;
+    MODE, TELLS, VOICE, EXERCISE;
 
-    val title: String get() = when (this) {
+    fun title(type: ActivityType): String = when (this) {
         MODE -> tr("Режим", "Mode")
         TELLS -> tr("Гласът ти казва", "The voice tells you")
-        VOICE -> tr("Кой говори", "Who speaks")
+        VOICE -> tr("Глас", "Voice") + " · " + type.title
         EXERCISE -> tr("Упражнение", "Exercise")
-        CUES -> tr("Подсказки", "Cues")
     }
 }
 
 @Composable
 internal fun HomeSheetHost(sheet: HomeSheet?, type: ActivityType, accent: Accent, graph: AppGraph, onDismiss: () -> Unit) {
     if (sheet == null) return
-    RitamSheet(sheet.title, onDismiss) { HomeSheetContent(sheet, type, accent, graph) }
+    RitamSheet(sheet.title(type), onDismiss) { HomeSheetContent(sheet, type, accent, graph) }
 }
 
 @Composable
@@ -86,9 +87,8 @@ internal fun HomeSheetContent(sheet: HomeSheet, type: ActivityType, accent: Acce
     when (sheet) {
         HomeSheet.MODE -> ModeSheet(s, type, accent, graph)
         HomeSheet.TELLS -> TellsSheet(s, type, accent, graph)
-        HomeSheet.VOICE -> VoiceSheet(s, type, graph)
+        HomeSheet.VOICE -> if (type == ActivityType.BREATH) BreathVoiceSheet(s, accent, graph) else VoiceSheet(s, type, graph)
         HomeSheet.EXERCISE -> ExerciseSheet(s, accent, graph)
-        HomeSheet.CUES -> CueSheet(s, accent, graph)
     }
 }
 
@@ -134,26 +134,57 @@ private fun TellsSheet(s: AppSettings, type: ActivityType, accent: Accent, graph
     }
 }
 
+/** Who speaks in this activity. */
 @Composable
 private fun VoiceSheet(s: AppSettings, type: ActivityType, graph: AppGraph) {
+    val a = s.announceFor(type)
+    ActivityVoice(s, type, s.voiceFor(type), samplePhrase(type, a.timeEverySec, a.distanceEveryM), graph)
+}
+
+/** The voices to choose from for [type] alone, and a way to have the chosen one everywhere. */
+@Composable
+internal fun ActivityVoice(s: AppSettings, type: ActivityType, selected: VoicePreset?, sample: String, graph: AppGraph) {
     val scope = rememberCoroutineScope()
     val c = LocalRitam.current
-    val a = s.announceFor(type)
     val speaking by graph.voice.state.collectAsStateWithLifecycle()
     VoicePicker(
-        selected = s.voice,
+        selected = selected,
         speaking = speaking.speakingVoice,
         onPick = { v ->
-            scope.launch { graph.settings.setVoice(v) }
-            graph.voice.preview(samplePhrase(type, a.timeEverySec, a.distanceEveryM), v)
+            scope.launch { graph.settings.setVoice(type, v) }
+            graph.voice.preview(sample, v)
         },
     )
     Spacer(Modifier.height(12.dp))
-    Text(
-        if (s.voiceEnabled) tr("Докосни глас, за да го чуеш. Скоростта и височината са в Настройки.", "Tap a voice to hear it. Its speed and pitch are in Settings.")
-        else tr("Гласът е изключен в Настройки.", "The voice is turned off in Settings."),
-        style = MaterialTheme.typography.bodySmall, color = c.muted,
-    )
+    if (!s.voiceEnabled) {
+        NoteWithButton(
+            tr("Гласът е изключен за цялото приложение.", "The voice is turned off for the whole app."),
+            tr("Включи", "Turn on"),
+        ) { scope.launch { graph.settings.setVoiceEnabled(true) } }
+    } else if (selected != null && ActivityType.entries.any { s.voiceFor(it).inLang(I18n.lang) != selected.inLang(I18n.lang) }) {
+        NoteWithButton(
+            tr("Този глас е само за „${type.title}“.", "This voice is only for “${type.title}”."),
+            tr("За всички", "Use for all"),
+        ) { scope.launch { graph.settings.setVoice(selected) } }
+    } else {
+        Text(
+            tr("Докосни глас, за да го чуеш. Всяка дейност може да има свой.", "Tap a voice to hear it. Each activity can have its own."),
+            style = MaterialTheme.typography.bodySmall, color = c.muted,
+        )
+    }
+}
+
+@Composable
+private fun NoteWithButton(text: String, action: String, onClick: () -> Unit) {
+    val c = LocalRitam.current
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = MaterialTheme.typography.bodySmall, color = c.muted, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(12.dp))
+        Text(
+            action, style = MaterialTheme.typography.labelLarge, color = c.text, maxLines = 1,
+            modifier = Modifier.clip(CircleShape).background(c.text.copy(alpha = 0.1f)).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 9.dp),
+        )
+    }
 }
 
 @Composable

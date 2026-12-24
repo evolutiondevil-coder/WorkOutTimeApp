@@ -94,7 +94,7 @@ enum class TourSpot {
     /** The title, for the home screen as it is: with breathing chosen, two spots are its own. */
     fun title(breath: Boolean): String = when {
         breath && this == MODE -> tr("Упражнение за дишане", "Breathing exercise")
-        breath && this == VOICE -> tr("Подсказки", "Cues")
+        breath && this == VOICE -> tr("Глас при дишане", "Voice for breathing")
         else -> title
     }
 
@@ -129,8 +129,8 @@ enum class TourSpot {
             "“Free” is a plain stopwatch. “Intervals” alternates work and rest by a program: Tabata, boxing rounds or your own.",
         )
         VOICE -> tr(
-            "Тук избираш гласа; докосни го в списъка, за да го чуеш. До него, в „Казва“, избираш колко често да ти казва времето и разстоянието.",
-            "Choose the voice here; tap one in the list to hear it. Next to it, under “Says”, choose how often it tells you your time and distance.",
+            "Тук избираш гласа за тази тренировка; докосни го в списъка, за да го чуеш. До него, в „Казва“, избираш колко често да ти казва времето и разстоянието.",
+            "Choose the voice for this workout here; tap one in the list to hear it. Next to it, under “Says”, choose how often it tells you your time and distance.",
         )
         START -> tr(
             "Натисни и след кратко обратно броене тренировката започва. Можеш да заключиш телефона — гласът продължава.",

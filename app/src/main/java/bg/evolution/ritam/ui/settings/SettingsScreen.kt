@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +71,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.BuildConfig
+import bg.evolution.ritam.core.ActivityType
+import bg.evolution.ritam.core.BreathCue
+import bg.evolution.ritam.core.I18n
 import bg.evolution.ritam.core.Phrases
 import bg.evolution.ritam.core.ThemeMode
 import bg.evolution.ritam.core.AppLanguage
@@ -79,6 +83,7 @@ import bg.evolution.ritam.core.VoicePreset
 import bg.evolution.ritam.core.isEnglish
 import bg.evolution.ritam.ui.components.ChoiceRow
 import bg.evolution.ritam.ui.components.VoicePicker
+import bg.evolution.ritam.data.AppSettings
 import bg.evolution.ritam.sensors.HeartRateState
 import bg.evolution.ritam.ui.NavPillSpace
 import bg.evolution.ritam.ui.components.AuroraBackground
@@ -109,6 +114,8 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Uni
     val accent = RunAccent
     val repo = graph.settings
     var pickEngine by remember { mutableStateOf(false) }
+    /** Whose voice the voice cards are about: an activity's, or everyone's. */
+    var voiceOf by rememberSaveable { mutableStateOf<ActivityType?>(null) }
     val preview = LocalInspectionMode.current
     val watch by graph.wear.watch.collectAsStateWithLifecycle()
     val hc = graph.healthConnect
@@ -141,28 +148,37 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Uni
             GlassCard(Modifier.fillMaxWidth().animateContentSize()) {
                 SwitchRow(tr("Гласови съобщения", "Voice announcements"), tr("Време, разстояние, темпо и интервали", "Time, distance, pace and intervals"), s.voiceEnabled) { v -> scope.launch { repo.setVoiceEnabled(v) } }
                 Spacer(Modifier.height(12.dp))
+                // One voice for everything, or one for each activity.
+                Text(tr("Кой говори", "Who speaks"), style = MaterialTheme.typography.bodyLarge, color = c.text)
+                Spacer(Modifier.height(8.dp))
+                ChoiceRow(listOf(null) + ActivityType.entries, voiceOf, { it?.title ?: tr("Навсякъде", "Everywhere") }, { voiceOf = it }, accent)
+                Spacer(Modifier.height(12.dp))
+                val chosen = shownVoice(s, voiceOf)
                 VoicePicker(
-                    selected = s.voice,
+                    selected = chosen,
                     speaking = voice.speakingVoice,
                     onPick = { v ->
-                        scope.launch { repo.setVoice(v) }
+                        scope.launch { voiceOf?.let { repo.setVoice(it, v) } ?: repo.setVoice(v) }
                         graph.voice.preview(Phrases.TEST, v)
                     },
                 )
+                voiceNote(s, voiceOf)?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = c.muted, modifier = Modifier.padding(top = 10.dp))
+                }
                 Spacer(Modifier.height(12.dp))
                 // Letting go of a slider says a sentence with the new setting, so the change is heard.
                 SliderRow(tr("Скорост на говора", "Speaking rate"), s.speechRate, 0.6f..1.6f, { "%.1f×".format(bg.evolution.ritam.core.I18n.locale, it) }) { v ->
                     scope.launch {
                         repo.setSpeechRate(v)
                         repo.flow.first { it.speechRate == v }
-                        graph.voice.preview(Phrases.TEST)
+                        graph.voice.preview(Phrases.TEST, chosen ?: s.voiceFor(voiceOf ?: s.lastActivity))
                     }
                 }
                 SliderRow(tr("Височина на гласа", "Pitch"), s.pitchAdjust, 0.7f..1.3f, { if (it < 0.97f) tr("по-ниска", "lower") else if (it > 1.03f) tr("по-висока", "higher") else tr("обичайна", "normal") }) { v ->
                     scope.launch {
                         repo.setPitchAdjust(v)
                         repo.flow.first { it.pitchAdjust == v }
-                        graph.voice.preview(Phrases.TEST)
+                        graph.voice.preview(Phrases.TEST, chosen ?: s.voiceFor(voiceOf ?: s.lastActivity))
                     }
                 }
                 Spacer(Modifier.height(4.dp))
@@ -431,6 +447,20 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Uni
 }
 
 /** How the phone's speech engine is doing; only the English voices need it. */
+/** The voice of [type], or the one of all activities; null when they differ or there is none. */
+private fun shownVoice(s: AppSettings, type: ActivityType?): VoicePreset? = when {
+    type == ActivityType.BREATH && s.breathCue != BreathCue.VOICE -> null
+    type != null -> s.voiceFor(type)
+    else -> ActivityType.entries.map { s.voiceFor(it).inLang(I18n.lang) }.distinct().singleOrNull()
+}
+
+/** Said under the voice cards when none of them is lit. */
+private fun voiceNote(s: AppSettings, type: ActivityType?): String? = when {
+    shownVoice(s, type) != null -> null
+    type == null -> ActivityType.entries.joinToString(" · ") { it.title + ":\u00A0" + s.voiceFor(it).inLang(I18n.lang).title }
+    else -> tr("Сега дишането е без глас. Докосни някой, за да го включиш.", "Breathing has no voice now. Tap one to turn it on.")
+}
+
 @Composable
 private fun VoiceStatusLine(voice: VoiceState, onInstall: () -> Unit) {
     val c = LocalRitam.current

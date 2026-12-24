@@ -37,7 +37,8 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 data class AppSettings(
     // Voice
     val voiceEnabled: Boolean = true,
-    val voice: VoicePreset = VoicePreset.IVA,
+    /** Who speaks in each activity. */
+    val voices: Map<ActivityType, VoicePreset> = ActivityType.entries.associateWith { VoicePreset.IVA },
     val speechRate: Float = 1.0f,
     /** Extra pitch on top of the voice's own (1.0 = none). */
     val pitchAdjust: Float = 1.0f,
@@ -87,6 +88,8 @@ data class AppSettings(
     /** Hints already shown once, such as the first time on the workout screen. */
     val tipsSeen: Set<String> = emptySet(),
 ) {
+    fun voiceFor(type: ActivityType): VoicePreset = voices[type] ?: VoicePreset.IVA
+
     fun announceFor(type: ActivityType) = announce[type] ?: AnnounceSettings.defaultFor(type)
 
     /** The interval program for [type], or null when that activity runs as a plain stopwatch. */
@@ -113,6 +116,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         val voiceEnabled = booleanPreferencesKey("voice_enabled")
         /** Before 1.3 there were only two voices: "FEMALE" and "MALE". */
         val voiceGender = stringPreferencesKey("voice_gender")
+        /** The voice of every activity that has none of its own. */
         val voice = stringPreferencesKey("voice")
         val language = stringPreferencesKey("language")
         val intro = stringPreferencesKey("intro")
@@ -163,6 +167,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         val updateLaterUntil = longPreferencesKey("update_later_until")
         val healthConnect = booleanPreferencesKey("health_connect")
         val batteryTip = booleanPreferencesKey("battery_tip_dismissed")
+        fun voice(t: ActivityType) = stringPreferencesKey("voice_${t.name}")
         fun time(t: ActivityType) = intPreferencesKey("announce_time_${t.name}")
         fun distance(t: ActivityType) = intPreferencesKey("announce_distance_${t.name}")
         fun jumps(t: ActivityType) = intPreferencesKey("announce_jumps_${t.name}")
@@ -180,15 +185,16 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         internal fun voiceOf(stored: String?, legacyGender: String?): VoicePreset = when {
             stored == "DIMITAR" -> VoicePreset.KALOYAN
             else -> stored?.let { runCatching { VoicePreset.valueOf(it) }.getOrNull() }
-                ?: if (legacyGender == "MALE") VoicePreset.KALOYAN else AppSettings().voice
+                ?: if (legacyGender == "MALE") VoicePreset.KALOYAN else VoicePreset.IVA
         }
     }
 
     private fun read(p: Preferences): AppSettings {
         val d = AppSettings()
+        val common = voiceOf(p[K.voice], p[K.voiceGender])
         return AppSettings(
             voiceEnabled = p[K.voiceEnabled] ?: d.voiceEnabled,
-            voice = voiceOf(p[K.voice], p[K.voiceGender]),
+            voices = ActivityType.entries.associateWith { t -> p[K.voice(t)]?.let { voiceOf(it, null) } ?: common },
             speechRate = p[K.speechRate] ?: d.speechRate,
             pitchAdjust = p[K.pitchAdjust] ?: d.pitchAdjust,
             ttsEngine = p[K.ttsEngine]?.takeIf { it.isNotBlank() },
@@ -267,8 +273,19 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     }
 
     suspend fun setVoiceEnabled(v: Boolean) = edit { it[K.voiceEnabled] = v }
-    /** The pitch setting stays: it is the user's, on top of whichever voice they pick. */
-    suspend fun setVoice(v: VoicePreset) = edit { it[K.voice] = v.name }
+    /**
+     * [v] speaks in every activity. The pitch setting stays: it is the user's, on top of whichever
+     * voice they pick.
+     */
+    suspend fun setVoice(v: VoicePreset) = edit { p ->
+        p[K.voice] = v.name
+        ActivityType.entries.forEach { p.remove(K.voice(it)) }
+    }
+    /** [v] speaks in [t] only. Whoever picks a voice for breathing wants to hear it there. */
+    suspend fun setVoice(t: ActivityType, v: VoicePreset) = edit { p ->
+        p[K.voice(t)] = v.name
+        if (t == ActivityType.BREATH) p[K.breathCue] = BreathCue.VOICE.name
+    }
     suspend fun setSpeechRate(v: Float) = edit { it[K.speechRate] = v }
     suspend fun setPitchAdjust(v: Float) = edit { it[K.pitchAdjust] = v }
     suspend fun setTtsEngine(v: String?) = edit { it[K.ttsEngine] = v.orEmpty() }

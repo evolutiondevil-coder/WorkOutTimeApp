@@ -32,7 +32,7 @@ import java.util.concurrent.TimeUnit
 class VoiceCoachTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val settings = MutableStateFlow(AppSettings(voice = VoicePreset.BORIS))
+    private val settings = MutableStateFlow(AppSettings())
     private val coach by lazy { VoiceCoach(context, settings, scope) }
 
     /** What came out of the speaker, and what the screen showed meanwhile. */
@@ -87,18 +87,18 @@ class VoiceCoachTest {
     }
 
     @Test fun playsTheSentencesInOrderInTheChosenVoice() {
-        coach.speak("Пауза.")
-        coach.speak("Продължаваме.")
+        coach.speak("Пауза.", VoicePreset.BORIS)
+        coach.speak("Продължаваме.", VoicePreset.BORIS)
         assertThat(until { "Продължаваме." in shownTexts() && coach.state.value.speaking == null }).isTrue()
         assertThat(shown).containsExactly("Пауза." to VoicePreset.BORIS, "Продължаваме." to VoicePreset.BORIS).inOrder()
         assertThat(played()).isEqualTo(recorded(VoicePreset.BORIS, "Пауза.", "Продължаваме."))
     }
 
     @Test fun theCountdownDropsWhatWaits() {
-        coach.speak("Здравей! Аз съм твоят треньор.")
+        coach.speak("Здравей! Аз съм твоят треньор.", VoicePreset.BORIS)
         assertThat(until { shownTexts().isNotEmpty() }).isTrue()
-        coach.speak("Пулс: сто и двадесет.")
-        coach.speak("Три", flush = true)
+        coach.speak("Пулс: сто и двадесет.", VoicePreset.BORIS)
+        coach.speak("Три", VoicePreset.BORIS, flush = true)
         assertThat(until { "Три" in shownTexts() && coach.state.value.speaking == null }).isTrue()
         assertThat(shownTexts()).containsExactly("Здравей! Аз съм твоят треньор.", "Три").inOrder()
         // The first sentence stopped where it was.
@@ -108,7 +108,7 @@ class VoiceCoachTest {
 
     @Test fun isSilentWhenTurnedOffButPreviewsStillSpeak() {
         settings.value = settings.value.copy(voiceEnabled = false)
-        coach.speak("Пауза.")
+        coach.speak("Пауза.", VoicePreset.BORIS)
         coach.preview("Продължаваме.", VoicePreset.RAYA)
         assertThat(until { shownTexts().isNotEmpty() && coach.state.value.speaking == null }).isTrue()
         assertThat(shown).containsExactly("Продължаваме." to VoicePreset.RAYA)

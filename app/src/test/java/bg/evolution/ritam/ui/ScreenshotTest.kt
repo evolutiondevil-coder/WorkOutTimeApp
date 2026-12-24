@@ -82,6 +82,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import bg.evolution.ritam.core.BreathCue
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import kotlin.math.cos
 import kotlin.math.sin
@@ -302,7 +305,7 @@ class ScreenshotTest {
     /** A panel of the home screen, as it slides up over it. */
     private fun sheetShot(name: String, sheet: HomeSheet, type: ActivityType, theme: ThemeMode = ThemeMode.DARK) = shot(name, theme) {
         Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.6f)), contentAlignment = androidx.compose.ui.Alignment.BottomCenter) {
-            SheetBody(sheet.title, Modifier.clip(SheetShape).background(sheetColor())) { HomeSheetContent(sheet, type, accentOf(type), graph) }
+            SheetBody(sheet.title(type), Modifier.clip(SheetShape).background(sheetColor())) { HomeSheetContent(sheet, type, accentOf(type), graph) }
         }
     }
 
@@ -397,7 +400,39 @@ class ScreenshotTest {
         sheetShot("52-sheet-breath-own-narrow-light", HomeSheet.EXERCISE, ActivityType.BREATH, ThemeMode.LIGHT)
     }
 
-    @Test fun sheetBreathCues() { breathHome(BreathTechnique.BOX); sheetShot("52-sheet-breath-cues", HomeSheet.CUES, ActivityType.BREATH) }
+    @Test fun sheetBreathCues() { breathHome(BreathTechnique.BOX); sheetShot("52-sheet-breath-voice", HomeSheet.VOICE, ActivityType.BREATH) }
+
+    /** Without a voice the voices are still there to choose from. */
+    @Test @Config(qualifiers = NARROW)
+    fun sheetBreathSilentNarrow() {
+        breathHome(BreathTechnique.RELAX)
+        runBlocking { graph.settings.setBreathCue(BreathCue.SILENT) }
+        sheetShot("52-sheet-breath-silent-narrow", HomeSheet.VOICE, ActivityType.BREATH)
+    }
+
+    /** With a notice on top there is less room for the shape. */
+    @Test @Config(qualifiers = "bg-w360dp-h700dp-xxhdpi")
+    fun homeBreathNotice() {
+        seed()
+        breathHome(BreathTechnique.RELAX)
+        runBlocking { graph.settings.setBreathCue(BreathCue.SILENT) }
+        ReflectionHelpers.getField<MutableStateFlow<UpdateState>>(graph.updates, "_state").value = UpdateState.ReadyToInstall(release(), File("update.apk"))
+        try {
+            shot("50-home-breath-notice") { Tabs(Tab.HOME, {}, { HomeScreen(graph, {}) }, {}, {}) }
+        } finally {
+            ReflectionHelpers.getField<MutableStateFlow<UpdateState>>(graph.updates, "_state").value = UpdateState.Idle
+        }
+    }
+
+    @Test fun sheetVoiceOfItsOwn() {
+        runBlocking { graph.settings.setVoice(ActivityType.ROPE, VoicePreset.BORIS) }
+        sheetShot("16-sheet-voice-own", HomeSheet.VOICE, ActivityType.ROPE)
+    }
+
+    @Test fun settingsVoices() {
+        runBlocking { graph.settings.setVoice(ActivityType.RUN, VoicePreset.BORIS); graph.settings.setVoice(ActivityType.ROPE, VoicePreset.RAYA) }
+        shot("13-settings-voices") { SettingsScreen(graph, onPair = {}) }
+    }
 
     /** A breathing exercise [intoMs] into the phase of [kind] in cycle [cycle]. */
     private fun breathLive(now: Long, b: BreathPattern, kind: PhaseKind, cycle: Int, intoMs: Long): LiveWorkout {

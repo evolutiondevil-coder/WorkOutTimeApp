@@ -23,8 +23,10 @@ import bg.evolution.ritam.core.VoicePreset
 import bg.evolution.ritam.data.AppSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -121,9 +123,9 @@ class VoiceCoach(
         scope.launch(Dispatchers.Default) { playRecorded() }
     }
 
-    /** Gets the voice ready early (on the home screen, and when a workout starts) so nothing is late. */
-    fun warmUp() {
-        if (lang == Lang.BG) prepareCommon() else if (tts == null) open(settings.value.ttsEngine)
+    /** Gets the voice of [type] ready early (on the home screen, and when a workout starts) so nothing is late. */
+    fun warmUp(type: ActivityType = settings.value.lastActivity) {
+        if (lang == Lang.BG) prepareCommon(type) else if (tts == null) open(settings.value.ttsEngine)
     }
 
     private fun idle(l: Lang) = VoiceState(if (l == Lang.BG) VoiceState.Status.READY else VoiceState.Status.IDLE)
@@ -232,14 +234,14 @@ class VoiceCoach(
         _state.value = _state.value.copy(voice = voice?.name)
     }
 
-    /** Says [text]; [flush] drops whatever is still waiting to be said (used for the countdown). */
-    fun speak(text: String, flush: Boolean = false) {
+    /** Says [text] in [preset]'s voice; [flush] drops whatever is still waiting to be said (used for the countdown). */
+    fun speak(text: String, preset: VoicePreset, flush: Boolean = false) {
         if (!settings.value.voiceEnabled) return
-        say(text, flush, settings.value.voice)
+        say(text, flush, preset)
     }
 
     /** Speaks even when the voice is off in Settings (the "Try it" buttons), in [preset]'s voice. */
-    fun preview(text: String, preset: VoicePreset = settings.value.voice) = say(text, flush = true, chosen = preset)
+    fun preview(text: String, preset: VoicePreset) = say(text, flush = true, chosen = preset)
 
     private fun say(text: String, flush: Boolean, chosen: VoicePreset) {
         val preset = chosen.inLang(lang)
@@ -280,17 +282,25 @@ class VoiceCoach(
 
     // ---- the recorded voices ---------------------------------------------------------------------
 
-    /** Puts together the sentences every workout uses, so the countdown is never late. */
-    private fun prepareCommon() {
-        val preset = settings.value.voice.inLang(lang)
+    private var preparing: Job? = null
+
+    /** Puts together the sentences every workout of [type] uses, so the countdown is never late. */
+    private fun prepareCommon(type: ActivityType) {
+        val preset = settings.value.voiceFor(type).inLang(lang)
         val phrases = buildList {
             for (n in settings.value.countdownSec.coerceIn(0, 10) downTo 1) add(Phrases.countdown(n))
             add(Phrases.START); add(Phrases.PAUSE); add(Phrases.RESUME); add(Phrases.HALFWAY)
             // A breath's cue has to come on the second, so the breathing words are made early.
             val s = settings.value
-            if (s.lastActivity == ActivityType.BREATH && s.breathCue == BreathCue.VOICE) addAll(s.breath.cues())
+            if (type == ActivityType.BREATH && s.breathCue == BreathCue.VOICE) addAll(s.breath.cues())
         }
-        scope.launch(Dispatchers.Default) { for (p in phrases) recorded(p, preset) }
+        preparing?.cancel()
+        preparing = scope.launch(Dispatchers.Default) {
+            for (p in phrases) {
+                ensureActive()
+                recorded(p, preset)
+            }
+        }
     }
 
     /** The sentence in [preset]'s voice at the pace and pitch of Settings. */
@@ -438,7 +448,7 @@ class VoiceCoach(
         return true
     }
 
-    private var releaseJob: kotlinx.coroutines.Job? = null
+    private var releaseJob: Job? = null
 
     /** The music comes back up a little after the last sentence, not between two sentences. */
     @Synchronized

@@ -14,7 +14,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -23,19 +22,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import bg.evolution.ritam.AppGraph
+import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.BreathCue
 import bg.evolution.ritam.core.BreathPattern
 import bg.evolution.ritam.core.BreathTechnique
 import bg.evolution.ritam.core.Fmt
+import bg.evolution.ritam.core.I18n
 import bg.evolution.ritam.core.PhaseKind
 import bg.evolution.ritam.core.Phrases
 import bg.evolution.ritam.core.breathTitle
 import bg.evolution.ritam.core.tr
 import bg.evolution.ritam.data.AppSettings
 import bg.evolution.ritam.ui.components.Segmented
-import bg.evolution.ritam.ui.components.VoicePicker
 import bg.evolution.ritam.ui.theme.Accent
 import bg.evolution.ritam.ui.theme.LocalRitam
 import bg.evolution.ritam.ui.workout.breathColor
@@ -137,11 +136,12 @@ private fun PhaseStrip(p: BreathPattern) {
 
 /** How the app tells you when to breathe: a voice, tones or nothing but the screen. */
 @Composable
-internal fun CueSheet(s: AppSettings, accent: Accent, graph: AppGraph) {
+internal fun BreathVoiceSheet(s: AppSettings, accent: Accent, graph: AppGraph) {
     val c = LocalRitam.current
     val scope = rememberCoroutineScope()
     val cues = BreathCue.entries
-    Column {
+    val spoken = s.breathCue == BreathCue.VOICE
+    Column(Modifier.fillMaxWidth().animateContentSize()) {
         Segmented(
             cues.map { cueTitle(it) },
             cues.indexOf(s.breathCue),
@@ -149,31 +149,26 @@ internal fun CueSheet(s: AppSettings, accent: Accent, graph: AppGraph) {
             accent,
         )
         Spacer(Modifier.height(12.dp))
-        Column(Modifier.fillMaxWidth().animateContentSize()) {
-            Text(cueAbout(s.breathCue, s.vibrate), style = MaterialTheme.typography.bodyMedium, color = c.muted)
-            if (s.breathCue == BreathCue.VOICE) {
-                Spacer(Modifier.height(14.dp))
-                Text(tr("Кой говори", "Who speaks"), style = MaterialTheme.typography.labelLarge, color = c.muted)
-                Spacer(Modifier.height(8.dp))
-                val speaking by graph.voice.state.collectAsStateWithLifecycle()
-                VoicePicker(
-                    selected = s.voice,
-                    speaking = speaking.speakingVoice,
-                    onPick = { v ->
-                        scope.launch { graph.settings.setVoice(v) }
-                        graph.voice.preview(Phrases.breath(PhaseKind.INHALE, s.breathTechnique, firstCycle = true), v)
-                    },
-                )
-                if (!s.voiceEnabled) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        tr("Гласът е изключен в Настройки — ще чуваш тонове.", "The voice is turned off in Settings — you’ll hear tones."),
-                        style = MaterialTheme.typography.bodySmall, color = c.muted,
-                    )
-                }
-            }
-        }
+        Text(cueAbout(s.breathCue, s.vibrate), style = MaterialTheme.typography.bodyMedium, color = c.muted)
+        Spacer(Modifier.height(16.dp))
+        // The voices stay in sight without the voice too: a tap on one turns it on.
+        Text(
+            if (spoken) tr("Кой говори", "Who speaks") else tr("Докосни глас, за да ти говори", "Tap a voice to have it guide you"),
+            style = MaterialTheme.typography.labelLarge, color = if (spoken) c.muted else accent.main,
+        )
+        Spacer(Modifier.height(8.dp))
+        ActivityVoice(
+            s, ActivityType.BREATH, s.voiceFor(ActivityType.BREATH).takeIf { spoken },
+            Phrases.breath(PhaseKind.INHALE, s.breathTechnique, firstCycle = true), graph,
+        )
     }
+}
+
+/** What the home screen says about the voice of the breathing exercise. */
+internal fun breathVoice(s: AppSettings): String = when {
+    s.breathCue == BreathCue.SILENT -> tr("Без звук", "Silent")
+    s.breathCue == BreathCue.TONES || !s.voiceEnabled -> tr("Тонове", "Tones")
+    else -> s.voiceFor(ActivityType.BREATH).inLang(I18n.lang).title
 }
 
 private fun seconds(sec: Int, zero: String? = null): String =
@@ -203,7 +198,7 @@ private fun breathAbout(t: BreathTechnique): String = when (t) {
 private fun cueTitle(cue: BreathCue): String = when (cue) {
     BreathCue.VOICE -> tr("Глас", "Voice")
     BreathCue.TONES -> tr("Тонове", "Tones")
-    BreathCue.SILENT -> tr("Тихо", "Silent")
+    BreathCue.SILENT -> tr("Без звук", "Silent")
 }
 
 private fun cueAbout(cue: BreathCue, vibrate: Boolean): String {

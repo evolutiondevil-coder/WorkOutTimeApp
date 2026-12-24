@@ -172,7 +172,7 @@ class WorkoutController(private val graph: AppGraph) {
             maxHeartRate = s.maxHeartRate,
             startedAtWall = System.currentTimeMillis(),
         )
-        graph.voice.warmUp()
+        graph.voice.warmUp(type)
         handle(e.start(now()))
         publish()
         WorkoutService.start(context, withLocation = gps)
@@ -208,6 +208,10 @@ class WorkoutController(private val graph: AppGraph) {
         return s.status == WorkoutStatus.RUNNING && s.currentPhase?.kind != PhaseKind.REST
     }
 
+    /** Says [text] in the voice chosen for this activity. */
+    private fun say(text: String, flush: Boolean = false) =
+        graph.voice.speak(text, settings.voiceFor(_state.value.activity), flush)
+
     /** Whether the voice speaks in this workout: always, unless breathing is guided without words. */
     private fun talks(live: LiveWorkout = _state.value): Boolean =
         settings.voiceEnabled && (live.breath == null || settings.breathCue == BreathCue.VOICE)
@@ -232,7 +236,7 @@ class WorkoutController(private val graph: AppGraph) {
         val e = engine ?: return
         if (!e.pause(now())) return
         onPaused()
-        if (talks()) graph.voice.speak(Phrases.PAUSE)
+        if (talks()) say(Phrases.PAUSE)
         publish()
     }
 
@@ -247,7 +251,7 @@ class WorkoutController(private val graph: AppGraph) {
         stepsExcluded += steps.steps - stepsAtPause
         _state.update { it.copy(autoPaused = false) }
         slowSince = 0
-        if (talks()) graph.voice.speak(Phrases.RESUME)
+        if (talks()) say(Phrases.RESUME)
         publish()
     }
 
@@ -265,7 +269,7 @@ class WorkoutController(private val graph: AppGraph) {
         lapStartM = dist
         _state.update { it.copy(laps = it.laps + split) }
         if (settings.chimes) chime.play(Sound.MARK)
-        graph.voice.speak(Phrases.lap(split.index, split.durationMs, split.segmentM, s.activity.usesGps), flush = true)
+        say(Phrases.lap(split.index, split.durationMs, split.segmentM, s.activity.usesGps), flush = true)
         val id = s.workoutId
         if (id > 0) scope.launch { graph.repository.addSplit(id, split) }
     }
@@ -284,12 +288,12 @@ class WorkoutController(private val graph: AppGraph) {
         if (wasRunning && breath != null) {
             if (chimes(s, settings)) chime.play(Sound.FINISH)
             if (settings.vibrate) haptics.finish()
-            if (breathGuide(settings) == BreathCue.VOICE) graph.voice.speak(Phrases.breathFinished(e.accumulatedMs, cyclesDone(s, e.accumulatedMs), programDone), flush = true)
+            if (breathGuide(settings) == BreathCue.VOICE) say(Phrases.breathFinished(e.accumulatedMs, cyclesDone(s, e.accumulatedMs), programDone), flush = true)
             else graph.voice.stop()
         } else if (wasRunning) {
             if (settings.chimes) chime.play(Sound.FINISH)
             if (settings.vibrate) haptics.finish()
-            graph.voice.speak(Phrases.finished(speechStats(s.accumulatedMs), s.activity, programDone), flush = true)
+            say(Phrases.finished(speechStats(s.accumulatedMs), s.activity, programDone), flush = true)
         } else {
             graph.voice.stop()
         }
@@ -376,14 +380,14 @@ class WorkoutController(private val graph: AppGraph) {
         val hasMark = events.any { it is EngineEvent.TimeMark }
         for (ev in events) when (ev) {
             is EngineEvent.CountdownTick -> {
-                if (talks(live)) graph.voice.speak(Phrases.countdown(ev.secondsLeft), flush = true)
+                if (talks(live)) say(Phrases.countdown(ev.secondsLeft), flush = true)
                 else if (chimes(live, s)) chime.play(Sound.TICK)
                 if (s.vibrate) haptics.tick()
             }
             EngineEvent.Started -> {
                 // A breathing exercise starts with its first breath's own cue.
                 if (s.chimes && live.breath == null) chime.play(Sound.GO)
-                if (!hasPhase) graph.voice.speak(Phrases.START, flush = true)
+                if (!hasPhase) say(Phrases.START, flush = true)
             }
             is EngineEvent.PhaseStarted -> if (ev.phase.kind.breath) {
                 breathCue(ev.phase, live.breath ?: continue, s)
@@ -400,16 +404,16 @@ class WorkoutController(private val graph: AppGraph) {
                 }
                 if (s.chimes && ev.index > 0) chime.play(if (p.kind == PhaseKind.WORK) Sound.GO else Sound.REST)
                 if (s.vibrate) haptics.phase()
-                if (text.isNotEmpty()) graph.voice.speak(text, flush = true)
+                if (text.isNotEmpty()) say(text, flush = true)
                 _state.update { it.copy(phaseIndex = ev.index) }
             }
             is EngineEvent.PhaseEnding -> {
                 if (s.chimes) chime.play(Sound.TICK)
                 if (s.vibrate) haptics.tick()
             }
-            EngineEvent.Halfway -> if (!hasMark) graph.voice.speak(Phrases.HALFWAY)
+            EngineEvent.Halfway -> if (!hasMark) say(Phrases.HALFWAY)
             is EngineEvent.TimeMark -> {
-                graph.voice.speak(Phrases.timeMark(speechStats(ev.activeMs), live.activity, s.speech))
+                say(Phrases.timeMark(speechStats(ev.activeMs), live.activity, s.speech))
             }
             EngineEvent.ProgramComplete -> {
                 _state.update { it.copy(programComplete = true) }
@@ -422,7 +426,7 @@ class WorkoutController(private val graph: AppGraph) {
     private fun breathCue(p: Phase, b: BreathPattern, s: AppSettings) {
         val cue = breathGuide(s)
         when (cue) {
-            BreathCue.VOICE -> graph.voice.speak(Phrases.breath(p.kind, b.technique, p.round <= 1), flush = true)
+            BreathCue.VOICE -> say(Phrases.breath(p.kind, b.technique, p.round <= 1), flush = true)
             BreathCue.TONES -> chime.play(
                 when (p.kind) {
                     PhaseKind.INHALE -> Sound.BREATH_IN
@@ -464,7 +468,7 @@ class WorkoutController(private val graph: AppGraph) {
         if (every > 0 && count / every > lastJumpMark) {
             lastJumpMark = count / every
             val active = engine?.activeMs(now()) ?: 0
-            graph.voice.speak(Phrases.jumpMark(lastJumpMark * every, speechStats(active), settings.speech))
+            say(Phrases.jumpMark(lastJumpMark * every, speechStats(active), settings.speech))
         }
     }
 
@@ -501,7 +505,7 @@ class WorkoutController(private val graph: AppGraph) {
         }
         for (m in r.marks) {
             if (settings.chimes) chime.play(Sound.MARK)
-            graph.voice.speak(Phrases.distanceMark(m.markM, m.stepM, m.atMs, m.splitMs, speechStats(m.atMs), settings.speech))
+            say(Phrases.distanceMark(m.markM, m.stepM, m.atMs, m.splitMs, speechStats(m.atMs), settings.speech))
         }
         _state.update { it.copy(distanceM = t.distanceM, route = sketch.points()) }
         if (pendingPoints.size >= 20 && s.workoutId > 0) scope.launch { flushPoints(s.workoutId) }
@@ -516,7 +520,7 @@ class WorkoutController(private val graph: AppGraph) {
                 if (nowT - slowSince > 8_000 && e.pause(nowT)) {
                     onPaused()
                     _state.update { it.copy(autoPaused = true) }
-                    graph.voice.speak(Phrases.AUTO_PAUSE)
+                    say(Phrases.AUTO_PAUSE)
                     publish()
                 }
             } else {
@@ -564,7 +568,7 @@ class WorkoutController(private val graph: AppGraph) {
             if (e.status == WorkoutStatus.RUNNING) {
                 coach.update(active, paceNow, tracker?.distanceM ?: 0.0)?.let { zone ->
                     if (s.vibrate && zone != PaceZone.ON_TARGET) haptics.phase()
-                    graph.voice.speak(Phrases.paceAdvice(zone, paceNow ?: coach.targetSecPerKm.toDouble()))
+                    say(Phrases.paceAdvice(zone, paceNow ?: coach.targetSecPerKm.toDouble()))
                 }
             }
         }

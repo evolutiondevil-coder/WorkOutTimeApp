@@ -67,17 +67,18 @@ fun voiceColors(v: VoicePreset): Pair<Color, Color> = when (v) {
 
 /**
  * The voices of the app's language as cards, a woman and a man to a row. Tapping a card picks the
- * voice and lets it speak; the card that is speaking shows a moving sound wave.
+ * voice and lets it speak; the card that is speaking shows a moving sound wave. Without a
+ * [selected] voice no card is lit.
  */
 @Composable
 fun VoicePicker(
-    selected: VoicePreset,
+    selected: VoicePreset?,
     speaking: VoicePreset?,
     onPick: (VoicePreset) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val lang = I18n.lang
-    val current = selected.inLang(lang)
+    val current = selected?.inLang(lang)
     BoxWithConstraints(modifier) {
         // On narrow phones the cards get smaller avatars so the descriptions still fit.
         val compact = maxWidth < 320.dp
