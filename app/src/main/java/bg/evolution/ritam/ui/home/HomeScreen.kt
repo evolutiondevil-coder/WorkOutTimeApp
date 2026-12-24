@@ -20,6 +20,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -41,7 +42,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
@@ -81,11 +81,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -101,7 +101,11 @@ import bg.evolution.ritam.sensors.GpsState
 import bg.evolution.ritam.sensors.HeartRateState
 import bg.evolution.ritam.ui.NavPillSpace
 import bg.evolution.ritam.ui.components.AuroraBackground
+import bg.evolution.ritam.ui.components.FillColumn
+import bg.evolution.ritam.ui.components.FillPart
+import bg.evolution.ritam.ui.components.FitText
 import bg.evolution.ritam.ui.components.GlassCard
+import bg.evolution.ritam.ui.components.LimitedLetters
 import bg.evolution.ritam.ui.components.rememberLivingClock
 import bg.evolution.ritam.ui.components.wakes
 import bg.evolution.ritam.ui.onboarding.TourSpot
@@ -109,7 +113,6 @@ import bg.evolution.ritam.ui.onboarding.tourSpot
 import bg.evolution.ritam.ui.theme.Accent
 import bg.evolution.ritam.ui.theme.FreeAccent
 import bg.evolution.ritam.ui.theme.LocalRitam
-import bg.evolution.ritam.ui.theme.NumberStyle
 import bg.evolution.ritam.ui.theme.accentOf
 import bg.evolution.ritam.ui.workout.cyclesText
 import bg.evolution.ritam.update.UpdateState
@@ -119,8 +122,8 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
 
-/** Below this height the screen scrolls instead of squeezing. */
-private val MIN_HEIGHT = 640.dp
+/** The shape gets no smaller than this: with less room the screen scrolls instead of squeezing. */
+private val MIN_SHAPE = 64.dp
 
 /**
  * Everything on one screen: swipe to the activity, glance at how it is set up, press Start. The
@@ -148,17 +151,18 @@ fun HomeScreen(
     Box(Modifier.fillMaxSize().wakes(light)) {
         AuroraBackground(accent, clock = light)
         BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(), contentAlignment = Alignment.TopCenter) {
-            Column(
+            FillColumn(
+                height = maxHeight - 12.dp - NavPillSpace,
+                least = MIN_SHAPE + titleHeight(),
                 Modifier
                     .verticalScroll(rememberScrollState())
                     .widthIn(max = 560.dp)
-                    .height(maxOf(maxHeight, MIN_HEIGHT))
                     .padding(top = 12.dp, bottom = NavPillSpace),
             ) {
                 Header(journal?.stats, Modifier.padding(horizontal = 20.dp))
                 Notices(graph, s, accent, onUpdate, Modifier.padding(horizontal = 20.dp))
-                Hero(pager, journal?.best, light, Modifier.fillMaxWidth().weight(1f))
-                Sensors(graph, type, s, Modifier.align(Alignment.CenterHorizontally))
+                Hero(pager, journal?.best, light, FillPart)
+                Sensors(graph, type, s)
                 Spacer(Modifier.height(12.dp))
                 ActivityDock(pager, Modifier.padding(horizontal = 20.dp).tourSpot(TourSpot.ACTIVITIES))
                 Spacer(Modifier.height(10.dp))
@@ -206,8 +210,8 @@ private fun Header(stats: Stats?, modifier: Modifier) {
     val c = LocalRitam.current
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(greeting(), style = MaterialTheme.typography.titleLarge.copy(fontSize = 25.sp), color = c.text)
-            Text(weekLine(stats), style = MaterialTheme.typography.bodyMedium, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            FitText(greeting(), MaterialTheme.typography.titleLarge.copy(fontSize = 25.sp), c.text)
+            FitText(weekLine(stats), MaterialTheme.typography.bodyMedium, c.muted)
         }
         Spacer(Modifier.width(12.dp))
         WeekDots(stats)
@@ -291,22 +295,31 @@ private fun Notice(
 ) {
     val c = LocalRitam.current
     GlassCard(modifier.padding(top = 12.dp, bottom = 6.dp).fillMaxWidth(), padding = PaddingValues(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp), shape = RoundedCornerShape(22.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, tint = accent.main, modifier = Modifier.size(24.dp))
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, color = c.text)
-                Text(text, style = MaterialTheme.typography.bodySmall, color = c.muted)
-            }
+        val button = @Composable { m: Modifier ->
             if (action != null) {
-                Spacer(Modifier.width(10.dp))
                 Text(
                     action, style = MaterialTheme.typography.labelLarge, color = accent.on, maxLines = 1,
-                    modifier = Modifier.clip(RoundedCornerShape(50)).background(Brush.horizontalGradient(listOf(accent.main, accent.deep))).clickable(onClick = onAction).padding(horizontal = 14.dp, vertical = 9.dp),
+                    modifier = m.clip(RoundedCornerShape(50)).background(Brush.horizontalGradient(listOf(accent.main, accent.deep))).clickable(onClick = onAction).padding(horizontal = 14.dp, vertical = 9.dp),
                 )
             }
-            if (onDismiss != null) {
-                Icon(Icons.Rounded.Close, tr("Скрий", "Hide"), tint = c.muted, modifier = Modifier.padding(start = 4.dp).size(32.dp).clip(CircleShape).clickable(onClick = onDismiss).padding(6.dp))
+        }
+        BoxWithConstraints {
+            // Narrow phones and large letters: the button goes under the text, not beside it.
+            val narrow = maxWidth < 290.dp * LocalDensity.current.fontScale
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(icon, null, tint = accent.main, modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(title, style = MaterialTheme.typography.titleSmall, color = c.text)
+                        Text(text, style = MaterialTheme.typography.bodySmall, color = c.muted)
+                    }
+                    if (!narrow) button(Modifier.padding(start = 10.dp))
+                    if (onDismiss != null) {
+                        Icon(Icons.Rounded.Close, tr("Скрий", "Hide"), tint = c.muted, modifier = Modifier.padding(start = 4.dp).size(32.dp).clip(CircleShape).clickable(onClick = onDismiss).padding(6.dp))
+                    }
+                }
+                if (narrow) button(Modifier.padding(start = 36.dp, top = 8.dp))
             }
         }
     }
@@ -314,10 +327,14 @@ private fun Notice(
 
 /** GPS and heart-rate state; on its own, because the signal changes every second. */
 @Composable
-private fun Sensors(graph: AppGraph, type: ActivityType, s: AppSettings, modifier: Modifier) {
+private fun Sensors(graph: AppGraph, type: ActivityType, s: AppSettings) {
     val context = LocalContext.current
     // The same height with and without them, so the shape above doesn't jump between activities.
-    Row(modifier.heightIn(min = 32.dp).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    // Two of them go on two lines when they are too long for one.
+    FlowRow(
+        Modifier.fillMaxWidth().heightIn(min = 32.dp).padding(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         if (type.usesGps) {
             val gps by graph.gps.status.collectAsStateWithLifecycle()
             GpsPill(gps.state, gps.accuracyM) {
@@ -360,7 +377,7 @@ private fun Tiles(s: AppSettings, type: ActivityType, accent: Accent, modifier: 
     }
 }
 
-/** "на 1 мин · 1 км", how often the voice speaks up. */
+/** "на 1 км" or "1 мин · 1 км", how often the voice speaks up. */
 private fun tells(s: AppSettings, type: ActivityType): String {
     val a = s.announceFor(type)
     val parts = buildList {
@@ -368,7 +385,12 @@ private fun tells(s: AppSettings, type: ActivityType): String {
         if (type.usesGps && a.distanceEveryM > 0) add(Fmt.distanceStep(a.distanceEveryM))
         if (type.countsJumps && a.jumpsEvery > 0) add(tr("${a.jumpsEvery} ск.", "${a.jumpsEvery} jumps"))
     }
-    return if (parts.isEmpty()) tr("Нищо", "Nothing") else tr("на ", "every ") + parts.joinToString(" · ")
+    return when (parts.size) {
+        0 -> tr("Нищо", "Nothing")
+        1 -> tr("на ", "every ") + parts[0]
+        // Both of them have to fit in the tile.
+        else -> parts.joinToString(" · ")
+    }
 }
 
 /** The line under "Старт": the goal or the length of what is about to begin. */
@@ -381,18 +403,18 @@ private fun summary(s: AppSettings, type: ActivityType): String? {
 }
 
 @Composable
-private fun Tile(icon: ImageVector, label: String, value: String, accent: Accent, modifier: Modifier, onClick: () -> Unit) {
+private fun Tile(icon: ImageVector, label: String, value: String, accent: Accent, modifier: Modifier, onClick: () -> Unit) = LimitedLetters(1.2f) {
     val c = LocalRitam.current
     val haptic = LocalHapticFeedback.current
     val tint by animateColorAsState(accent.main, tween(400), label = "tileTint")
     GlassCard(
         modifier, onClick = { haptic.performHapticFeedback(HapticFeedbackType.SegmentTick); onClick() },
-        padding = PaddingValues(horizontal = 13.dp, vertical = 11.dp), shape = RoundedCornerShape(22.dp),
+        padding = PaddingValues(horizontal = 11.dp, vertical = 11.dp), shape = RoundedCornerShape(22.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, tint = tint, modifier = Modifier.size(17.dp))
             Spacer(Modifier.width(5.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            FitText(label, MaterialTheme.typography.labelMedium, c.muted)
         }
         Spacer(Modifier.height(4.dp))
         AnimatedContent(
@@ -400,12 +422,7 @@ private fun Tile(icon: ImageVector, label: String, value: String, accent: Accent
             transitionSpec = { fadeIn(tween(220, 60)) togetherWith fadeOut(tween(120)) using SizeTransform(clip = false) },
             label = "tileValue",
         ) {
-            // Long values get smaller letters rather than being cut off.
-            Text(
-                it, style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, letterSpacing = 0.sp), color = c.text, maxLines = 1, softWrap = false,
-                autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 16.sp, stepSize = 0.5.sp), overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.height(22.dp),
-            )
+            FitText(it, MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, lineHeight = 22.sp, letterSpacing = 0.sp), c.text, smallest = 0.42f)
         }
     }
 }
@@ -425,7 +442,7 @@ private fun StartButton(accent: Accent, note: String?, modifier: Modifier, onCli
     Row(
         modifier
             .fillMaxWidth()
-            .height(72.dp)
+            .heightIn(min = 72.dp)
             .graphicsLayer {
                 scaleX = scale; scaleY = scale
                 shape = RoundedCornerShape(corner)
@@ -443,10 +460,8 @@ private fun StartButton(accent: Accent, note: String?, modifier: Modifier, onCli
         Icon(Icons.Rounded.PlayArrow, null, tint = ink, modifier = Modifier.size(38.dp))
         Spacer(Modifier.width(8.dp))
         Column {
-            Text(tr("Старт", "Start"), style = MaterialTheme.typography.titleLarge.copy(fontSize = 24.sp, lineHeight = 26.sp, fontWeight = FontWeight.ExtraBold), color = ink, maxLines = 1)
-            AnimatedVisibility(note != null) {
-                Text(note.orEmpty(), style = MaterialTheme.typography.labelMedium, color = ink.copy(alpha = 0.86f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+            FitText(tr("Старт", "Start"), MaterialTheme.typography.titleLarge.copy(fontSize = 24.sp, lineHeight = 26.sp, fontWeight = FontWeight.ExtraBold), ink)
+            AnimatedVisibility(note != null) { FitText(note.orEmpty(), MaterialTheme.typography.labelMedium, ink.copy(alpha = 0.86f)) }
         }
     }
 }
@@ -485,6 +500,6 @@ private fun Pill(icon: ImageVector, text: String, color: Color, onClick: () -> U
     ) {
         Icon(icon, null, tint = color, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(6.dp))
-        Text(text, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1)
+        FitText(text, MaterialTheme.typography.labelMedium, color)
     }
 }

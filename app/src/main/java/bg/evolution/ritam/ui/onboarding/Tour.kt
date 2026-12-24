@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -287,13 +288,15 @@ fun TourOverlay(tour: TourState, onFinish: () -> Unit, modifier: Modifier = Modi
         val screenH = with(density) { maxHeight.toPx() }
         val margin = with(density) { 16.dp.toPx() }
         val below = hole.bottom + margin
-        val cardGuess = with(density) { 190.dp.toPx() }
-        val placeBelow = below + cardGuess < screenH - with(density) { 24.dp.toPx() }
-        val y = if (placeBelow) below else max(with(density) { 40.dp.toPx() }, hole.top - margin - cardGuess)
+        // Its height depends on the text, the phone and the size of the letters.
+        var cardHeight by remember { mutableIntStateOf(with(density) { 190.dp.roundToPx() }) }
+        val placeBelow = below + cardHeight < screenH - with(density) { 24.dp.toPx() }
+        val lowest = screenH - margin - cardHeight
+        val y = if (placeBelow) below else max(with(density) { 40.dp.toPx() }, minOf(hole.top - margin - cardHeight, lowest))
         AnimatedContent(
             index,
             transitionSpec = { (fadeIn(tween(260, 120)) + slideInVertically(tween(320, 100)) { it / 6 }) togetherWith fadeOut(tween(150)) },
-            modifier = Modifier.offset { IntOffset(0, y.roundToInt()) }.padding(horizontal = 20.dp),
+            modifier = Modifier.offset { IntOffset(0, y.roundToInt()) }.onSizeChanged { cardHeight = it.height }.padding(horizontal = 20.dp),
             label = "tourCard",
         ) { i ->
             val s = spots[i]
@@ -314,15 +317,18 @@ fun TourOverlay(tour: TourState, onFinish: () -> Unit, modifier: Modifier = Modi
                 Text(s.text(breath), style = MaterialTheme.typography.bodyMedium, color = c.muted)
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.weight(1f)) {
-                        spots.indices.forEach { d ->
-                            Box(
-                                Modifier
-                                    .height(6.dp)
-                                    .width(if (d == i) 18.dp else 6.dp)
-                                    .clip(CircleShape)
-                                    .background(if (d == i) RunAccent.main else c.faint.copy(alpha = 0.5f)),
-                            )
+                    BoxWithConstraints(Modifier.weight(1f)) {
+                        // All of them or none: the number above says the same.
+                        if (maxWidth >= 18.dp + 11.dp * spots.lastIndex) Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            spots.indices.forEach { d ->
+                                Box(
+                                    Modifier
+                                        .height(6.dp)
+                                        .width(if (d == i) 18.dp else 6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (d == i) RunAccent.main else c.faint.copy(alpha = 0.5f)),
+                                )
+                            }
                         }
                     }
                     if (i < spots.lastIndex) {

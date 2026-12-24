@@ -76,6 +76,20 @@ class WearScreenshotTest {
         )
     }
 
+    /** The most there can be on the screen, on the smallest watch. */
+    @Test @Config(qualifiers = "bg-w192dp-h192dp-round-watch-xhdpi")
+    fun fullSmall() = shot("w10-full-small") {
+        LiveScreen(
+            received(
+                Snapshot(
+                    activity = "ROPE", status = LinkStatus.PAUSED, activeMs = 4_258_000, phase = LinkPhase.COOLDOWN,
+                    phaseLeftMs = 1_798_200, phaseDurationMs = 1_800_000, round = 28, rounds = 40, jumps = 12_342,
+                ),
+            ),
+            ownHr = 148, ambient = false, ambientTick = 0,
+        )
+    }
+
     @Test fun breath() = shot("w9-breath") {
         LiveScreen(
             received(

@@ -5,10 +5,13 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -114,7 +117,8 @@ fun UpdateSheet(
                 Spacer(Modifier.height(18.dp))
                 Text(tr("Какво ново", "What’s new"), style = MaterialTheme.typography.labelLarge, color = c.muted)
                 Spacer(Modifier.height(10.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // On a small screen or with large letters the news scrolls, and the buttons stay in sight.
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     points.forEach { (title, text) ->
                         Row {
                             Box(Modifier.padding(top = 7.dp).size(7.dp).clip(CircleShape).background(Brush.linearGradient(listOf(accent.main, accent.deep))))
@@ -211,7 +215,7 @@ private fun ButtonShape(accent: Accent, modifier: Modifier, content: @Composable
     Row(
         Modifier
             .fillMaxWidth()
-            .height(54.dp)
+            .heightIn(min = 54.dp)
             .clip(RoundedCornerShape(50))
             .background(Brush.horizontalGradient(listOf(accent.main, accent.deep)))
             .then(modifier),

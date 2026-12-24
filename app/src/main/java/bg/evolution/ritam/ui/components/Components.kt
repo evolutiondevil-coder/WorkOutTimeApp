@@ -1,25 +1,13 @@
 package bg.evolution.ritam.ui.components
 
-import android.os.SystemClock
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,14 +43,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,20 +59,12 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -98,9 +73,6 @@ import bg.evolution.ritam.ui.theme.Accent
 import bg.evolution.ritam.ui.theme.LocalRitam
 import bg.evolution.ritam.ui.theme.NumberStyle
 import kotlinx.coroutines.launch
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 /** A rounded card with a hairline border that lets the background glow through a little. */
 @Composable
@@ -267,9 +239,10 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, acc
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
                             onSelect(i)
-                        },
+                        }
+                        .padding(horizontal = 5.dp),
                     contentAlignment = Alignment.Center,
-                ) { Text(label, color = fg, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                ) { FitText(label, MaterialTheme.typography.labelLarge, fg) }
             }
         }
     }
@@ -277,22 +250,13 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, acc
 
 /** One number with its label, e.g. "ТЕМПО 5:12 /км". */
 @Composable
-fun StatTile(label: String, value: String, modifier: Modifier = Modifier, unit: String? = null, valueColor: Color = Color.Unspecified, big: Boolean = false) {
+fun StatTile(label: String, value: String, modifier: Modifier = Modifier, unit: String? = null) {
     val c = LocalRitam.current
     GlassCard(modifier, padding = PaddingValues(horizontal = 16.dp, vertical = 13.dp), shape = RoundedCornerShape(22.dp)) {
-        Text(label.uppercase(), style = MaterialTheme.typography.labelSmall, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        FitText(label.uppercase(), MaterialTheme.typography.labelSmall, c.muted)
         Spacer(Modifier.height(2.dp))
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(
-                value,
-                style = NumberStyle.copy(fontSize = if (big) 44.sp else 34.sp, lineHeight = if (big) 46.sp else 36.sp),
-                color = if (valueColor == Color.Unspecified) c.text else valueColor,
-                maxLines = 1,
-            )
-            if (unit != null) {
-                Spacer(Modifier.width(4.dp))
-                Text(unit, style = MaterialTheme.typography.labelMedium, color = c.muted, modifier = Modifier.padding(bottom = 6.dp), maxLines = 1)
-            }
+        LimitedLetters(1.2f) {
+            NumberWithUnit(value, unit, NumberStyle.copy(fontSize = 34.sp, lineHeight = 36.sp), c.text, MaterialTheme.typography.labelMedium, c.muted)
         }
     }
 }

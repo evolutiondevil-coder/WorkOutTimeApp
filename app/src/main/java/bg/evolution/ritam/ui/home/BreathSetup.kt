@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -20,7 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
@@ -34,6 +33,7 @@ import bg.evolution.ritam.core.Phrases
 import bg.evolution.ritam.core.breathTitle
 import bg.evolution.ritam.core.tr
 import bg.evolution.ritam.data.AppSettings
+import bg.evolution.ritam.ui.components.FitText
 import bg.evolution.ritam.ui.components.Segmented
 import bg.evolution.ritam.ui.theme.Accent
 import bg.evolution.ritam.ui.theme.LocalRitam
@@ -128,7 +128,7 @@ private fun PhaseStrip(p: BreathPattern) {
                     Text("$sec", style = MaterialTheme.typography.titleMedium, color = Color(0xFF0B1220), fontWeight = FontWeight.Bold, maxLines = 1)
                 }
                 Spacer(Modifier.height(4.dp))
-                Text(kind.breathTitle, style = MaterialTheme.typography.labelSmall, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                FitText(kind.breathTitle, MaterialTheme.typography.labelSmall, c.muted, maxLines = 2, textAlign = TextAlign.Center)
             }
         }
     }

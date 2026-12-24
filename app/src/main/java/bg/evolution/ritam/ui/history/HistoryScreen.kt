@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,8 +53,8 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -69,7 +70,9 @@ import bg.evolution.ritam.ui.NavPillSpace
 import bg.evolution.ritam.ui.components.ActivityBadge
 import bg.evolution.ritam.ui.components.AuroraBackground
 import bg.evolution.ritam.ui.components.ChoiceRow
+import bg.evolution.ritam.ui.components.FitText
 import bg.evolution.ritam.ui.components.GlassCard
+import bg.evolution.ritam.ui.components.LimitedLetters
 import bg.evolution.ritam.ui.components.opensInto
 import bg.evolution.ritam.ui.components.rememberLivingClock
 import bg.evolution.ritam.ui.components.wakes
@@ -151,8 +154,8 @@ private fun CalendarCard(days: Map<LocalDate, DayTotal>) {
         }.let { all -> if (all.size > 1 && all[1].first - all[0].first < 3) all.drop(1) else all }
     }
     GlassCard(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(tr("Последните 4 месеца", "The last 4 months"), style = MaterialTheme.typography.titleMedium, color = c.text, modifier = Modifier.weight(1f))
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
+            Text(tr("Последните 4 месеца", "The last 4 months"), style = MaterialTheme.typography.titleMedium, color = c.text)
             Text(if (active == 1) tr("1 активен ден", "1 active day") else tr("$active активни дни", "$active active days"), style = MaterialTheme.typography.labelMedium, color = c.muted)
         }
         Spacer(Modifier.height(12.dp))
@@ -201,16 +204,21 @@ private fun WeekCard(stats: Stats) {
             Summary("${stats.weekActiveMs / 60_000}", tr("минути", "minutes"), Modifier.weight(1f))
         }
         Spacer(Modifier.height(14.dp))
-        Row(Modifier.fillMaxWidth().height(120.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+        // The numbers over the bars and the letters under them take more of it when they are large.
+        val height = 120.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        Row(Modifier.fillMaxWidth().height(height), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             stats.weekMinutes.forEachIndexed { i, m ->
                 val target = m.toFloat() / max
                 val h by animateFloatAsState(target, tween(700 + i * 70, easing = FastOutSlowInEasing), label = "bar$i")
-                Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
-                    if (m > 0) Text("$m", style = MaterialTheme.typography.labelSmall, color = c.muted)
+                Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    // The bar and the space over it share what the number and the letter leave.
+                    val part = (if (LocalInspectionMode.current) target else h).coerceIn(0.05f, 0.999f)
+                    Spacer(Modifier.weight(1f - part))
+                    if (m > 0) FitText("$m", MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp), c.muted)
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .fillMaxHeight((if (LocalInspectionMode.current) target else h).coerceIn(0.04f, 0.8f))
+                            .weight(part)
                             .clip(RoundedCornerShape(8.dp))
                             .background(
                                 if (m > 0) Brush.verticalGradient(listOf(RunAccent.glow, RunAccent.main, RunAccent.deep))
@@ -229,8 +237,8 @@ private fun WeekCard(stats: Stats) {
 private fun Summary(value: String, label: String, modifier: Modifier) {
     val c = LocalRitam.current
     Column(modifier) {
-        Text(value, style = NumberStyle.copy(fontSize = 34.sp, lineHeight = 36.sp), color = c.text)
-        Text(label, style = MaterialTheme.typography.labelSmall, color = c.muted)
+        FitText(value, NumberStyle.copy(fontSize = 34.sp, lineHeight = 36.sp), c.text)
+        FitText(label, MaterialTheme.typography.labelSmall, c.muted, Modifier.padding(end = 8.dp))
     }
 }
 
@@ -261,8 +269,8 @@ private fun RecordCard(r: Record) {
             Icon(r.icon, null, tint = r.color, modifier = Modifier.size(20.dp))
         }
         Spacer(Modifier.height(10.dp))
-        Text(r.value, style = NumberStyle.copy(fontSize = 28.sp, lineHeight = 30.sp), color = c.text, maxLines = 1)
-        Text(r.label, style = MaterialTheme.typography.labelSmall, color = c.muted, maxLines = 2)
+        FitText(r.value, NumberStyle.copy(fontSize = 28.sp, lineHeight = 30.sp), c.text)
+        FitText(r.label, MaterialTheme.typography.labelSmall, c.muted, maxLines = 2)
     }
 }
 
@@ -275,13 +283,16 @@ private fun WorkoutRow(w: WorkoutEntity, modifier: Modifier, onClick: () -> Unit
             ActivityBadge(w.activity, accent, size = 46.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(w.program?.let { bg.evolution.ritam.core.programTitle(w.activity, it) } ?: w.activity.title, style = MaterialTheme.typography.titleMedium, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${Fmt.dayShort(w.startedAt)} · ${Fmt.time(w.startedAt)}", style = MaterialTheme.typography.bodySmall, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Spacer(Modifier.width(10.dp))
-            Column(horizontalAlignment = Alignment.End) {
-                Text(mainValue(w), style = NumberStyle.copy(fontSize = 26.sp, lineHeight = 28.sp), color = c.text, maxLines = 1)
-                Text(secondValue(w), style = MaterialTheme.typography.labelSmall, color = c.muted, maxLines = 1)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FitText(w.program?.let { bg.evolution.ritam.core.programTitle(w.activity, it) } ?: w.activity.title, MaterialTheme.typography.titleMedium, c.text, Modifier.weight(1f), maxLines = 2)
+                    Spacer(Modifier.width(10.dp))
+                    LimitedLetters(1.2f) { Text(mainValue(w), style = NumberStyle.copy(fontSize = 26.sp, lineHeight = 28.sp), color = c.text, maxLines = 1) }
+                }
+                // The day on the left and the time on the right, or one under the other when they don't fit side by side.
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
+                    Text("${Fmt.dayShort(w.startedAt)} · ${Fmt.time(w.startedAt)}", style = MaterialTheme.typography.bodySmall, color = c.muted, maxLines = 1, modifier = Modifier.padding(end = 10.dp))
+                    Text(secondValue(w), style = MaterialTheme.typography.labelSmall, color = c.muted, maxLines = 1)
+                }
             }
         }
     }

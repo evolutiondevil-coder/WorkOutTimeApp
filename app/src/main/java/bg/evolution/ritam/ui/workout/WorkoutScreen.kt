@@ -44,10 +44,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -79,6 +83,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.ScrollState
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -90,10 +100,12 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -108,11 +120,15 @@ import bg.evolution.ritam.sensors.GpsStatus
 import bg.evolution.ritam.sensors.HeartRateState
 import bg.evolution.ritam.ui.components.ActivityBadge
 import bg.evolution.ritam.ui.components.AuroraBackground
+import bg.evolution.ritam.ui.components.FitText
 import bg.evolution.ritam.ui.components.HoldButton
+import bg.evolution.ritam.ui.components.LimitedLetters
+import bg.evolution.ritam.ui.components.NumberWithUnit
 import bg.evolution.ritam.ui.components.GlassCard
 import bg.evolution.ritam.ui.components.RollingClock
 import bg.evolution.ritam.ui.components.RoundButton
 import bg.evolution.ritam.ui.components.WaveRing
+import bg.evolution.ritam.ui.components.fixedSize
 import bg.evolution.ritam.ui.components.rememberLivingClock
 import bg.evolution.ritam.ui.components.wakes
 import bg.evolution.ritam.ui.components.RouteCanvas
@@ -125,7 +141,6 @@ import bg.evolution.ritam.ui.theme.accentOf
 import bg.evolution.ritam.workout.LiveWorkout
 import bg.evolution.ritam.workout.WorkoutStatus
 import bg.evolution.ritam.core.tr
-import androidx.compose.animation.slideInVertically
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.draw.shadow
 import bg.evolution.ritam.core.BreathPattern
@@ -168,7 +183,7 @@ fun WorkoutScreen(graph: AppGraph) {
 }
 
 @Composable
-private fun WorkoutTip(onDismiss: () -> Unit) {
+internal fun WorkoutTip(onDismiss: () -> Unit) {
     val c = LocalRitam.current
     Column(
         Modifier
@@ -231,15 +246,8 @@ fun WorkoutContent(
 
     Box(Modifier.fillMaxSize().wakes(light)) {
         AuroraBackground(accent, intensity = if (paused) 0.45f else 1f, clock = light)
-        Column(
-            Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            TopBar(live, gps, accent, locked) { locked = !locked }
+        val top = @Composable { TopBar(live, gps, accent, locked) { locked = !locked } }
+        val clock: @Composable ColumnScope.() -> Unit = {
             if (live.breath != null) {
                 BreathView(live, ticker, actions.skipCountdown, Modifier.fillMaxWidth().weight(1f))
                 BreathProgress(live, live.breath, ticker)
@@ -249,10 +257,30 @@ fun WorkoutContent(
             }
             if (live.phases.isNotEmpty()) RoundDots(live, accent)
             Spacer(Modifier.height(10.dp))
+        }
+        val rest = @Composable {
             StatsPanel(live)
             Spacer(Modifier.height(14.dp))
             Controls(live, accent, actions) { confirmDiscard = true }
             Spacer(Modifier.height(10.dp))
+        }
+        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp)) {
+            if (maxWidth > maxHeight) {
+                // The phone on its side: the clock on the left, the numbers and buttons on the right.
+                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, content = clock)
+                    Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()), Arrangement.SpaceEvenly, Alignment.CenterHorizontally) {
+                        top()
+                        rest()
+                    }
+                }
+            } else {
+                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    top()
+                    clock()
+                    rest()
+                }
+            }
         }
         AnimatedVisibility(locked, enter = fadeIn(), exit = fadeOut()) { LockOverlay(accent) { locked = false } }
     }
@@ -352,17 +380,17 @@ private fun TopBar(live: LiveWorkout, gps: GpsStatus, accent: Accent, locked: Bo
         ActivityBadge(live.activity, accentOf(live.activity), size = 38.dp)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(live.activity.title, style = MaterialTheme.typography.titleMedium, color = c.text, maxLines = 1)
+            FitText(live.activity.title, MaterialTheme.typography.titleMedium, c.text)
             val sub = when {
                 live.status == WorkoutStatus.COUNTDOWN -> tr("Приготви се", "Get ready")
-                live.autoPaused -> tr("Автоматична пауза", "Auto pause")
+                live.autoPaused -> tr("Автопауза", "Auto pause")
                 live.status == WorkoutStatus.PAUSED -> tr("Пауза", "Paused")
-                live.breath != null -> BreathPattern.displayName(live.breath.saved)
+                live.breath != null -> live.breath.counts
                 live.program != null -> IntervalProgram.displayName(live.program.name)
-                else -> tr("Свободна тренировка", "Free workout")
+                else -> tr("Свободно", "Free")
             }
             AnimatedContent(sub, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(200)) }, label = "sub") {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = if (live.status == WorkoutStatus.PAUSED) accent.main else c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                FitText(it, MaterialTheme.typography.bodySmall, if (live.status == WorkoutStatus.PAUSED) accent.main else c.muted)
             }
         }
         if (live.activity.usesGps) GpsDot(live, gps)
@@ -421,9 +449,10 @@ private fun HeartDot(live: LiveWorkout) {
 }
 
 @Composable
-private fun RingCenter(live: LiveWorkout, ticker: State<Long>, accent: Accent, ringDp: Float, actions: WorkoutActions) {
+private fun RingCenter(live: LiveWorkout, ticker: State<Long>, accent: Accent, ringDp: Float, actions: WorkoutActions) = LimitedLetters(1.1f) {
     val c = LocalRitam.current
-    val big = (ringDp * 0.28f).coerceIn(58f, 108f)
+    // Part of the drawing: as large as the ring lets it be, whatever the size of the letters.
+    val big = (ringDp * 0.28f).coerceIn(30f, 108f)
     when (live.status) {
         WorkoutStatus.COUNTDOWN -> {
             val left by remember(live.countdownEndsAt) { derivedStateOf { (((live.countdownEndsAt - ticker.value) + 999) / 1000).toInt().coerceAtLeast(1) } }
@@ -438,19 +467,19 @@ private fun RingCenter(live: LiveWorkout, ticker: State<Long>, accent: Accent, r
                             (scaleOut(tween(250), targetScale = 0.5f) + fadeOut(tween(200)))
                     },
                     label = "countdown",
-                ) { n -> Text("$n", style = NumberStyle.copy(fontSize = (big * 1.7f).sp, fontWeight = FontWeight.Bold), color = c.text) }
+                ) { n -> Text("$n", style = NumberStyle.copy(fontSize = fixedSize(big * 1.7f), fontWeight = FontWeight.Bold), color = c.text) }
                 Text(tr("Докосни за старт", "Tap to start"), style = MaterialTheme.typography.labelMedium, color = c.muted)
             }
         }
         else -> {
             val phase = live.currentPhase?.takeIf { !live.programComplete }
-            if (phase != null) PhaseClock(live, phase, ticker, accent, big) else Stopwatch(live, ticker, accent, big)
+            if (phase != null) PhaseClock(live, phase, ticker, accent, big) else Stopwatch(live, ticker, accent, big, small = ringDp < 170f)
         }
     }
 }
 
 @Composable
-private fun Stopwatch(live: LiveWorkout, ticker: State<Long>, accent: Accent, big: Float) {
+private fun Stopwatch(live: LiveWorkout, ticker: State<Long>, accent: Accent, big: Float, small: Boolean) {
     val c = LocalRitam.current
     val now by rememberUpdatedState(live)
     val paused = live.status == WorkoutStatus.PAUSED
@@ -461,14 +490,15 @@ private fun Stopwatch(live: LiveWorkout, ticker: State<Long>, accent: Accent, bi
         val size = if (hours) big * 0.78f else big
         RollingClock(
             ms = { now.activeMs(ticker.value) },
-            style = NumberStyle.copy(fontSize = size.sp, lineHeight = (size * 1.05f).sp),
+            style = NumberStyle.copy(fontSize = fixedSize(size), lineHeight = fixedSize(size * 1.05f)),
             color = c.text,
             modifier = Modifier.graphicsLayer { alpha = dim },
             rolling = !paused,
-            tenths = NumberStyle.copy(fontSize = (big * 0.42f).sp) to accent.main,
+            tenths = NumberStyle.copy(fontSize = fixedSize(big * 0.42f)) to accent.main,
         )
         val every = live.timeEveryMs
-        if (every > 0 && !paused) {
+        // In a small ring there is room for the time only.
+        if (every > 0 && !paused && !small) {
             val next by remember(every) { derivedStateOf { Fmt.countdown(every - now.activeMs(ticker.value) % every) } }
             Text(tr("следващо съобщение след $next", "next announcement in $next"), style = MaterialTheme.typography.labelSmall, color = c.faint)
         }
@@ -495,7 +525,7 @@ private fun PhaseClock(live: LiveWorkout, phase: Phase, ticker: State<Long>, acc
         }
         RollingClock(
             ms = { (end - now.activeMs(ticker.value)).coerceAtLeast(0) },
-            style = NumberStyle.copy(fontSize = big.sp, lineHeight = (big * 1.05f).sp),
+            style = NumberStyle.copy(fontSize = fixedSize(big), lineHeight = fixedSize(big * 1.05f)),
             color = c.text,
             down = true,
             rolling = !paused,
@@ -508,7 +538,10 @@ private fun PhaseClock(live: LiveWorkout, phase: Phase, ticker: State<Long>, acc
     }
 }
 
-/** The coach's last sentence, shown as a subtitle while it is spoken. */
+/**
+ * What the coach is saying, shown as a subtitle while it is spoken. An announcement with everything
+ * in it can be ten lines long: those move up as it is read, and can be moved by hand too.
+ */
 @Composable
 private fun Subtitle(text: String?, accent: Accent) {
     val c = LocalRitam.current
@@ -519,20 +552,46 @@ private fun Subtitle(text: String?, accent: Accent) {
             label = "subtitle",
         ) { t ->
             if (t != null) {
-                Text(
-                    t,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = c.text,
-                    textAlign = TextAlign.Center,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(accent.main.copy(alpha = 0.16f))
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                )
+                val scroll = rememberScrollState()
+                LaunchedEffect(t) {
+                    delay(SUBTITLE_STILL_MS)
+                    // A little ahead of the voice, so that nothing is left unread.
+                    if (scroll.maxValue > 0) scroll.animateScrollTo(scroll.maxValue, tween((t.length * 45 - SUBTITLE_STILL_MS.toInt()).coerceAtLeast(1_000), easing = LinearEasing))
+                }
+                LimitedLetters(1.3f) {
+                    Text(
+                        t, style = MaterialTheme.typography.bodyMedium, color = c.text, textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(accent.main.copy(alpha = 0.16f))
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                            // Four lines.
+                            .heightIn(max = with(LocalDensity.current) { 80.sp.toDp() })
+                            .fadingEdges(scroll)
+                            .verticalScroll(scroll),
+                    )
+                }
             }
         }
+    }
+}
+
+private const val SUBTITLE_STILL_MS = 2_500L
+
+/** Text that goes on above or below fades out there instead of being cut across. */
+private fun Modifier.fadingEdges(scroll: ScrollState) = graphicsLayer {
+    compositingStrategy = if (scroll.maxValue in 1 until Int.MAX_VALUE) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+}.drawWithContent {
+    drawContent()
+    val edge = 14.dp.toPx()
+    val above = (scroll.value / edge).coerceIn(0f, 1f)
+    val below = ((scroll.maxValue - scroll.value) / edge).coerceIn(0f, 1f)
+    if (above > 0f) drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 1f - above), Color.Black), 0f, edge), size = Size(size.width, edge), blendMode = BlendMode.DstIn)
+    if (below > 0f) {
+        drawRect(
+            Brush.verticalGradient(listOf(Color.Black, Color.Black.copy(alpha = 1f - below)), size.height - edge, size.height),
+            Offset(0f, size.height - edge), Size(size.width, edge), blendMode = BlendMode.DstIn,
+        )
     }
 }
 
@@ -612,10 +671,10 @@ private fun tiles(live: LiveWorkout): List<Tile> = buildList {
  * the rest in a row under them.
  */
 @Composable
-private fun StatsPanel(live: LiveWorkout) {
+private fun StatsPanel(live: LiveWorkout) = LimitedLetters(1.15f) {
     val c = LocalRitam.current
     val all = tiles(live)
-    if (all.isEmpty()) return
+    if (all.isEmpty()) return@LimitedLetters
     val main = all.take(2)
     val rest = all.drop(2).take(3)
     val line = c.text.copy(alpha = 0.08f)
@@ -637,19 +696,13 @@ private fun StatsPanel(live: LiveWorkout) {
 private fun Metric(t: Tile, big: Boolean, modifier: Modifier) {
     val c = LocalRitam.current
     Column(modifier.padding(start = 12.dp, end = if (big) 12.dp else 0.dp)) {
-        Text(t.label, style = MaterialTheme.typography.labelSmall, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Row {
-            Text(
-                t.value,
-                style = if (big) NumberStyle.copy(fontSize = 44.sp, lineHeight = 46.sp) else NumberStyle.copy(fontSize = 27.sp, lineHeight = 30.sp),
-                color = if (t.color == Color.Unspecified) c.text else t.color,
-                maxLines = 1,
-                modifier = Modifier.alignByBaseline(),
-            )
-            if (t.unit != null) {
-                Text(t.unit, style = if (big) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelSmall, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp).alignByBaseline())
-            }
-        }
+        FitText(t.label, MaterialTheme.typography.labelSmall, c.muted)
+        NumberWithUnit(
+            t.value, t.unit,
+            if (big) NumberStyle.copy(fontSize = 44.sp, lineHeight = 46.sp) else NumberStyle.copy(fontSize = 27.sp, lineHeight = 30.sp),
+            if (t.color == Color.Unspecified) c.text else t.color,
+            if (big) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp), c.muted,
+        )
     }
 }
 
@@ -697,7 +750,13 @@ private fun MainButton(icon: ImageVector, label: String, accent: Accent, round: 
     val pressed by interaction.collectIsPressedAsState()
     val corner by animateDpAsState(if (pressed) 18.dp else if (round) 36.dp else 26.dp, spring(dampingRatio = 0.5f, stiffness = 500f), label = "mainCorner")
     val scale by animateFloatAsState(if (pressed) 0.96f else 1f, spring(dampingRatio = 0.5f, stiffness = 500f), label = "mainScale")
-    Row(
+    val style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp)
+    // As wide as the longest thing it ever says, so that it doesn't change its shape between them.
+    val longest = tr("Продължи", "Resume")
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val wordWidth = remember(longest, style, density) { with(density) { measurer.measure(longest, style, maxLines = 1, softWrap = false).size.width.toDp() } }
+    BoxWithConstraints(
         modifier
             .height(SIDE)
             .graphicsLayer {
@@ -711,14 +770,26 @@ private fun MainButton(icon: ImageVector, label: String, accent: Accent, round: 
                 onClick()
             }
             .padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
+        contentAlignment = Alignment.Center,
     ) {
-        AnimatedContent(icon, transitionSpec = { (scaleIn(spring(dampingRatio = 0.5f), initialScale = 0.4f) + fadeIn(tween(150))) togetherWith (scaleOut(tween(150), targetScale = 0.4f) + fadeOut(tween(150))) }, label = "mainIcon") {
-            Icon(it, null, tint = accent.on, modifier = Modifier.size(38.dp))
+        val sign = @Composable { size: Dp ->
+            AnimatedContent(icon, transitionSpec = { (scaleIn(spring(dampingRatio = 0.5f), initialScale = 0.4f) + fadeIn(tween(150))) togetherWith (scaleOut(tween(150), targetScale = 0.4f) + fadeOut(tween(150))) }, label = "mainIcon") {
+                Icon(it, null, tint = accent.on, modifier = Modifier.size(size))
+            }
         }
-        Spacer(Modifier.width(6.dp))
-        Text(label, style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp), color = accent.on, maxLines = 1, softWrap = false)
+        if (wordWidth + 44.dp <= maxWidth) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                sign(38.dp)
+                Spacer(Modifier.width(6.dp))
+                FitText(label, style, accent.on)
+            }
+        } else {
+            // Beside the sign there is no room for the word (a narrow phone, large letters): under it there is.
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                sign(34.dp)
+                LimitedLetters(1.3f) { FitText(label, style.copy(fontSize = 19.sp, lineHeight = 22.sp), accent.on) }
+            }
+        }
     }
 }
 
@@ -727,7 +798,7 @@ private fun Side(label: String, content: @Composable () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(76.dp)) {
         content()
         Spacer(Modifier.height(5.dp))
-        Text(label, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp, lineHeight = 14.sp), color = LocalRitam.current.muted, maxLines = 2, textAlign = TextAlign.Center)
+        FitText(label, MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp, lineHeight = 14.sp), LocalRitam.current.muted, maxLines = 2, textAlign = TextAlign.Center)
     }
 }
 

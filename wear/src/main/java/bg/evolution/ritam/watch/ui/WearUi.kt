@@ -31,7 +31,10 @@ import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -48,13 +51,19 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
@@ -95,14 +104,17 @@ private val Muted = Color(0xFFA1A1AA)
 private val Heart = Color(0xFFFF4D6D)
 private val Rest = Color(0xFF38BDF8)
 
-internal data class Kind(val key: String, val title: String, val color: Color, val deep: Color, val icon: ImageVector)
+internal class Kind(val key: String, private val bg: String, private val en: String, val color: Color, val deep: Color, val icon: ImageVector) {
+    /** In the language the watch has now. */
+    val title: String get() = tr(bg, en)
+}
 
 private val KINDS = listOf(
-    Kind("RUN", tr("Бягане", "Run"), Color(0xFFFF5E3A), Color(0xFFE8265E), Icons.AutoMirrored.Rounded.DirectionsRun),
-    Kind("WALK", tr("Ходене", "Walk"), Color(0xFFFFB020), Color(0xFFFF6A00), Icons.AutoMirrored.Rounded.DirectionsWalk),
-    Kind("ROPE", tr("Въже", "Jump rope"), Color(0xFFA66BFF), Color(0xFF4F46E5), Icons.Rounded.Loop),
-    Kind("FREE", tr("Хронометър", "Stopwatch"), Color(0xFF22D3B6), Color(0xFF0EA5E9), Icons.Rounded.Timer),
-    Kind("BREATH", tr("Дишане", "Breathing"), Color(0xFF4ADE9A), Color(0xFF0E9F7A), Icons.Rounded.Air),
+    Kind("RUN", "Бягане", "Run", Color(0xFFFF5E3A), Color(0xFFE8265E), Icons.AutoMirrored.Rounded.DirectionsRun),
+    Kind("WALK", "Ходене", "Walk", Color(0xFFFFB020), Color(0xFFFF6A00), Icons.AutoMirrored.Rounded.DirectionsWalk),
+    Kind("ROPE", "Въже", "Jump rope", Color(0xFFA66BFF), Color(0xFF4F46E5), Icons.Rounded.Loop),
+    Kind("FREE", "Хронометър", "Stopwatch", Color(0xFF22D3B6), Color(0xFF0EA5E9), Icons.Rounded.Timer),
+    Kind("BREATH", "Дишане", "Breathing", Color(0xFF4ADE9A), Color(0xFF0E9F7A), Icons.Rounded.Air),
 )
 
 internal fun kind(key: String) = KINDS.firstOrNull { it.key == key } ?: KINDS.first { it.key == "FREE" }
@@ -115,6 +127,27 @@ private fun breathColor(p: LinkPhase, fallback: Color) = when (p) {
     LinkPhase.HOLD -> Color(0xFFFCD34D)
     LinkPhase.EXHALE -> Color(0xFF8FA8FF)
     else -> fallback
+}
+
+/**
+ * A screen that doesn't scroll, drawn for a watch 227 dp wide: on a smaller one everything in it is
+ * smaller, and the letters follow the size chosen on the watch only as far as there is room.
+ */
+@Composable
+private fun OnePage(content: @Composable () -> Unit) {
+    val now = LocalDensity.current
+    val screen = LocalConfiguration.current.screenWidthDp
+    val page = remember(now, screen) { Density(now.density * (screen / 227f).coerceIn(0.8f, 1.15f), now.fontScale.coerceAtMost(1.1f)) }
+    CompositionLocalProvider(LocalDensity provides page, content = content)
+}
+
+/** One line that is never cut off: where it doesn't fit, its letters get smaller. */
+@Composable
+private fun FitLine(text: String, style: TextStyle, modifier: Modifier = Modifier) {
+    BasicText(
+        remember(text) { AnnotatedString(text) }, modifier, style, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+        autoSize = remember(style.fontSize) { TextAutoSize.StepBased(style.fontSize * 0.5f, style.fontSize, 0.5.sp) },
+    )
 }
 
 /** Ritam's dark look on the watch. */
@@ -203,7 +236,7 @@ internal fun StartList(problem: String, onStart: (String) -> Unit) {
 }
 
 @Composable
-internal fun Waiting(k: Kind) {
+internal fun Waiting(k: Kind) = OnePage {
     Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         CircularProgressIndicator(modifier = Modifier.size(42.dp))
         Spacer(Modifier.height(10.dp))
@@ -213,7 +246,7 @@ internal fun Waiting(k: Kind) {
 }
 
 @Composable
-internal fun NoPhone(onRetry: () -> Unit) {
+internal fun NoPhone(onRetry: () -> Unit) = OnePage {
     Column(Modifier.fillMaxSize().padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Icon(Icons.Rounded.PhoneAndroid, null, tint = Muted, modifier = Modifier.size(28.dp))
         Spacer(Modifier.height(6.dp))
@@ -246,7 +279,7 @@ private fun paceColor(z: LinkPaceZone) = when (z) {
 }
 
 @Composable
-internal fun LiveScreen(r: Received, ownHr: Int?, ambient: Boolean, ambientTick: Long) {
+internal fun LiveScreen(r: Received, ownHr: Int?, ambient: Boolean, ambientTick: Long) = OnePage {
     val s = r.snapshot
     val k = kind(s.activity)
     val now by produceState(SystemClock.elapsedRealtime(), ambient, ambientTick) {
@@ -304,7 +337,7 @@ internal fun LiveScreen(r: Received, ownHr: Int?, ambient: Boolean, ambientTick:
                 s.phase == LinkPhase.EXHALE -> tr("ИЗДИШАЙ", "BREATHE OUT")
                 else -> k.title.uppercase()
             }
-            Text(label, color = if (ambient) Muted else color, fontSize = 12.sp, fontFamily = Sofia, fontWeight = FontWeight.SemiBold, letterSpacing = 1.5.sp)
+            FitLine(label, TextStyle(color = if (ambient) Muted else color, fontSize = 12.sp, fontFamily = Sofia, fontWeight = FontWeight.SemiBold, letterSpacing = 1.5.sp), Modifier.padding(horizontal = 22.dp))
             val big = when {
                 s.status == LinkStatus.COUNTDOWN -> "${((countdownLeft + 999) / 1000).coerceAtLeast(1)}"
                 ambient && s.phase == LinkPhase.NONE -> tr("${active / 60_000} мин", "${active / 60_000} min")
@@ -312,7 +345,7 @@ internal fun LiveScreen(r: Received, ownHr: Int?, ambient: Boolean, ambientTick:
                 s.phase != LinkPhase.NONE -> countdown(phaseLeft)
                 else -> clock(active)
             }
-            Text(big, style = TextStyle(fontFamily = Numbers, fontSize = if (big.length > 5) 40.sp else 50.sp, color = Color.White))
+            FitLine(big, TextStyle(fontFamily = Numbers, fontSize = if (big.length > 5) 40.sp else 50.sp, color = Color.White))
             val line = when {
                 gps -> tr("${km(s.distanceM)} км · ${pace(s.paceNow)}", "${km(s.distanceM)} km · ${pace(s.paceNow)}")
                 breath && s.rounds > 0 -> tr("Цикъл ${s.round.coerceAtLeast(1)}/${s.rounds}", "Cycle ${s.round.coerceAtLeast(1)}/${s.rounds}")
@@ -322,16 +355,15 @@ internal fun LiveScreen(r: Received, ownHr: Int?, ambient: Boolean, ambientTick:
                 else -> null
             }
             if (line != null) {
-                Text(
-                    line, fontFamily = Numbers, fontSize = 18.sp, maxLines = 1,
-                    color = if (gps && !ambient) paceColor(s.paceZone) else Color.White,
-                )
+                FitLine(line, TextStyle(fontFamily = Numbers, fontSize = 18.sp, color = if (gps && !ambient) paceColor(s.paceZone) else Color.White))
             }
-            if (s.phase != LinkPhase.NONE && !ambient) Text(tr("общо ${clock(active)}", "total ${clock(active)}"), color = Muted, fontSize = 11.sp)
-            if (hr != null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            // Side by side: one under the other they would push the buttons off the round screen.
+            val total = s.phase != LinkPhase.NONE && !ambient
+            Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (total) FitLine(tr("общо ${clock(active)}", "total ${clock(active)}"), TextStyle(fontFamily = Sofia, color = Muted, fontSize = 11.sp), Modifier.weight(1f, fill = false))
+                if (hr != null) {
+                    if (total) Spacer(Modifier.width(4.dp))
                     Icon(Icons.Rounded.Favorite, null, tint = if (ambient) Muted else Heart, modifier = Modifier.size(13.dp))
-                    Spacer(Modifier.width(3.dp))
                     Text("$hr", fontFamily = Numbers, fontSize = 18.sp, color = if (ambient) Color.White else Heart)
                 }
             }
@@ -357,7 +389,7 @@ internal fun LiveScreen(r: Received, ownHr: Int?, ambient: Boolean, ambientTick:
 
 @Composable
 private fun Controls(s: Snapshot, color: Color, onFinish: () -> Unit) {
-    val main = IconButtonDefaults.filledIconButtonColors(containerColor = color, contentColor = Color.White)
+    val main = IconButtonDefaults.filledIconButtonColors(containerColor = color, contentColor = if (color.luminance() > 0.5f) Color(0xFF101014) else Color.White)
     val side = IconButtonDefaults.filledIconButtonColors(containerColor = Color(0xFF26262E), contentColor = Color.White)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         when (s.status) {
@@ -370,7 +402,7 @@ private fun Controls(s: Snapshot, color: Color, onFinish: () -> Unit) {
                 if (s.phase == LinkPhase.NONE) {
                     FilledIconButton(onClick = { PhoneLink.command(Command.Lap) }, colors = side, modifier = Modifier.size(42.dp)) { Icon(Icons.Rounded.Flag, tr("Обиколка", "Lap")) }
                 }
-                FilledIconButton(onClick = { PhoneLink.command(Command.Pause) }, colors = main) { Icon(Icons.Rounded.Pause, tr("Пауза", "Paused")) }
+                FilledIconButton(onClick = { PhoneLink.command(Command.Pause) }, colors = main) { Icon(Icons.Rounded.Pause, tr("Пауза", "Pause")) }
             }
         }
     }
@@ -379,7 +411,7 @@ private fun Controls(s: Snapshot, color: Color, onFinish: () -> Unit) {
 // ---- done ----------------------------------------------------------------------------------
 
 @Composable
-internal fun DoneScreen(s: Snapshot, onDone: () -> Unit = {}) {
+internal fun DoneScreen(s: Snapshot, onDone: () -> Unit = {}) = OnePage {
     val k = kind(s.activity)
     LaunchedEffect(s) {
         delay(60_000)
@@ -398,7 +430,7 @@ internal fun DoneScreen(s: Snapshot, onDone: () -> Unit = {}) {
             s.jumps > 0 -> tr("${s.jumps} скока", "${s.jumps} jumps")
             else -> null
         }
-        if (extra != null) Text(extra, color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center)
-        Text(tr("Подробности на телефона", "Details on the phone"), color = Muted, fontSize = 11.sp)
+        if (extra != null) FitLine(extra, TextStyle(fontFamily = Sofia, color = Muted, fontSize = 13.sp))
+        FitLine(tr("Подробности на телефона", "Details on the phone"), TextStyle(fontFamily = Sofia, color = Muted, fontSize = 11.sp), Modifier.padding(horizontal = 14.dp))
     }
 }

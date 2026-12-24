@@ -63,7 +63,8 @@ class HealthPrivacyActivity : ComponentActivity() {
     }
 
     private companion object {
-        val POINTS = listOf(
+        /** Read each time: the language can change while the app is open. */
+        val POINTS get() = listOf(
             tr("Какво записва", "What it writes") to tr("Завършените тренировки: вид, начало и край, разстояние, крачки, пулс, калории и маршрута при бягане и ходене.", "Finished workouts: type, start and end, distance, steps, heart rate, calories, and the route of runs and walks."),
             tr("Какво чете", "What it reads") to tr("Нищо. Ритъм само записва в Health Connect и не чете данни от него.", "Nothing. Ritam only writes to Health Connect and never reads from it."),
             tr("Къде отиват данните", "Where the data goes") to tr("Остават на телефона, в Health Connect. Ритъм няма сървър и не изпраща данните никъде.", "It stays on the phone, in Health Connect. Ritam has no server and sends your data nowhere."),

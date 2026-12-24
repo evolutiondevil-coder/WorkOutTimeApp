@@ -6,6 +6,8 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.PixelCopy
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material3.MaterialTheme
@@ -28,6 +30,9 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
 import bg.evolution.ritam.AppGraph
+import bg.evolution.ritam.core.SpeechStats
+import bg.evolution.ritam.core.SpeechContent
+import bg.evolution.ritam.core.Phrases
 import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.AppLanguage
 import bg.evolution.ritam.core.I18n
@@ -276,6 +281,65 @@ class ScreenshotTest {
             kcal = 98,
         )
         shot("08-workout-paused-light", ThemeMode.LIGHT) { WorkoutContent(live, null, GpsStatus(), noActions, ticker) }
+    }
+
+    // ---- narrow phones and larger letters ----------------------------------------------------
+
+    /** The same screen with the letters the phone comes with and with the larger ones of its settings. */
+    private fun lettersShot(name: String, letters: Float, advanceMs: Long = 1_500, content: @Composable () -> Unit) =
+        shot("$name-x$letters", advanceMs = advanceMs) {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, letters), content = content)
+        }
+
+    private fun stopwatchPaused(letters: Float) {
+        val now = SystemClock.elapsedRealtime() + 1_500
+        val ticker = mutableLongStateOf(now)
+        val live = LiveWorkout(activity = ActivityType.FREE, status = WorkoutStatus.PAUSED, accumulatedMs = 4_022_300, timeEveryMs = 60_000, laps = listOf(Split(SplitKind.LAP, 1, 300_000, 300_000, 0.0, 0.0)), kcal = 98)
+        lettersShot("70-paused", letters) { WorkoutContent(live, null, GpsStatus(), noActions, ticker) }
+    }
+
+    @Test @Config(qualifiers = NARROW) fun pausedNarrow() = stopwatchPaused(1f)
+
+    @Test @Config(qualifiers = NARROW) fun pausedNarrowLarge() = stopwatchPaused(1.3f)
+
+    private fun runSpeaking(letters: Float) {
+        val now = SystemClock.elapsedRealtime() + 1_500
+        val ticker = mutableLongStateOf(now)
+        val words = Phrases.distanceMark(
+            21_500, 500, 8_127_000L, 187_000L,
+            SpeechStats(8_127_000L, distanceM = 21_500.0, avgPaceSecPerKm = 388.0, heartRate = 148, steps = 24_321, cadence = 172), SpeechContent(steps = true),
+        )
+        lettersShot("71-run-speaking", letters, advanceMs = 6_000) { WorkoutContent(runLive(now).copy(distanceM = 21_500.0, steps = 24_321), words, GpsStatus(GpsState.GOOD, 4f), noActions, ticker) }
+    }
+
+    @Test @Config(qualifiers = NARROW) fun runSpeakingNarrow() = runSpeaking(1f)
+
+    @Test @Config(qualifiers = NARROW) fun runSpeakingNarrowLarge() = runSpeaking(1.3f)
+
+    @Test @Config(qualifiers = NARROW)
+    fun homeLargeLetters() {
+        seed()
+        runBlocking {
+            graph.settings.setAnnounce(ActivityType.RUN, AnnounceSettings.defaultFor(ActivityType.RUN).copy(timeEverySec = 90, distanceEveryM = 500, targetPaceSec = 330))
+            graph.settings.setHrDevice("AA:BB", "Polar H10 8A2B4C21")
+        }
+        lettersShot("72-home", 1.3f) { Tabs(Tab.HOME, {}, { HomeScreen(graph, {}) }, {}, {}) }
+    }
+
+    @Test @Config(qualifiers = "bg-w360dp-h1300dp-xhdpi") fun historyLargeLetters() { seed(); lettersShot("73-history", 1.3f) { HistoryScreen(graph) {} } }
+
+    @Test @Config(qualifiers = "bg-w360dp-h1700dp-xhdpi")
+    fun summaryLargeLetters() = lettersShot("74-summary", 1.3f, advanceMs = 4_000) {
+        WorkoutDetailContent(detail().let { it.copy(workout = it.workout.copy(activeMs = 8_127_000, distanceM = 21_097.0)) }, fresh = true, onClose = {}, onDelete = {})
+    }
+
+    @Test @Config(qualifiers = "bg-w360dp-h2600dp-xhdpi") fun settingsLargeLetters() = lettersShot("75-settings", 1.3f) { SettingsScreen(graph, onPair = {}) }
+
+    @Test @Config(qualifiers = "bg-w800dp-h360dp-land-xhdpi")
+    fun workoutOnItsSide() {
+        val now = SystemClock.elapsedRealtime() + 1_500
+        val ticker = mutableLongStateOf(now)
+        shot("76-run-on-its-side") { WorkoutContent(runLive(now), "Четири километра.", GpsStatus(GpsState.GOOD, 4f), noActions, ticker) }
     }
 
     // ---- results and history -----------------------------------------------------------------

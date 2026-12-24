@@ -46,7 +46,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import bg.evolution.ritam.core.I18n
@@ -128,14 +127,8 @@ private fun VoiceCard(voice: VoicePreset, selected: Boolean, speaking: Boolean, 
         }
         Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
         Column(Modifier.weight(1f)) {
-            Text(voice.title, style = MaterialTheme.typography.titleSmall, color = c.text, maxLines = 1)
-            Text(
-                voice.description,
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                color = c.muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            FitText(voice.title, MaterialTheme.typography.titleSmall, c.text)
+            FitText(voice.description, MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), c.muted)
         }
         if (selected && !speaking && !compact) Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, tint = light, modifier = Modifier.size(18.dp))
     }

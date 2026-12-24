@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -54,6 +55,7 @@ import bg.evolution.ritam.core.VoicePreset
 import bg.evolution.ritam.core.tr
 import bg.evolution.ritam.data.AppSettings
 import bg.evolution.ritam.ui.components.ChoiceRow
+import bg.evolution.ritam.ui.components.FitText
 import bg.evolution.ritam.ui.components.RitamSheet
 import bg.evolution.ritam.ui.components.Segmented
 import bg.evolution.ritam.ui.components.VoicePicker
@@ -262,7 +264,7 @@ internal fun Stepper(label: String, value: String, onMinus: () -> Unit, onPlus: 
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.bodyLarge, color = c.text, modifier = Modifier.weight(1f))
         StepButton(Icons.Rounded.Remove, onMinus)
-        Text(value, style = NumberStyle.copy(fontSize = 24.sp), color = c.text, modifier = Modifier.width(76.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        FitText(value, NumberStyle.copy(fontSize = 24.sp), c.text, Modifier.width(76.dp), textAlign = TextAlign.Center)
         StepButton(Icons.Rounded.Add, onPlus)
     }
 }
@@ -281,24 +283,21 @@ internal fun StepButton(icon: androidx.compose.ui.graphics.vector.ImageVector, o
 private fun PaceTarget(target: Int, tolerance: Int, type: ActivityType, onChange: (Int) -> Unit) {
     val c = LocalRitam.current
     val on = target > 0
-    Text(tr("Цел темпо", "Target pace"), style = MaterialTheme.typography.labelLarge, color = c.muted)
-    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            if (on) tr("„По-бързо“ или „по-бавно“ при ±$tolerance с", "“Speed up” or “slow down” beyond ±$tolerance s") else tr("Без цел", "No target"),
-            style = MaterialTheme.typography.bodySmall, color = c.muted, modifier = Modifier.weight(1f),
-        )
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(tr("Цел темпо", "Target pace"), style = MaterialTheme.typography.labelLarge, color = c.muted, modifier = Modifier.weight(1f))
         StepButton(Icons.Rounded.Remove) { onChange(if (on) PaceCoach.stepDown(target) else PaceCoach.defaultTarget(type)) }
-        Text(
-            if (on) Fmt.clock(target * 1000L) else "–:––",
-            style = NumberStyle.copy(fontSize = 24.sp), color = if (on) c.text else c.muted,
-            modifier = Modifier.width(76.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        )
+        FitText(if (on) Fmt.clock(target * 1000L) else "–:––", NumberStyle.copy(fontSize = 24.sp), if (on) c.text else c.muted, Modifier.width(76.dp), textAlign = TextAlign.Center)
         StepButton(Icons.Rounded.Add) { onChange(if (on) PaceCoach.stepUp(target) else PaceCoach.defaultTarget(type)) }
         if (on) {
             Spacer(Modifier.width(6.dp))
             StepButton(Icons.Rounded.Close) { onChange(0) }
         }
     }
+    // Under the buttons, where it has the whole width.
+    Text(
+        if (on) tr("Гласът казва „по-бързо“ или „по-бавно“ при разлика над $tolerance с.", "The voice says “speed up” or “slow down” when you are more than $tolerance s off.") else tr("Без цел", "No target"),
+        style = MaterialTheme.typography.bodySmall, color = c.muted, modifier = Modifier.padding(top = 4.dp),
+    )
 }
 
 private fun samplePhrase(type: ActivityType, timeSec: Int, distM: Int): String = when {

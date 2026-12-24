@@ -66,9 +66,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import bg.evolution.ritam.AppGraph
@@ -79,10 +79,12 @@ import bg.evolution.ritam.data.WorkoutDetail
 import bg.evolution.ritam.export.Gpx
 import bg.evolution.ritam.export.GpxFiles
 import bg.evolution.ritam.export.HealthConnect
-import bg.evolution.ritam.sensors.RoutePoint
 import bg.evolution.ritam.ui.components.ActivityBadge
 import bg.evolution.ritam.ui.components.AuroraBackground
+import bg.evolution.ritam.ui.components.FitText
 import bg.evolution.ritam.ui.components.GlassCard
+import bg.evolution.ritam.ui.components.LimitedLetters
+import bg.evolution.ritam.ui.components.NumberWithUnit
 import bg.evolution.ritam.ui.components.RouteCanvas
 import bg.evolution.ritam.ui.components.opensInto
 import bg.evolution.ritam.ui.components.rememberLivingClock
@@ -99,8 +101,6 @@ import bg.evolution.ritam.ui.theme.RunAccent
 import bg.evolution.ritam.ui.theme.WalkAccent
 import bg.evolution.ritam.ui.theme.accentOf
 import kotlinx.coroutines.launch
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.random.Random
 import bg.evolution.ritam.core.tr
@@ -323,14 +323,15 @@ private fun countUp(target: Float): Float {
 }
 
 @Composable
-private fun Hero(d: WorkoutDetail, accent: Accent) {
+private fun Hero(d: WorkoutDetail, accent: Accent) = LimitedLetters(1.15f) {
     val c = LocalRitam.current
     val w = d.workout
     val time = countUp(w.activeMs.toFloat())
-    Row(verticalAlignment = Alignment.Bottom) {
+    val big = NumberStyle.copy(fontSize = 64.sp, lineHeight = 64.sp)
+    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Column(Modifier.weight(1f)) {
             Text(tr("ВРЕМЕ", "TIME"), style = MaterialTheme.typography.labelSmall, color = c.muted)
-            Text(Fmt.clock(time.toLong()), style = NumberStyle.copy(fontSize = 64.sp, lineHeight = 64.sp), color = c.text)
+            FitText(Fmt.clock(time.toLong()), big, c.text, widest = Fmt.clock(w.activeMs))
         }
         val (label, value, unit) = when {
             w.activity.usesGps -> Triple(tr("РАЗСТОЯНИЕ", "DISTANCE"), Fmt.km(countUp(w.distanceM.toFloat()).toDouble()), tr("км", "km"))
@@ -342,10 +343,9 @@ private fun Hero(d: WorkoutDetail, accent: Accent) {
         if (label.isNotEmpty()) {
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
                 Text(label, style = MaterialTheme.typography.labelSmall, color = c.muted)
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(value, style = NumberStyle.copy(fontSize = 64.sp, lineHeight = 64.sp), color = accent.main)
-                    if (unit.isNotEmpty()) Text(" $unit", style = MaterialTheme.typography.titleMedium, color = c.muted, modifier = Modifier.padding(bottom = 10.dp))
-                }
+                // The letters are chosen for the final number, so they don't change while it counts up.
+                val whole = if (w.activity.usesGps) Fmt.km(w.distanceM) else if (w.jumps > 0) Fmt.int(w.jumps) else value
+                NumberWithUnit(value, unit.ifEmpty { null }, big, accent.main, MaterialTheme.typography.titleMedium, c.muted, widest = whole)
             }
         }
     }
@@ -391,11 +391,14 @@ private fun SplitsCard(splits: List<Split>, accent: Accent, perKm: Boolean) {
     val c = LocalRitam.current
     val fastest = splits.filter { !perKm || it.segmentM >= 990 }.minByOrNull { it.durationMs }
     val slowest = splits.maxOf { it.durationMs }.coerceAtLeast(1)
+    // Room for the largest number in the column, with the letters chosen on the phone.
+    val letters = LocalDensity.current.fontScale.coerceIn(1f, 1.3f)
+    val times = (if (!perKm && slowest >= 3_600_000) 78.dp else 58.dp) * letters
     GlassCard(Modifier.fillMaxWidth()) {
         splits.forEachIndexed { i, s ->
             val best = s == fastest && splits.size > 1
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (perKm) tr("${s.index} км", "km ${s.index}") else "${s.index}.", style = MaterialTheme.typography.labelLarge, color = c.muted, modifier = Modifier.width(50.dp))
+                FitText(if (perKm) tr("${s.index} км", "km ${s.index}") else "${s.index}.", MaterialTheme.typography.labelLarge, c.muted, Modifier.width(50.dp * letters).padding(end = 6.dp))
                 val f by animateFloatAsState(s.durationMs.toFloat() / slowest, tween(800 + i * 60), label = "split")
                 Box(Modifier.weight(1f).height(10.dp).clip(RoundedCornerShape(50)).background(c.text.copy(alpha = 0.06f))) {
                     Box(
@@ -408,11 +411,9 @@ private fun SplitsCard(splits: List<Split>, accent: Accent, perKm: Boolean) {
                 }
                 Spacer(Modifier.width(10.dp))
                 if (best) Icon(Icons.Rounded.Bolt, tr("Най-бърз", "Fastest"), tint = Color(0xFF34D399), modifier = Modifier.size(16.dp))
-                Text(
+                FitText(
                     if (perKm) Fmt.pace(s.durationMs / 1000.0 / (s.segmentM.coerceAtLeast(1.0) / 1000.0)) else Fmt.clock(s.durationMs),
-                    style = NumberStyle.copy(fontSize = 22.sp),
-                    color = c.text,
-                    modifier = Modifier.width(58.dp),
+                    NumberStyle.copy(fontSize = 22.sp), c.text, Modifier.width(times),
                     textAlign = androidx.compose.ui.text.style.TextAlign.End,
                 )
             }

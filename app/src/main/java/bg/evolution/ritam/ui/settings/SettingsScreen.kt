@@ -34,7 +34,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Watch
@@ -82,12 +81,12 @@ import bg.evolution.ritam.core.Fmt
 import bg.evolution.ritam.core.VoicePreset
 import bg.evolution.ritam.core.isEnglish
 import bg.evolution.ritam.ui.components.ChoiceRow
+import bg.evolution.ritam.ui.components.FitText
 import bg.evolution.ritam.ui.components.VoicePicker
 import bg.evolution.ritam.data.AppSettings
 import bg.evolution.ritam.sensors.HeartRateState
 import bg.evolution.ritam.ui.NavPillSpace
 import bg.evolution.ritam.ui.components.AuroraBackground
-import bg.evolution.ritam.ui.components.ChoiceRow
 import bg.evolution.ritam.ui.components.GlassCard
 import bg.evolution.ritam.ui.components.SectionTitle
 import bg.evolution.ritam.ui.components.Segmented
@@ -200,8 +199,8 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Uni
             GlassCard(Modifier.fillMaxWidth()) {
                 val sp = s.speech
                 fun save(n: bg.evolution.ritam.core.SpeechContent) = scope.launch { repo.setSpeech(n) }
-                SwitchRow(tr("Общо време", "Total time"), tr("„Време от старта: …“", "“Time: …”"), sp.total) { save(sp.copy(total = it)) }
-                SwitchRow(tr("Време на отсечката", "Split time"), tr("„Последните 500 метра: …“", "“Last 500 metres in …”"), sp.split) { save(sp.copy(split = it)) }
+                SwitchRow(tr("Общо време", "Total time"), tr("„Време от старта:\u00A0…“", "“Time:\u00A0…”"), sp.total) { save(sp.copy(total = it)) }
+                SwitchRow(tr("Време на отсечката", "Split time"), tr("„Последните 500 метра:\u00A0…“", "“Last 500 metres in\u00A0…”"), sp.split) { save(sp.copy(split = it)) }
                 SwitchRow(tr("Средно темпо", "Avg pace"), tr("минути на километър", "minutes per kilometre"), sp.pace) { save(sp.copy(pace = it)) }
                 SwitchRow(tr("Разстояние", "Distance"), tr("при съобщенията за време", "with the time announcements"), sp.distance) { save(sp.copy(distance = it)) }
                 SwitchRow(tr("Пулс", "Heart rate"), tr("когато има свързан пулсомер или часовник", "when a heart rate sensor or watch is connected"), sp.heartRate) { save(sp.copy(heartRate = it)) }
@@ -446,7 +445,6 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Uni
     }
 }
 
-/** How the phone's speech engine is doing; only the English voices need it. */
 /** The voice of [type], or the one of all activities; null when they differ or there is none. */
 private fun shownVoice(s: AppSettings, type: ActivityType?): VoicePreset? = when {
     type == ActivityType.BREATH && s.breathCue != BreathCue.VOICE -> null
@@ -461,6 +459,7 @@ private fun voiceNote(s: AppSettings, type: ActivityType?): String? = when {
     else -> tr("Сега дишането е без глас. Докосни някой, за да го включиш.", "Breathing has no voice now. Tap one to turn it on.")
 }
 
+/** How the phone's speech engine is doing; only the English voices need it. */
 @Composable
 private fun VoiceStatusLine(voice: VoiceState, onInstall: () -> Unit) {
     val c = LocalRitam.current
@@ -536,7 +535,7 @@ private fun NumberRow(title: String, value: String, onMinus: () -> Unit, onPlus:
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = MaterialTheme.typography.bodyLarge, color = c.text, modifier = Modifier.weight(1f))
         RoundIcon(Icons.Rounded.Remove, onMinus)
-        Text(value, style = NumberStyle.copy(fontSize = 24.sp), color = c.text, modifier = Modifier.width(84.dp), textAlign = TextAlign.Center)
+        FitText(value, NumberStyle.copy(fontSize = 24.sp), c.text, Modifier.width(84.dp), textAlign = TextAlign.Center)
         RoundIcon(Icons.Rounded.Add, onPlus)
     }
 }

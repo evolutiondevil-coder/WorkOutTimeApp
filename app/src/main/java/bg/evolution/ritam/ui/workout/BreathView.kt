@@ -1,5 +1,7 @@
 package bg.evolution.ritam.ui.workout
 
+import bg.evolution.ritam.ui.components.fixedSize
+import bg.evolution.ritam.ui.components.FitText
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -8,7 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -116,7 +118,8 @@ fun BreathView(live: LiveWorkout, ticker: State<Long>, onSkipCountdown: () -> Un
     val holding = live.status == WorkoutStatus.RUNNING && (kind == PhaseKind.HOLD_IN || kind == PhaseKind.HOLD_OUT)
     val trackBase = c.text.copy(alpha = 0.08f)
 
-    Box(modifier, contentAlignment = Alignment.Center) {
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        val ball = minOf(maxWidth, maxHeight).value
         Spacer(
             Modifier.fillMaxSize().drawWithCache {
                 val stroke = 10.dp.toPx()
@@ -194,11 +197,9 @@ fun BreathView(live: LiveWorkout, ticker: State<Long>, onSkipCountdown: () -> Un
                 else -> ""
             }
             AnimatedContent(label, transitionSpec = { fadeIn(tween(350)) togetherWith fadeOut(tween(250)) }, label = "breathLabel") {
-                Text(
-                    it.uppercase(),
-                    style = MaterialTheme.typography.titleMedium.copy(letterSpacing = 3.sp, fontWeight = FontWeight.ExtraBold),
-                    color = c.text,
-                    textAlign = TextAlign.Center,
+                FitText(
+                    it.uppercase(), MaterialTheme.typography.titleMedium.copy(letterSpacing = 3.sp, fontWeight = FontWeight.ExtraBold), c.text,
+                    Modifier.widthIn(max = (ball * 0.62f).dp), textAlign = TextAlign.Center,
                 )
             }
             val seconds by remember(live) {
@@ -213,7 +214,9 @@ fun BreathView(live: LiveWorkout, ticker: State<Long>, onSkipCountdown: () -> Un
             }
             seconds?.let { left ->
                 AnimatedContent(left, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(180)) }, label = "breathSeconds") {
-                    Text("$it", style = NumberStyle.copy(fontSize = 84.sp, lineHeight = 86.sp), color = c.text)
+                    // Part of the drawing: it grows with the ball, not with the letters.
+                    val size = (ball * 0.27f).coerceIn(30f, 84f)
+                    Text("$it", style = NumberStyle.copy(fontSize = fixedSize(size), lineHeight = fixedSize(size * 1.02f)), color = c.text)
                 }
             }
             val sub = when {
@@ -221,7 +224,7 @@ fun BreathView(live: LiveWorkout, ticker: State<Long>, onSkipCountdown: () -> Un
                 phase != null -> hint(kind, b.technique)
                 else -> null
             }
-            if (sub != null) Text(sub, style = MaterialTheme.typography.labelMedium, color = c.text.copy(alpha = 0.8f), textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 150.dp))
+            if (sub != null) FitText(sub, MaterialTheme.typography.labelMedium, c.text.copy(alpha = 0.8f), Modifier.widthIn(max = (ball * 0.48f).dp), maxLines = 2, textAlign = TextAlign.Center)
         }
     }
 }

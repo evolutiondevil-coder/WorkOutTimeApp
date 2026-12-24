@@ -21,7 +21,6 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -49,7 +48,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import bg.evolution.ritam.core.ActivityType
@@ -57,6 +55,7 @@ import bg.evolution.ritam.core.Fmt
 import bg.evolution.ritam.core.tr
 import bg.evolution.ritam.data.Best
 import bg.evolution.ritam.data.WorkoutEntity
+import bg.evolution.ritam.ui.components.FitText
 import bg.evolution.ritam.ui.components.LivingClock
 import bg.evolution.ritam.ui.components.activityIcon
 import bg.evolution.ritam.ui.theme.LocalRitam
@@ -80,7 +79,7 @@ private fun petals(type: ActivityType) = when (type) {
 
 /** Room for the title and the line under it, also with large letters. */
 @Composable
-private fun titleHeight() = (78 * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
+internal fun titleHeight() = (78 * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
 
 /**
  * The radius of the shape in a space of [width] by [height]. Its outermost petals reach 1.32 times
@@ -195,8 +194,8 @@ private fun HeroPage(type: ActivityType, best: Best?, distance: () -> Float) {
             Modifier.fillMaxWidth().height(titleHeight()).padding(horizontal = 24.dp).graphicsLayer { alpha = (1f - 1.5f * distance()).coerceIn(0f, 1f) },
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(type.title, style = MaterialTheme.typography.displaySmall, color = c.text, maxLines = 1)
-            Text(resultLine(type, best, c.text), style = MaterialTheme.typography.bodyMedium, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            FitText(type.title, MaterialTheme.typography.displaySmall, c.text)
+            FitText(resultLine(type, best, c.text), MaterialTheme.typography.bodyMedium, c.muted)
         }
     }
 }
