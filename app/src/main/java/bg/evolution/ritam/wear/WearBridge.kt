@@ -53,7 +53,7 @@ data class WatchState(
 
 /**
  * Talks to the Ritam app on a Wear OS watch: sends it the workout as it goes and takes its
- * commands (start, pause, lap, finish) and its heart rate. Needs Google Play services, which every
+ * commands (start, pause, lap, reset, finish) and its heart rate. Needs Google Play services, which every
  * phone paired with a Wear OS watch has; without them it does nothing.
  */
 class WearBridge(private val graph: AppGraph) {
@@ -98,7 +98,7 @@ class WearBridge(private val graph: AppGraph) {
     private fun onState(live: LiveWorkout) {
         val now = SystemClock.elapsedRealtime()
         val speaking = graph.voice.state.value.speaking
-        val key = listOf(live.status, live.phaseIndex, live.laps.size, live.kilometres.size, live.programComplete, live.paceZone, live.savedId, speaking, live.totalMs)
+        val key = listOf(live.status, live.phaseIndex, live.laps.size, live.kilometres.size, live.programComplete, live.paceZone, live.savedId, speaking, live.totalMs, live.ready, live.timeEveryMs)
         val due = live.isLive && now - lastSentAt >= 5_000
         if (key == lastKey && !due) return
         lastKey = key
@@ -209,6 +209,7 @@ class WearBridge(private val graph: AppGraph) {
             Command.Finish -> w.finish()
             Command.Next -> w.next()
             Command.SkipCountdown -> w.skipCountdown()
+            Command.Reset -> w.reset()
         }
     }
 

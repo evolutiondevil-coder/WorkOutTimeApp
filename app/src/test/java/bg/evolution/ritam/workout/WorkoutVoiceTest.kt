@@ -1,6 +1,11 @@
 package bg.evolution.ritam.workout
 
+import android.Manifest
+import android.app.Application
+import android.hardware.Sensor
+import android.hardware.SensorManager
 import android.os.Looper
+import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
@@ -26,6 +31,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAudioTrack
+import org.robolectric.shadows.ShadowSensor
+import org.robolectric.shadows.ShadowSensorManager
 import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -51,7 +58,7 @@ class WorkoutVoiceTest {
     }
 
     @After fun end() {
-        graph.workout.discard()
+        graph.workout.leaveForGood()
         graph.voice.stop()
         ShadowAudioTrack.removeAudioDataListener(speaker)
     }
@@ -146,6 +153,135 @@ class WorkoutVoiceTest {
         assertThat(until { graph.workout.state.value.status == WorkoutStatus.FINISHED }).isTrue()
         until { graph.workout.state.value.savedId != null }
         assertThat(heardNow()).isEmpty()
+    }
+
+    private val live get() = graph.workout.state.value
+
+    /** Reset from a pause, a workout is at 0:00 with nothing in the journal, and starts again from its beginning. */
+    @Test fun aResetWorkoutBeginsAgain() {
+        graph.workout.start(ActivityType.FREE)
+        assertThat(until { live.status == WorkoutStatus.RUNNING && live.workoutId > 0 && live.activeMs(SystemClock.elapsedRealtime()) > 20_000 }).isTrue()
+        graph.workout.lap()
+        assertThat(until { runBlocking { graph.repository.detail(live.workoutId)!!.laps.size } == 1 }).isTrue()
+        // Only from a pause.
+        graph.workout.reset()
+        assertThat(live.laps).hasSize(1)
+        graph.workout.pause()
+        graph.workout.reset()
+        assertThat(live.status).isEqualTo(WorkoutStatus.PAUSED)
+        assertThat(live.ready).isTrue()
+        assertThat(live.accumulatedMs).isEqualTo(0)
+        assertThat(live.laps).isEmpty()
+        val id = live.workoutId
+        assertThat(until { runBlocking { graph.repository.detail(id)!! }.let { it.laps.isEmpty() && it.workout.activeMs == 0L } }).isTrue()
+        // It waits for as long as it takes.
+        shadowOf(Looper.getMainLooper()).idleFor(30, TimeUnit.SECONDS)
+        assertThat(live.activeMs(SystemClock.elapsedRealtime())).isEqualTo(0)
+
+        synchronized(heard) { heard.clear() }
+        graph.workout.resume()
+        assertThat(live.status).isEqualTo(WorkoutStatus.COUNTDOWN)
+        assertThat(live.ready).isFalse()
+        assertThat(until { live.status == WorkoutStatus.RUNNING && live.activeMs(SystemClock.elapsedRealtime()) > 8_000 }).isTrue()
+        assertThat(until { "Старт" in heardNow().lastOrNull()?.first.orEmpty() }).isTrue()
+        assertThat(heardNow().map { it.first }.take(3)).containsExactly("Три", "Две", "Едно").inOrder()
+        graph.workout.finish()
+        assertThat(until { live.savedId != null }).isTrue()
+        val saved = runBlocking { graph.repository.detail(id)!! }
+        assertThat(saved.workout.activeMs).isIn(8_000L..19_000L)
+        assertThat(saved.laps).isEmpty()
+        graph.workout.clearFinished()
+    }
+
+    /** Leaving after a reset saves nothing, from the notification or the watch too. */
+    @Test fun nothingIsSavedAfterAReset() {
+        for (leave in listOf<() -> Unit>({ graph.workout.discard() }, { graph.workout.finish() })) {
+            graph.workout.start(ActivityType.WALK)
+            assertThat(until { live.workoutId > 0 && live.activeMs(SystemClock.elapsedRealtime()) > 15_000 }).isTrue()
+            val id = live.workoutId
+            graph.workout.pause()
+            graph.workout.reset()
+            leave()
+            assertThat(until { !graph.workout.inProgress && runBlocking { graph.repository.detail(id) } == null }).isTrue()
+            assertThat(live.status).isEqualTo(WorkoutStatus.IDLE)
+        }
+    }
+
+    /** An exercise that was shortened, held longer and reset is whole again. */
+    @Test fun aResetSeriesHasItsPhasesBack() {
+        set({ it.bioSeries == BioSeries.BOW }) { graph.settings.setBioSeries(BioSeries.BOW) }
+        graph.workout.start(ActivityType.BIO)
+        val whole = live.phases
+        graph.workout.skipCountdown()
+        graph.workout.next()
+        graph.workout.extend()
+        assertThat(live.phases).isNotEqualTo(whole)
+        graph.workout.pause()
+        graph.workout.reset()
+        assertThat(live.phases).isEqualTo(whole)
+        assertThat(live.currentPhase).isNull()
+        graph.workout.resume()
+        graph.workout.skipCountdown()
+        assertThat(live.phaseIndex).isEqualTo(0)
+    }
+
+    /** Steps walked in a pause, or while a reset workout waits, are not counted. */
+    @Test fun stepsBeginAgainAfterAReset() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(app).grantPermissions(Manifest.permission.ACTIVITY_RECOGNITION)
+        val sensors = shadowOf(app.getSystemService(SensorManager::class.java))
+        sensors.addSensor(ShadowSensor.newInstance(Sensor.TYPE_STEP_COUNTER))
+        val w = WorkoutController(graph)
+        fun walk(total: Int) {
+            sensors.sendSensorEventToListeners(ShadowSensorManager.createSensorEvent(1, Sensor.TYPE_STEP_COUNTER).also { it.values[0] = total.toFloat() })
+            shadowOf(Looper.getMainLooper()).idleFor(1_100, TimeUnit.MILLISECONDS)
+        }
+        try {
+            w.start(ActivityType.WALK)
+            w.skipCountdown()
+            walk(5_000); walk(5_100)
+            assertThat(w.state.value.steps).isEqualTo(100)
+            w.pause()
+            walk(5_110)
+            assertThat(w.state.value.steps).isEqualTo(100)
+            w.reset()
+            walk(5_130)
+            assertThat(w.state.value.steps).isEqualTo(0)
+            w.resume()
+            w.skipCountdown()
+            walk(5_137)
+            assertThat(w.state.value.steps).isEqualTo(7)
+            // Ended from a pause: what was walked in it isn't counted either.
+            w.pause()
+            walk(5_200)
+            w.finish()
+            assertThat(w.state.value.steps).isEqualTo(7)
+        } finally {
+            w.leaveForGood()
+        }
+    }
+
+    /** Changed on the way, the time is told at the new marks, and the choice is kept for the next workout. */
+    @Test fun howOftenTheTimeIsToldChangesOnTheWay() {
+        set({ it.announceFor(ActivityType.FREE).timeEverySec == 300 }) {
+            graph.settings.setAnnounce(ActivityType.FREE, graph.settings.current.announceFor(ActivityType.FREE).copy(timeEverySec = 300))
+        }
+        graph.workout.start(ActivityType.FREE)
+        assertThat(until { live.activeMs(SystemClock.elapsedRealtime()) > 70_000 }).isTrue()
+        graph.workout.pause()
+        assertThat(until { waiting.get() == 0 && graph.voice.state.value.speaking == null }).isTrue()
+        graph.workout.tellTimeEvery(30)
+        assertThat(live.tellsEverySec).isEqualTo(30)
+        synchronized(heard) { heard.clear() }
+        graph.workout.resume()
+        assertThat(until { live.activeMs(SystemClock.elapsedRealtime()) > 100_000 }).isTrue()
+        assertThat(until { heardNow().any { "Минута и половина" in it.first || "минута и тридесет" in it.first } }).isTrue()
+        assertThat(heardNow().map { it.first }.first()).isEqualTo(Phrases.RESUME)
+        assertThat(heardNow()).hasSize(2)
+        assertThat(until { graph.settings.current.announceFor(ActivityType.FREE).timeEverySec == 30 }).isTrue()
+        graph.workout.pause()
+        graph.workout.reset()
+        assertThat(live.tellsEverySec).isEqualTo(30)
     }
 
     @Test fun eachActivityStartsInItsOwnVoice() {

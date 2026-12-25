@@ -37,7 +37,7 @@ class WearLinkTest {
     }
 
     @Test fun commands() {
-        val all = listOf(Command.Start("ROPE"), Command.Pause, Command.Resume, Command.Lap, Command.Finish, Command.SkipCountdown, Command.Next, Command.Start("BIO"))
+        val all = listOf(Command.Start("ROPE"), Command.Pause, Command.Resume, Command.Lap, Command.Reset, Command.Finish, Command.SkipCountdown, Command.Next, Command.Start("BIO"))
         for (c in all) assertEquals(c, Command.decode(c.encode()))
         assertNull(Command.decode("start:SWIM".toByteArray()))
         assertNull(Command.decode("dance".toByteArray()))

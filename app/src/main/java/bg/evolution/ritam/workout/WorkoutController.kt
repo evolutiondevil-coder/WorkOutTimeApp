@@ -39,6 +39,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.math.roundToInt
 
 /** Everything the screens and the notification show about the running workout. */
@@ -78,6 +80,8 @@ data class LiveWorkout(
     val laps: List<Split> = emptyList(),
     val kilometres: List<Split> = emptyList(),
     val autoPaused: Boolean = false,
+    /** Reset to nothing done and waiting for "Start"; the status is [WorkoutStatus.PAUSED] meanwhile. */
+    val ready: Boolean = false,
     val startedAtWall: Long = 0,
     /** Set when the workout is over and saved: the summary screen opens it. */
     val savedId: Long? = null,
@@ -86,6 +90,8 @@ data class LiveWorkout(
 ) {
     fun activeMs(now: Long): Long = accumulatedMs + (runningSince?.let { (now - it).coerceAtLeast(0) } ?: 0)
     val currentPhase: Phase? get() = phases.getOrNull(phaseIndex)
+    /** The time so far is told every so many seconds, 0 for never; null where it is never told. */
+    val tellsEverySec: Int? get() = if (breath != null) null else bio?.everySec ?: (timeEveryMs / 1000).toInt()
     /** Rounds of the interval program, cycles of the breathing exercise or poses of the series; 0 without any. */
     val rounds: Int get() = breath?.cycles ?: bio?.steps?.size ?: program?.rounds ?: 0
     /** The whole program, exercise or series from beginning to end; 0 for a plain stopwatch. */
@@ -142,6 +148,8 @@ class WorkoutController(private val graph: AppGraph) {
     private var lastSaveAt = 0L
     private var lapStartMs = 0L
     private var lapStartM = 0.0
+    /** What goes into the journal while the workout runs is written in the order it happened. */
+    private val journal = Mutex()
     private var watchHr: Int? = null
     private var watchHrAt = 0L
 
@@ -156,35 +164,23 @@ class WorkoutController(private val graph: AppGraph) {
         val bio = if (type == ActivityType.BIO) s.bio else null
         val guided = breath != null || bio != null
         val program = if (guided) null else s.programFor(type)
-        val e = when {
-            breath != null -> WorkoutEngine(0, breath.phases(), breath.cycles, s.countdownSec)
-            bio != null -> WorkoutEngine(0, bio.phases(), bio.steps.size, s.countdownSec, bio::cues)
-            else -> WorkoutEngine(announce.timeEverySec * 1000L, program, s.countdownSec)
-        }
-        engine = e
         val gps = type.usesGps && graph.gps.hasPermission()
-        tracker = if (type.usesGps) DistanceTracker(announce.distanceEveryM) else null
-        // A pace target applies to free runs and walks; interval phases have their own paces.
-        paceCoach = if (type.usesGps && program == null && announce.targetPaceSec > 0) PaceCoach(announce.targetPaceSec, s.paceToleranceSec) else null
-        stepsExcluded = 0; stepsAtPause = 0; lastJumpMark = 0; slowSince = 0; fastFixes = 0
-        hrSeries.clear(); hrSum = 0; hrCount = 0; hrMax = 0; sketch = RouteSketch(); lastHrSampleSec = -5; pendingPoints.clear(); lapStartMs = 0; lapStartM = 0.0
         _state.value = LiveWorkout(
             activity = type,
             program = program,
             breath = breath,
             bio = bio,
-            phases = e.phases,
             timeEveryMs = if (guided) 0 else announce.timeEverySec * 1000L,
             distanceEveryM = if (type.usesGps) announce.distanceEveryM else 0,
             usesGps = gps,
-            targetPace = paceCoach?.targetSecPerKm ?: 0,
+            // A pace target applies to free runs and walks; interval phases have their own paces.
+            targetPace = if (type.usesGps && program == null) announce.targetPaceSec else 0,
             jumpCounter = type.countsJumps && s.jumpCounter && jumpSensor.available,
             maxHeartRate = s.maxHeartRate,
-            startedAtWall = System.currentTimeMillis(),
         )
+        countFromZero()
         graph.voice.warmUp(type)
-        handle(e.start(now()))
-        publish()
+        begin()
         WorkoutService.start(context, withLocation = gps)
 
         if (gps) graph.gps.start(this, ::onLocation)
@@ -212,6 +208,63 @@ class WorkoutController(private val graph: AppGraph) {
             }
         }
     }
+
+    /** A clock and counters that have seen nothing yet, for the workout as it was set up. */
+    private fun countFromZero() {
+        val s = settings
+        val live = _state.value
+        val e = when {
+            live.breath != null -> WorkoutEngine(0, live.breath.phases(), live.breath.cycles, s.countdownSec)
+            live.bio != null -> WorkoutEngine(0, live.bio.phases(), live.bio.steps.size, s.countdownSec, live.bio::cues)
+            else -> WorkoutEngine(live.timeEveryMs, live.program, s.countdownSec)
+        }
+        engine = e
+        tracker = if (live.activity.usesGps) DistanceTracker(live.distanceEveryM) else null
+        paceCoach = if (live.targetPace > 0) PaceCoach(live.targetPace, s.paceToleranceSec) else null
+        stepsExcluded = 0; stepsAtPause = 0; lastJumpMark = 0; slowSince = 0; fastFixes = 0
+        hrSeries.clear(); hrSum = 0; hrCount = 0; hrMax = 0; sketch = RouteSketch(); lastHrSampleSec = -5; pendingPoints.clear(); lapStartMs = 0; lapStartM = 0.0
+        _state.update { it.copy(phases = e.phases) }
+    }
+
+    /** Sets the clock going, after the countdown if there is one. */
+    private fun begin() {
+        val e = engine ?: return
+        _state.update { it.copy(startedAtWall = System.currentTimeMillis()) }
+        handle(e.start(now()))
+        publish()
+    }
+
+    /**
+     * Takes back everything the workout has counted, from a pause only: it stands at 0:00, set up
+     * as it was, and [resume] starts it from its beginning. Nothing of it stays in the journal.
+     */
+    fun reset() {
+        if (engine?.status != WorkoutStatus.PAUSED) return
+        graph.voice.stop()
+        _state.update {
+            LiveWorkout(
+                workoutId = it.workoutId, activity = it.activity, program = it.program, breath = it.breath, bio = it.bio,
+                timeEveryMs = it.timeEveryMs, distanceEveryM = it.distanceEveryM, usesGps = it.usesGps, targetPace = it.targetPace,
+                jumpCounter = it.jumpCounter, heartRate = it.heartRate, hrConnection = it.hrConnection, maxHeartRate = it.maxHeartRate,
+                startedAtWall = it.startedAtWall,
+            )
+        }
+        countFromZero()
+        // These sensors go on counting; from here on is what counts.
+        stepsExcluded = steps.steps
+        stepsAtPause = steps.steps
+        jumpSensor.reset()
+        publish()
+        if (chimes(_state.value, settings)) chime.play(Sound.MARK)
+        if (settings.vibrate) haptics.phase()
+        val id = _state.value.workoutId
+        if (id > 0) write {
+            graph.repository.clear(id)
+            graph.repository.update(entity(now()).copy(id = id))
+        }
+    }
+
+    private fun write(what: suspend () -> Unit) { scope.launch { journal.withLock { what() } } }
 
     private fun jumpsCount(): Boolean {
         val s = _state.value
@@ -258,6 +311,12 @@ class WorkoutController(private val graph: AppGraph) {
 
     fun resume() {
         val e = engine ?: return
+        if (e.status == WorkoutStatus.IDLE) {
+            // Reset before: from the beginning.
+            stepsExcluded = steps.steps
+            begin()
+            return
+        }
         if (!e.resume(now())) return
         stepsExcluded += steps.steps - stepsAtPause
         _state.update { it.copy(autoPaused = false) }
@@ -285,6 +344,21 @@ class WorkoutController(private val graph: AppGraph) {
         publish()
     }
 
+    /** Tells the time so far every [sec] seconds from now on (0 = never), in this workout and in the next ones like it. */
+    fun tellTimeEvery(sec: Int) {
+        val e = engine ?: return
+        val live = _state.value
+        if (!inProgress || live.tellsEverySec.let { it == null || it == sec }) return
+        val bio = live.bio?.copy(everySec = sec)
+        if (bio != null) e.retell(bio::cues) else e.tellTimeEvery(sec * 1000L, now())
+        _state.update { if (bio != null) it.copy(bio = bio) else it.copy(timeEveryMs = sec * 1000L) }
+        scope.launch {
+            graph.settings.setAnnounce(live.activity, settings.announceFor(live.activity).copy(timeEverySec = sec))
+            // Asking to be told turns the voice on.
+            if (sec > 0 && !settings.voiceEnabled && bio?.guide != BioGuide.TONES) graph.settings.setVoiceEnabled(true)
+        }
+    }
+
     fun togglePause() = if (_state.value.status == WorkoutStatus.RUNNING) pause() else resume()
 
     /** A manual lap ("Обиколка"). */
@@ -301,13 +375,15 @@ class WorkoutController(private val graph: AppGraph) {
         if (settings.chimes) chime.play(Sound.MARK)
         say(Phrases.lap(split.index, split.durationMs, split.segmentM, s.activity.usesGps), flush = true)
         val id = s.workoutId
-        if (id > 0) scope.launch { graph.repository.addSplit(id, split) }
+        if (id > 0) write { graph.repository.addSplit(id, split) }
     }
 
     /** Ends the workout and saves it. */
     fun finish(programDone: Boolean = false) {
         val e = engine ?: return
         if (!inProgress) return
+        // Nothing done since it was reset: nothing to save or to sum up.
+        if (e.status == WorkoutStatus.IDLE) return discard()
         val t = now()
         val wasRunning = e.status != WorkoutStatus.COUNTDOWN
         e.finish(t)
@@ -336,11 +412,13 @@ class WorkoutController(private val graph: AppGraph) {
             val id = awaitId()
             val final = _state.value
             if (final.accumulatedMs < 3_000) {
-                if (id > 0) graph.repository.delete(id)
+                if (id > 0) journal.withLock { graph.repository.delete(id) }
                 _state.value = LiveWorkout()
             } else {
-                flushPoints(id)
-                graph.repository.update(entity(t, finished = true).copy(id = id))
+                journal.withLock {
+                    flushPoints(id)
+                    graph.repository.update(entity(t, finished = true).copy(id = id))
+                }
                 _state.update { it.copy(savedId = id) }
                 if (settings.healthConnect) graph.healthConnect.export(id)
             }
@@ -356,7 +434,7 @@ class WorkoutController(private val graph: AppGraph) {
         val id = _state.value.workoutId
         _state.value = LiveWorkout()
         scope.launch {
-            if (id > 0) graph.repository.delete(id) else awaitId().takeIf { it > 0 }?.let { graph.repository.delete(it) }
+            if (id > 0) journal.withLock { graph.repository.delete(id) } else awaitId().takeIf { it > 0 }?.let { graph.repository.delete(it) }
             WorkoutService.stop(context)
         }
     }
@@ -545,14 +623,14 @@ class WorkoutController(private val graph: AppGraph) {
             val prev = s.kilometres.lastOrNull()
             val split = Split(SplitKind.KILOMETER, k.markM / 1000, k.atMs, k.splitMs, k.markM.toDouble(), k.markM - (prev?.distanceM ?: 0.0))
             _state.update { it.copy(kilometres = it.kilometres + split) }
-            if (s.workoutId > 0) scope.launch { graph.repository.addSplit(s.workoutId, split) }
+            if (s.workoutId > 0) write { graph.repository.addSplit(s.workoutId, split) }
         }
         for (m in r.marks) {
             if (settings.chimes) chime.play(Sound.MARK)
             say(Phrases.distanceMark(m.markM, m.stepM, m.atMs, m.splitMs, speechStats(m.atMs), settings.speech))
         }
         _state.update { it.copy(distanceM = t.distanceM, route = sketch.points()) }
-        if (pendingPoints.size >= 20 && s.workoutId > 0) scope.launch { flushPoints(s.workoutId) }
+        if (pendingPoints.size >= 20 && s.workoutId > 0) write { flushPoints(s.workoutId) }
     }
 
     private fun autoPause(loc: Location, e: WorkoutEngine, nowT: Long) {
@@ -595,7 +673,7 @@ class WorkoutController(private val graph: AppGraph) {
         val live = _state.value
         graph.gps.checkStale()
         if (watchHr != null) mergeHeartRate()
-        val stepCount = if (live.activity.countsSteps) (steps.steps - stepsExcluded - if (e.status == WorkoutStatus.PAUSED) steps.steps - stepsAtPause else 0).coerceAtLeast(0) else 0
+        val stepCount = if (live.activity.countsSteps) (steps.steps - stepsExcluded - if (live.status == WorkoutStatus.PAUSED) steps.steps - stepsAtPause else 0).coerceAtLeast(0) else 0
         val sec = (active / 1000).toInt()
         live.heartRate?.let { bpm ->
             if (e.status == WorkoutStatus.RUNNING && sec - lastHrSampleSec >= 5) {
@@ -630,7 +708,7 @@ class WorkoutController(private val graph: AppGraph) {
         if (publishNow) publish()
         if (t - lastSaveAt > 15_000 && live.workoutId > 0 && e.status != WorkoutStatus.FINISHED) {
             lastSaveAt = t
-            scope.launch {
+            write {
                 flushPoints(live.workoutId)
                 graph.repository.update(entity(t).copy(id = live.workoutId))
             }
@@ -642,7 +720,9 @@ class WorkoutController(private val graph: AppGraph) {
         val e = engine ?: return
         _state.update {
             it.copy(
-                status = e.status,
+                // Reset, it waits the way a paused one does.
+                status = if (e.status == WorkoutStatus.IDLE) WorkoutStatus.PAUSED else e.status,
+                ready = e.status == WorkoutStatus.IDLE,
                 phases = e.phases,
                 countdownEndsAt = e.countdownEndsAt,
                 accumulatedMs = e.accumulatedMs,

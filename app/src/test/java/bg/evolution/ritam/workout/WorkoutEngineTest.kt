@@ -42,6 +42,32 @@ class WorkoutEngineTest {
         assertThat(marks.map { it.activeMs }).containsExactly(90_000L, 180_000L, 270_000L, 360_000L).inOrder()
     }
 
+    @Test fun theTimeCanBeToldMoreOrLessOftenOnTheWay() {
+        val e = WorkoutEngine(timeEveryMs = 300_000, program = null, countdownSec = 0)
+        fun marks(from: Long, to: Long) = run(e, from, to, 100).map { it.second }.filterIsInstance<EngineEvent.TimeMark>().map { it.activeMs }
+        e.start(0)
+        assertThat(marks(0, 278_000)).isEmpty()
+        // 4:30 is already behind and isn't told late.
+        e.tellTimeEvery(30_000, 278_000)
+        assertThat(marks(278_000, 335_000)).containsExactly(300_000L, 330_000L).inOrder()
+        e.tellTimeEvery(0, 335_000)
+        assertThat(marks(335_000, 700_000)).isEmpty()
+        // In a pause too.
+        e.pause(700_000)
+        e.tellTimeEvery(120_000, 710_000)
+        e.resume(720_000)
+        assertThat(marks(720_000, 860_000)).containsExactly(720_000L, 840_000L).inOrder()
+    }
+
+    @Test fun theTimeInAPoseCanBeToldMoreOftenOnTheWay() {
+        val e = engine(bow)
+        e.start(0)
+        e.skipPhase(1_000)
+        run(e, 1_050, 40_000)
+        e.retell(bow.copy(everySec = 0)::cues)
+        assertThat(run(e, 40_050, 60_000).map { it.second }.filterIsInstance<EngineEvent.CueDue>().map { it.cue.text }.filter { "Измин" in it }).isEmpty()
+    }
+
     @Test fun pauseStopsTheClock() {
         val e = WorkoutEngine(timeEveryMs = 60_000, program = null, countdownSec = 0)
         e.start(0)

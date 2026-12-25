@@ -142,6 +142,7 @@ class JumpSensor(context: Context) {
     private val sm = context.getSystemService(SensorManager::class.java)
     private val sensor: Sensor? = sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     private var listener: SensorEventListener? = null
+    private var sensitivity = 1
     var detector = JumpDetector()
         private set
 
@@ -151,7 +152,8 @@ class JumpSensor(context: Context) {
     fun start(sensitivity: Int, active: () -> Boolean, onJump: (Int) -> Unit) {
         val s = sensor ?: return
         if (listener != null) return
-        detector = JumpDetector(sensitivity)
+        this.sensitivity = sensitivity
+        reset()
         val l = object : SensorEventListener {
             override fun onSensorChanged(e: SensorEvent) {
                 if (!active()) return
@@ -162,6 +164,9 @@ class JumpSensor(context: Context) {
         listener = l
         sm?.registerListener(l, s, SensorManager.SENSOR_DELAY_GAME)
     }
+
+    /** Counts from nothing again. */
+    fun reset() { detector = JumpDetector(sensitivity) }
 
     fun rate(): Int? = detector.ratePerMinute(SystemClock.elapsedRealtimeNanos())
 

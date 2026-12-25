@@ -57,6 +57,11 @@ class TextFitWorkoutTest : TextFit() {
             workout("paused ${t.name}", { running(it, t, 4_022_300).paused() })
         }
         workout("auto paused", { running(it, ActivityType.RUN, 0).paused().copy(autoPaused = true, targetPace = 300, paceZone = PaceZone.SLOW) })
+        for (t in ActivityType.entries) {
+            val b = BreathPattern.relax().takeIf { t == ActivityType.BREATH }
+            val series = bio(BioSeries.FULL).takeIf { t == ActivityType.BIO }
+            workout("reset ${t.name}", { LiveWorkout(workoutId = 1, activity = t, status = WorkoutStatus.PAUSED, ready = true, breath = b, bio = series, phases = (b?.phases() ?: series?.phases()).orEmpty(), timeEveryMs = 90_000) })
+        }
         report("workoutPaused")
     }
 

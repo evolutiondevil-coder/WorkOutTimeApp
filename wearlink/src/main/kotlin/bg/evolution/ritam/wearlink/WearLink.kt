@@ -72,6 +72,9 @@ data class Snapshot(
 ) {
     val isLive: Boolean get() = status == LinkStatus.COUNTDOWN || status == LinkStatus.RUNNING || status == LinkStatus.PAUSED
 
+    /** Set back to 0:00 and waiting for "Start". */
+    val ready: Boolean get() = status == LinkStatus.PAUSED && activeMs == 0L
+
     fun encode(): ByteArray {
         val bytes = ByteArrayOutputStream()
         DataOutputStream(bytes).use { o ->
@@ -149,6 +152,8 @@ sealed class Command {
     data object SkipCountdown : Command()
     /** On to the next phase of the bioenergetic exercises. */
     data object Next : Command()
+    /** A paused workout back to 0:00. */
+    data object Reset : Command()
 
     fun encode(): ByteArray = when (this) {
         is Start -> "start:$activity"
@@ -158,6 +163,7 @@ sealed class Command {
         Finish -> "finish"
         SkipCountdown -> "skip"
         Next -> "next"
+        Reset -> "reset"
     }.toByteArray(Charsets.UTF_8)
 
     companion object {
@@ -171,6 +177,7 @@ sealed class Command {
                 s == "finish" -> Finish
                 s == "skip" -> SkipCountdown
                 s == "next" -> Next
+                s == "reset" -> Reset
                 else -> null
             }
         }

@@ -117,6 +117,7 @@ fun BreathView(live: LiveWorkout, ticker: State<Long>, onSkipCountdown: () -> Un
     // Holding the breath: the ball breathes ever so slightly, so the screen doesn't look frozen.
     val holding = live.status == WorkoutStatus.RUNNING && (kind == PhaseKind.HOLD_IN || kind == PhaseKind.HOLD_OUT)
     val trackBase = c.text.copy(alpha = 0.08f)
+    val rewind = rememberRewind(live)
 
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val ball = minOf(maxWidth, maxHeight).value
@@ -165,7 +166,11 @@ fun BreathView(live: LiveWorkout, ticker: State<Long>, onSkipCountdown: () -> Un
 
                     // The ball. Its glow stays inside the track, even with the lungs full.
                     val shimmer = if (holding) 0.012f * sin(now / 380.0).toFloat() else 0f
-                    val full = if (phase == null) READY_LUNGS else lungs(phase, active)
+                    val full = if (phase == null) {
+                        // After a reset the ball goes back to how it waits.
+                        val before = rewind.from?.let { from -> from.currentPhase?.let { lungs(it, from.accumulatedMs) } } ?: READY_LUNGS
+                        READY_LUNGS + (before - READY_LUNGS) * rewind.left
+                    } else lungs(phase, active)
                     val r = inner * (0.5f + 0.48f * (full + shimmer).coerceIn(0f, 1f))
                     drawCircle(color.copy(alpha = 0.10f), minOf(r * 1.22f, inner + stroke * 0.8f), center)
                     drawCircle(
@@ -192,6 +197,7 @@ fun BreathView(live: LiveWorkout, ticker: State<Long>, onSkipCountdown: () -> Un
         ) {
             val label = when {
                 counting -> tr("Приготви се", "Get ready")
+                live.ready -> resetLabel()
                 live.status == WorkoutStatus.PAUSED -> tr("Пауза", "Paused")
                 phase != null -> kind.breathTitle
                 else -> ""

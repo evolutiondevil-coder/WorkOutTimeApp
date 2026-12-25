@@ -21,6 +21,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.Modifier
+import bg.evolution.ritam.ui.workout.TellsList
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -141,7 +147,7 @@ class ScreenshotTest {
 
     private fun <T> withContext(block: suspend () -> T): T = runBlocking(Dispatchers.IO) { block() }
 
-    private fun shot(name: String, theme: ThemeMode = ThemeMode.DARK, advanceMs: Long = 1_500, scrollToEnd: Boolean = false, clockMs: Long = 0, content: @Composable () -> Unit) {
+    private fun shot(name: String, theme: ThemeMode = ThemeMode.DARK, advanceMs: Long = 1_500, scrollToEnd: Boolean = false, clockMs: Long = 0, content: @Composable BoxScope.() -> Unit) {
         compose.mainClock.autoAdvance = false
         compose.setContent { RitamTheme(theme) { Box(Modifier.fillMaxSize()) { content() } } }
         // The journal is read on another thread, on the real clock.
@@ -297,6 +303,25 @@ class ScreenshotTest {
         )
         shot("08-workout-paused-light", ThemeMode.LIGHT) { WorkoutContent(live, null, GpsStatus(), noActions, ticker) }
     }
+
+    private fun workoutShot(name: String, live: LiveWorkout, letters: Float = 1f, theme: ThemeMode = ThemeMode.DARK) {
+        val ticker = mutableLongStateOf(SystemClock.elapsedRealtime() + 1_500)
+        shot(name, theme) {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, letters)) { WorkoutContent(live, null, GpsStatus(), noActions, ticker) }
+        }
+    }
+
+    private fun reset(type: ActivityType) = LiveWorkout(workoutId = 1, activity = type, status = WorkoutStatus.PAUSED, ready = true, timeEveryMs = 60_000, distanceEveryM = 1000, usesGps = type.usesGps)
+
+    @Test fun stopwatchPausedDark() = workoutShot("90-paused", reset(ActivityType.FREE).copy(ready = false, accumulatedMs = 278_500, kcal = 39))
+    @Test fun tellsList() = shot("96-tells-list") {
+        Column(Modifier.align(Alignment.Center).width(IntrinsicSize.Max).clip(RoundedCornerShape(22.dp)).background(sheetColor()).padding(vertical = 8.dp)) { TellsList(60, accentOf(ActivityType.FREE)) {} }
+    }
+    @Test fun stopwatchReset() = workoutShot("91-reset", reset(ActivityType.FREE).copy(kcal = 0))
+    @Test fun runReset() = workoutShot("92-reset-run-light", reset(ActivityType.RUN).copy(timeEveryMs = 0), theme = ThemeMode.LIGHT)
+    @Test fun breathReset() = workoutShot("93-reset-breath", BreathPattern.relax().let { reset(ActivityType.BREATH).copy(breath = it, phases = it.phases()) })
+    @Test fun bioReset() = workoutShot("94-reset-bio", BioSession(BioSeries.SHORT, BioSeries.SHORT.poses.map { PoseStep(it, it.defaultSec) }).let { reset(ActivityType.BIO).copy(bio = it, phases = it.phases()) })
+    @Test @Config(qualifiers = NARROW) fun stopwatchResetNarrowLarge() = workoutShot("95-reset-narrow-large", reset(ActivityType.FREE).copy(kcal = 0), letters = 1.3f)
 
     // ---- narrow phones and larger letters ----------------------------------------------------
 

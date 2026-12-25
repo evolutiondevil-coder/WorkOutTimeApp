@@ -32,16 +32,18 @@ sealed interface EngineEvent {
  * kind is reported, so the coach never reads out a backlog of stale numbers.
  */
 class WorkoutEngine(
-    private val timeEveryMs: Long,
+    timeEveryMs: Long,
     phases: List<Phase>,
     /** How many rounds (or breathing cycles, or poses) [phases] has. */
     val rounds: Int,
     private val countdownSec: Int,
     /** What is said during a phase, by the time since its beginning. */
-    private val cuesOf: ((Phase) -> List<Cue>)? = null,
+    private var cuesOf: ((Phase) -> List<Cue>)? = null,
 ) {
     constructor(timeEveryMs: Long, program: IntervalProgram?, countdownSec: Int) :
         this(timeEveryMs, program?.phases().orEmpty(), program?.rounds ?: 0, countdownSec)
+
+    private var timeEveryMs = timeEveryMs
 
     /** The interval phases, breaths or poses, in order; empty for a plain stopwatch. */
     var phases: List<Phase> = phases
@@ -127,6 +129,18 @@ class WorkoutEngine(
         if (currentPhase == null || programComplete || status == WorkoutStatus.FINISHED) return
         reshape(ms, cut = false)
         cues = cuesOf?.invoke(phases[phaseIndex]).orEmpty()
+    }
+
+    /** From now on the time is told every [everyMs] (0 = never). The marks already behind stay untold. */
+    fun tellTimeEvery(everyMs: Long, now: Long) {
+        timeEveryMs = everyMs
+        lastMark = if (everyMs > 0) activeMs(now) / everyMs * everyMs else 0
+    }
+
+    /** From now on [cuesOf] says what there is to say. What is already behind in this phase stays unsaid. */
+    fun retell(cuesOf: (Phase) -> List<Cue>) {
+        this.cuesOf = cuesOf
+        currentPhase?.let { cues = cuesOf(it) }
     }
 
     private fun reshape(ms: Long, cut: Boolean) {

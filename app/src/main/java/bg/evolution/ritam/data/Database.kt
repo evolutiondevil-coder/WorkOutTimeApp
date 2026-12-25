@@ -123,6 +123,15 @@ interface WorkoutDao {
     @Query("DELETE FROM workouts WHERE id = :id")
     suspend fun delete(id: Long)
 
+    @Query("DELETE FROM splits WHERE workoutId = :id")
+    suspend fun deleteSplits(id: Long)
+
+    @Query("DELETE FROM points WHERE workoutId = :id")
+    suspend fun deletePoints(id: Long)
+
+    @Transaction
+    suspend fun clear(id: Long) { deleteSplits(id); deletePoints(id) }
+
     @Transaction
     suspend fun deleteAll(ids: List<Long>) { ids.forEach { delete(it) } }
 }

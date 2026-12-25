@@ -75,6 +75,8 @@ class WorkoutRepository(private val dao: WorkoutDao, scope: CoroutineScope) {
     suspend fun insert(w: WorkoutEntity): Long = withContext(Dispatchers.IO) { dao.insert(w) }
     suspend fun update(w: WorkoutEntity) = withContext(Dispatchers.IO) { dao.update(w) }
     suspend fun delete(id: Long) = withContext(Dispatchers.IO) { dao.delete(id) }
+    /** Forgets the laps, kilometres and route of a workout that begins again. */
+    suspend fun clear(id: Long) = withContext(Dispatchers.IO) { dao.clear(id) }
 
     suspend fun addSplit(workoutId: Long, s: Split) = withContext(Dispatchers.IO) {
         dao.insertSplit(SplitEntity(0, workoutId, if (s.kind == SplitKind.KILOMETER) 0 else 1, s.index, s.atMs, s.durationMs, s.distanceM, s.segmentM))

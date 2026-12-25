@@ -100,6 +100,7 @@ fun PoseView(live: LiveWorkout, ticker: State<Long>, accent: Accent, actions: Wo
     val now by rememberUpdatedState(live)
     val into = { shown.let { p -> (now.activeMs(ticker.value) - p.startMs).coerceIn(0, p.durationMs) } }
     val holding = shown.kind == PhaseKind.POSE_HOLD
+    val rewind = rememberRewind(live)
 
     BoxWithConstraints(modifier) {
         val low = maxHeight < 330.dp
@@ -108,6 +109,7 @@ fun PoseView(live: LiveWorkout, ticker: State<Long>, accent: Accent, actions: Wo
             if (tall) Spacer(Modifier.height(12.dp))
             val state = when {
                 counting -> tr("Начало", "Starting")
+                live.ready -> resetLabel()
                 live.status == WorkoutStatus.PAUSED -> tr("Пауза", "Paused")
                 shown.kind == PhaseKind.POSE_READY -> tr("Приготви се", "Get ready")
                 shown.kind == PhaseKind.POSE_REST -> tr("Край на серията", "End of the series")
@@ -134,7 +136,7 @@ fun PoseView(live: LiveWorkout, ticker: State<Long>, accent: Accent, actions: Wo
                     contentAlignment = Alignment.Center,
                 ) {
                     WaveRing(
-                        progress = { if (phase == null) 0f else (into().toFloat() / shown.durationMs).coerceIn(0f, 1f) },
+                        progress = { if (phase == null) (rewind.from?.ringProgress(0) ?: 0f) * rewind.left else (into().toFloat() / shown.durationMs).coerceIn(0f, 1f) },
                         time = { ticker.value },
                         alive = live.status == WorkoutStatus.RUNNING && holding,
                         accent = accent,

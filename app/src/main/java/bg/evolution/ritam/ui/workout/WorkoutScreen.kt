@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Animatable
@@ -56,26 +57,31 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.GpsNotFixed
 import androidx.compose.material.icons.rounded.GpsOff
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -134,6 +140,8 @@ import bg.evolution.ritam.ui.components.rememberLivingClock
 import bg.evolution.ritam.ui.components.wakes
 import bg.evolution.ritam.ui.components.RouteCanvas
 import bg.evolution.ritam.ui.components.rememberTicker
+import bg.evolution.ritam.ui.components.sheetColor
+import bg.evolution.ritam.core.TIME_STEPS
 import bg.evolution.ritam.ui.theme.Accent
 import bg.evolution.ritam.ui.theme.LocalRitam
 import bg.evolution.ritam.ui.theme.NumberStyle
@@ -200,8 +208,8 @@ internal fun WorkoutTip(onDismiss: () -> Unit) {
         Spacer(Modifier.height(4.dp))
         Text(
             tr(
-                "Големият бутон е пауза. За да приключиш и да запазиш, задръж бутона вдясно. Катинарът горе заключва екрана, за да не натиснеш нещо случайно. Можеш да заключиш и телефона — гласът продължава.",
-                "The big button pauses. To finish and save, hold the button on the right. The padlock at the top locks the screen so nothing gets pressed by accident. You can lock the phone too — the voice keeps going.",
+                "Големият бутон е пауза. За да приключиш и да запазиш, задръж бутона вдясно. На пауза задръж левия, за да нулираш всичко и да започнеш отначало. Катинарът горе заключва екрана, за да не натиснеш нещо случайно. Можеш да заключиш и телефона — гласът продължава.",
+                "The big button pauses. To finish and save, hold the button on the right. While paused, hold the left one to set everything back to zero and start over. The padlock at the top locks the screen so nothing gets pressed by accident. You can lock the phone too — the voice keeps going.",
             ),
             style = MaterialTheme.typography.bodySmall, color = c.muted,
         )
@@ -221,12 +229,16 @@ class WorkoutActions(
     /** The bioenergetic exercises: on to the next part, and holding the pose longer. */
     val next: () -> Unit = {},
     val longer: () -> Unit = {},
+    /** Back to 0:00, from a pause. */
+    val reset: () -> Unit = {},
+    /** Tell the time so far every so many seconds from now on, 0 for never. */
+    val tellEvery: (Int) -> Unit = {},
 )
 
 @Composable
 private fun LocalController(graph: AppGraph) = remember(graph) {
     val w = graph.workout
-    WorkoutActions(w::pause, w::resume, w::lap, { w.finish() }, w::discard, w::skipCountdown, w::next, { w.extend() })
+    WorkoutActions(w::pause, w::resume, w::lap, { w.finish() }, w::discard, w::skipCountdown, w::next, { w.extend() }, w::reset, w::tellTimeEvery)
 }
 
 @Composable
@@ -243,7 +255,6 @@ fun WorkoutContent(
     val accent = if (calm) RestAccent else accentOf(live.activity)
     val paused = live.status == WorkoutStatus.PAUSED
     var locked by remember { mutableStateOf(false) }
-    var confirmDiscard by remember { mutableStateOf(false) }
     // The light moves for a while after each new phase, kilometre or lap, then rests.
     val light = rememberLivingClock(Triple(live.phaseIndex, live.kilometres.size, live.laps.size))
 
@@ -256,10 +267,15 @@ fun WorkoutContent(
                 Progress(live, ticker) { breathProgress(live, live.breath, it) }
             } else if (live.bio != null) {
                 PoseView(live, ticker, accent, actions, Modifier.fillMaxWidth().weight(1f))
-                Progress(live, ticker) { poseProgress(live, it) }
+                LimitedLetters(1.1f) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+                        Progress(live, ticker, Modifier.weight(1f, fill = false)) { poseProgress(live, it) }
+                        TellsEvery(live, accent, actions, short = true)
+                    }
+                }
             } else {
                 Dial(live, ticker, accent, actions, Modifier.fillMaxWidth().weight(1f))
-                Subtitle(speaking, accent)
+                Subtitle(speaking, accent) { TellsEvery(live, accent, actions, visible = it) }
             }
             if (live.phases.isNotEmpty()) RoundDots(live, accent)
             Spacer(Modifier.height(10.dp))
@@ -267,7 +283,7 @@ fun WorkoutContent(
         val rest = @Composable {
             StatsPanel(live)
             Spacer(Modifier.height(14.dp))
-            Controls(live, accent, actions) { confirmDiscard = true }
+            Controls(live, accent, actions)
             Spacer(Modifier.height(10.dp))
         }
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp)) {
@@ -290,16 +306,25 @@ fun WorkoutContent(
         }
         AnimatedVisibility(locked, enter = fadeIn(), exit = fadeOut()) { LockOverlay(accent) { locked = false } }
     }
+}
 
-    if (confirmDiscard) {
-        AlertDialog(
-            onDismissRequest = { confirmDiscard = false },
-            title = { Text(tr("Да изтрия ли тренировката?", "Delete this workout?")) },
-            text = { Text(tr("Няма да бъде запазена в дневника.", "It won’t be saved in the journal.")) },
-            confirmButton = { TextButton({ confirmDiscard = false; actions.discard() }) { Text(tr("Изтрий", "Delete")) } },
-            dismissButton = { TextButton({ confirmDiscard = false }) { Text(tr("Отказ", "Cancel")) } },
-        )
-    }
+/** Over a clock that was just set back to zero. */
+internal fun resetLabel() = tr("НУЛИРАНО", "RESET")
+
+/** A workout set back to zero, and how much of it is still to be taken off the screen: from 1 to 0. */
+internal class Rewind(val from: LiveWorkout?) {
+    val run = Animatable(if (from == null) 0f else 1f)
+    val left: Float get() = run.value
+}
+
+/** After a reset the clock runs back to zero instead of jumping there. */
+@Composable
+internal fun rememberRewind(live: LiveWorkout): Rewind {
+    val before = remember { arrayOfNulls<LiveWorkout>(1) }
+    val rewind = remember(live.ready) { Rewind(before[0].takeIf { live.ready }) }
+    SideEffect { before[0] = live.takeIf { !it.ready } }
+    LaunchedEffect(rewind) { if (rewind.from != null) rewind.run.animateTo(0f, tween(550, easing = FastOutSlowInEasing)) }
+    return rewind
 }
 
 /** The clock in its ring; on runs and walks, one swipe away from the route so far. */
@@ -329,18 +354,20 @@ private fun Dial(live: LiveWorkout, ticker: State<Long>, accent: Accent, actions
 private fun Ring(live: LiveWorkout, ticker: State<Long>, accent: Accent, actions: WorkoutActions, modifier: Modifier) {
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val ring = minOf(maxWidth * 0.94f, maxHeight * 0.98f)
+        val rewind = rememberRewind(live)
         Box(Modifier.size(ring), contentAlignment = Alignment.Center) {
             WaveRing(
                 progress = {
                     val now = ticker.value
-                    if (live.status == WorkoutStatus.COUNTDOWN) ((live.countdownEndsAt - now).coerceAtLeast(0) % 1000) / 1000f else live.ringProgress(now)
+                    if (live.status == WorkoutStatus.COUNTDOWN) ((live.countdownEndsAt - now).coerceAtLeast(0) % 1000) / 1000f
+                    else rewind.from?.let { it.ringProgress(now) * rewind.left } ?: live.ringProgress(now)
                 },
                 time = { ticker.value },
                 alive = live.status == WorkoutStatus.RUNNING,
                 accent = accent,
                 modifier = Modifier.fillMaxSize(),
             )
-            RingCenter(live, ticker, accent, ring.value, actions)
+            RingCenter(live, ticker, accent, ring.value, actions, rewind)
         }
     }
 }
@@ -374,9 +401,9 @@ private fun LiveRoute(live: LiveWorkout, accent: Accent, modifier: Modifier) {
 
 /** "Цикъл 2 от 4 · остават 0:57": new text once a second, not once a frame. */
 @Composable
-private fun Progress(live: LiveWorkout, ticker: State<Long>, line: (activeMs: Long) -> String) {
+private fun Progress(live: LiveWorkout, ticker: State<Long>, modifier: Modifier = Modifier, line: (activeMs: Long) -> String) {
     val text by remember(live) { derivedStateOf { line(live.activeMs(ticker.value)) } }
-    FitText(text, MaterialTheme.typography.labelLarge, LocalRitam.current.muted, Modifier.padding(vertical = 8.dp))
+    FitText(text, MaterialTheme.typography.labelLarge, LocalRitam.current.muted, modifier.padding(vertical = 8.dp))
 }
 
 @Composable
@@ -389,6 +416,7 @@ private fun TopBar(live: LiveWorkout, gps: GpsStatus, accent: Accent, locked: Bo
             FitText(live.activity.title, MaterialTheme.typography.titleMedium, c.text)
             val sub = when {
                 live.status == WorkoutStatus.COUNTDOWN -> tr("Приготви се", "Get ready")
+                live.ready -> tr("Готово за старт", "Ready to start")
                 live.autoPaused -> tr("Автопауза", "Auto pause")
                 live.status == WorkoutStatus.PAUSED -> tr("Пауза", "Paused")
                 live.breath != null -> live.breath.counts
@@ -456,7 +484,7 @@ private fun HeartDot(live: LiveWorkout) {
 }
 
 @Composable
-private fun RingCenter(live: LiveWorkout, ticker: State<Long>, accent: Accent, ringDp: Float, actions: WorkoutActions) = LimitedLetters(1.1f) {
+private fun RingCenter(live: LiveWorkout, ticker: State<Long>, accent: Accent, ringDp: Float, actions: WorkoutActions, rewind: Rewind) = LimitedLetters(1.1f) {
     val c = LocalRitam.current
     // Part of the drawing: as large as the ring lets it be, whatever the size of the letters.
     val big = (ringDp * 0.28f).coerceIn(30f, 108f)
@@ -480,23 +508,25 @@ private fun RingCenter(live: LiveWorkout, ticker: State<Long>, accent: Accent, r
         }
         else -> {
             val phase = live.currentPhase?.takeIf { !live.programComplete }
-            if (phase != null) PhaseClock(live, phase, ticker, accent, big) else Stopwatch(live, ticker, accent, big, small = ringDp < 170f)
+            if (phase != null) PhaseClock(live, phase, ticker, accent, big) else Stopwatch(live, ticker, accent, big, small = ringDp < 170f, rewind)
         }
     }
 }
 
 @Composable
-private fun Stopwatch(live: LiveWorkout, ticker: State<Long>, accent: Accent, big: Float, small: Boolean) {
+private fun Stopwatch(live: LiveWorkout, ticker: State<Long>, accent: Accent, big: Float, small: Boolean, rewind: Rewind) {
     val c = LocalRitam.current
     val now by rememberUpdatedState(live)
+    val back by rememberUpdatedState(rewind)
+    val time = { back.from?.let { (it.accumulatedMs * back.left).toLong() } ?: now.activeMs(ticker.value) }
     val paused = live.status == WorkoutStatus.PAUSED
-    val dim by animateFloatAsState(if (paused) 0.55f else 1f, tween(400), label = "pausedDim")
-    val hours by remember { derivedStateOf { now.activeMs(ticker.value) >= 3_600_000 } }
+    val dim by animateFloatAsState(if (paused && !live.ready) 0.55f else 1f, tween(400), label = "pausedDim")
+    val hours by remember { derivedStateOf { time() >= 3_600_000 } }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(if (paused) tr("ПАУЗА", "PAUSED") else tr("ВРЕМЕ", "TIME"), style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 2.sp), color = if (paused) accent.main else c.muted)
+        Text(if (live.ready) resetLabel() else if (paused) tr("ПАУЗА", "PAUSED") else tr("ВРЕМЕ", "TIME"), style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 2.sp), color = if (paused) accent.main else c.muted)
         val size = if (hours) big * 0.78f else big
         RollingClock(
-            ms = { now.activeMs(ticker.value) },
+            ms = time,
             style = NumberStyle.copy(fontSize = fixedSize(size), lineHeight = fixedSize(size * 1.05f)),
             color = c.text,
             modifier = Modifier.graphicsLayer { alpha = dim },
@@ -548,11 +578,13 @@ private fun PhaseClock(live: LiveWorkout, phase: Phase, ticker: State<Long>, acc
 /**
  * What the coach is saying, shown as a subtitle while it is spoken. An announcement with everything
  * in it can be ten lines long: those move up as it is read, and can be moved by hand too.
+ * [silent] has the place while nothing is said.
  */
 @Composable
-private fun Subtitle(text: String?, accent: Accent) {
+private fun Subtitle(text: String?, accent: Accent, silent: @Composable (visible: Boolean) -> Unit) {
     val c = LocalRitam.current
     Box(Modifier.fillMaxWidth().heightIn(min = 44.dp), contentAlignment = Alignment.Center) {
+        silent(text == null)
         AnimatedContent(
             text,
             transitionSpec = { (fadeIn(tween(250)) + slideInVertically { it / 3 }) togetherWith (fadeOut(tween(250)) + slideOutVertically { -it / 3 }) },
@@ -580,6 +612,68 @@ private fun Subtitle(text: String?, accent: Accent) {
                 }
             }
         }
+    }
+}
+
+/** How often the time so far is told, and a list to change it from in the middle of the workout. */
+@Composable
+private fun TellsEvery(live: LiveWorkout, accent: Accent, actions: WorkoutActions, short: Boolean = false, visible: Boolean = true) {
+    val every = live.tellsEverySec ?: return
+    val c = LocalRitam.current
+    val haptic = LocalHapticFeedback.current
+    var open by remember { mutableStateOf(false) }
+    val shown = animateFloatAsState(if (visible) 1f else 0f, tween(250), label = "tells")
+    // Gives way to the words on the screen, but not while something is being chosen from its list.
+    val gone by remember { derivedStateOf { shown.value == 0f } }
+    if (gone && !visible && !open) return
+    val turn by animateFloatAsState(if (open) 180f else 0f, spring(dampingRatio = 0.7f), label = "tellsArrow")
+    val title = tr("Изминало време — на всеки", "Time so far — every")
+    LimitedLetters(1.3f) {
+        Box {
+            Row(
+                Modifier
+                    .graphicsLayer { alpha = shown.value }
+                    .clip(CircleShape)
+                    .background(c.text.copy(alpha = 0.08f))
+                    .clickable(onClickLabel = title) { open = true }
+                    .heightIn(min = 40.dp)
+                    .padding(start = 12.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(if (every > 0) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff, title.takeIf { short }, tint = if (every > 0) accent.ink(c.dark) else c.muted, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(7.dp))
+                val step = Fmt.timeStep(every)
+                val text = when {
+                    short -> step
+                    every > 0 -> tr("Съобщение на $step", "Announces every $step")
+                    else -> tr("Без съобщения за време", "No time announcements")
+                }
+                FitText(text, MaterialTheme.typography.labelLarge, c.text, Modifier.weight(1f, fill = false))
+                Icon(Icons.Rounded.KeyboardArrowDown, null, tint = c.muted, modifier = Modifier.size(22.dp).graphicsLayer { rotationZ = turn })
+            }
+            DropdownMenu(open, { open = false }, shape = RoundedCornerShape(22.dp), containerColor = sheetColor()) {
+                TellsList(every, accent) { sec ->
+                    open = false
+                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                    actions.tellEvery(sec)
+                }
+            }
+        }
+    }
+}
+
+/** What the list has to choose from, the present choice ticked. */
+@Composable
+internal fun TellsList(every: Int, accent: Accent, onPick: (Int) -> Unit) {
+    val c = LocalRitam.current
+    Text(tr("Изминало време — на всеки", "Time so far — every"), style = MaterialTheme.typography.labelLarge, color = c.muted, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+    TIME_STEPS.forEach { sec ->
+        val on = sec == every
+        DropdownMenuItem(
+            text = { Text(Fmt.timeStep(sec), style = MaterialTheme.typography.titleMedium, color = if (on) accent.ink(c.dark) else c.text) },
+            trailingIcon = if (on) { { Icon(Icons.Rounded.Check, tr("Избрано", "Chosen"), tint = accent.ink(c.dark)) } } else null,
+            onClick = { onPick(sec) },
+        )
     }
 }
 
@@ -726,29 +820,32 @@ private fun paceColor(zone: PaceZone?): Color = when (zone) {
 
 /** A wide main button that is easy to hit on the run, with the rarer ones at its sides. */
 @Composable
-private fun Controls(live: LiveWorkout, accent: Accent, actions: WorkoutActions, onDiscard: () -> Unit) {
+private fun Controls(live: LiveWorkout, accent: Accent, actions: WorkoutActions) {
     val c = LocalRitam.current
     val sideBg = Brush.linearGradient(listOf(c.text.copy(alpha = 0.12f), c.text.copy(alpha = 0.08f)))
     val counting = live.status == WorkoutStatus.COUNTDOWN
     val paused = live.status == WorkoutStatus.PAUSED
+    // Nothing done yet: nothing to save, and nothing to lose by leaving.
+    val begins = counting || live.ready
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
         when {
             counting -> Side(tr("Отказ", "Cancel")) { RoundButton(actions.discard, size = SIDE, background = sideBg, shape = SideShape) { Icon(Icons.Rounded.Close, tr("Отказ", "Cancel"), tint = c.text) } }
-            paused -> Side(tr("Изтрий", "Delete")) { RoundButton(onDiscard, size = SIDE, background = sideBg, shape = SideShape) { Icon(Icons.Rounded.DeleteOutline, tr("Изтрий", "Delete"), tint = c.text) } }
+            live.ready -> Side(tr("Изход", "Leave")) { RoundButton(actions.discard, size = SIDE, background = sideBg, shape = SideShape) { Icon(Icons.Rounded.Close, tr("Изход", "Leave"), tint = c.text) } }
+            paused -> Side(tr("Задръж за нулиране", "Hold to reset")) { HoldButton(actions.reset, accent, size = SIDE, background = sideBg, shape = SideShape) { Icon(Icons.Rounded.RestartAlt, tr("Нулирай", "Reset"), tint = c.text) } }
             live.currentPhase?.kind == PhaseKind.POSE_READY -> Side(tr("Започни", "Begin")) { RoundButton(actions.next, size = SIDE, background = sideBg, shape = SideShape) { Icon(Icons.Rounded.SkipNext, tr("Започни", "Begin"), tint = c.text) } }
             live.currentPhase?.kind == PhaseKind.POSE_HOLD -> Side(tr("Следващо", "Next")) { RoundButton(actions.next, size = SIDE, background = sideBg, shape = SideShape) { Icon(Icons.Rounded.SkipNext, tr("Следващо", "Next"), tint = c.text) } }
             live.phases.isEmpty() -> Side(tr("Обиколка", "Lap")) { RoundButton(actions.lap, size = SIDE, background = sideBg, shape = SideShape) { Icon(Icons.Rounded.Flag, tr("Обиколка", "Lap"), tint = c.text) } }
         }
         MainButton(
             icon = if (counting || paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-            label = if (counting) tr("Старт", "Start") else if (paused) tr("Продължи", "Resume") else tr("Пауза", "Pause"),
+            label = if (begins) tr("Старт", "Start") else if (paused) tr("Продължи", "Resume") else tr("Пауза", "Pause"),
             accent = accent,
             // Running it is a soft square; at rest it becomes round, like the play button it is.
             round = counting || paused,
             onClick = if (counting) actions.skipCountdown else if (paused) actions.resume else actions.pause,
             modifier = Modifier.weight(1f),
         )
-        if (!counting) Side(tr("Задръж за край", "Hold to finish")) { HoldButton(actions.finish, accent, size = SIDE, background = sideBg, shape = SideShape) { Icon(Icons.Rounded.Stop, tr("Край", "Finish"), tint = c.text) } }
+        if (!begins) Side(tr("Задръж за край", "Hold to finish")) { HoldButton(actions.finish, accent, size = SIDE, background = sideBg, shape = SideShape) { Icon(Icons.Rounded.Stop, tr("Край", "Finish"), tint = c.text) } }
     }
 }
 
@@ -810,7 +907,10 @@ private fun Side(label: String, content: @Composable () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(76.dp)) {
         content()
         Spacer(Modifier.height(5.dp))
-        FitText(label, MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp, lineHeight = 14.sp), LocalRitam.current.muted, maxLines = 2, textAlign = TextAlign.Center)
+        // Always as high as two lines, so that nothing above it moves when a longer word comes.
+        Box(Modifier.heightIn(min = with(LocalDensity.current) { 28.sp.toDp() })) {
+            FitText(label, MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp, lineHeight = 14.sp), LocalRitam.current.muted, maxLines = 2, textAlign = TextAlign.Center)
+        }
     }
 }
 

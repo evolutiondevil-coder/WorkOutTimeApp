@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Flag
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.rounded.Loop
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Timer
@@ -322,6 +324,7 @@ internal fun LiveScreen(r: Received, ownHr: Int?, ambient: Boolean, ambientTick:
     val gps = s.activity == "RUN" || s.activity == "WALK"
     val hr = ownHr ?: s.heartRate.takeIf { it > 0 }
     var confirmFinish by remember { mutableStateOf(false) }
+    var confirmReset by remember { mutableStateOf(false) }
 
     val progress = when {
         s.status == LinkStatus.COUNTDOWN -> (countdownLeft % 1000) / 1000f
@@ -349,6 +352,7 @@ internal fun LiveScreen(r: Received, ownHr: Int?, ambient: Boolean, ambientTick:
         ) {
             val label = when {
                 s.status == LinkStatus.COUNTDOWN -> tr("ГОТОВИ", "READY")
+                s.ready -> tr("НУЛИРАНО", "RESET")
                 s.status == LinkStatus.PAUSED -> tr("ПАУЗА", "PAUSED")
                 s.phase == LinkPhase.WORK -> if (gps) tr("БЪРЗО", "FAST") else tr("РАБОТА", "WORK")
                 s.phase == LinkPhase.REST -> if (gps) tr("БАВНО", "EASY") else tr("ПОЧИВКА", "REST")
@@ -372,6 +376,7 @@ internal fun LiveScreen(r: Received, ownHr: Int?, ambient: Boolean, ambientTick:
             }
             FitLine(big, TextStyle(fontFamily = Numbers, fontSize = if (big.length > 5) 40.sp else 50.sp, color = Color.White))
             val line = when {
+                s.ready -> null
                 gps -> tr("${km(s.distanceM)} км · ${pace(s.paceNow)}", "${km(s.distanceM)} km · ${pace(s.paceNow)}")
                 breath && s.rounds > 0 -> tr("Цикъл ${s.round.coerceAtLeast(1)}/${s.rounds}", "Cycle ${s.round.coerceAtLeast(1)}/${s.rounds}")
                 s.phase in POSES -> s.label.takeIf { it.isNotEmpty() && s.phase != LinkPhase.FEEL }
@@ -396,7 +401,7 @@ internal fun LiveScreen(r: Received, ownHr: Int?, ambient: Boolean, ambientTick:
             }
             if (!ambient) {
                 Spacer(Modifier.height(6.dp))
-                Controls(s, color, onFinish = { confirmFinish = true })
+                Controls(s, color, onFinish = { confirmFinish = true }, onReset = { confirmReset = true })
             }
         }
     }
@@ -412,18 +417,33 @@ internal fun LiveScreen(r: Received, ownHr: Int?, ambient: Boolean, ambientTick:
             })
         },
     )
+    AlertDialog(
+        visible = confirmReset,
+        onDismissRequest = { confirmReset = false },
+        title = { Text(tr("Връщане на 0:00?", "Back to 0:00?"), textAlign = TextAlign.Center) },
+        confirmButton = {
+            AlertDialogDefaults.ConfirmButton(onClick = {
+                confirmReset = false
+                PhoneLink.command(Command.Reset)
+            })
+        },
+    )
 }
 
 @Composable
-private fun Controls(s: Snapshot, color: Color, onFinish: () -> Unit) {
+private fun Controls(s: Snapshot, color: Color, onFinish: () -> Unit, onReset: () -> Unit) {
     val main = IconButtonDefaults.filledIconButtonColors(containerColor = color, contentColor = if (color.luminance() > 0.5f) Color(0xFF101014) else Color.White)
     val side = IconButtonDefaults.filledIconButtonColors(containerColor = Color(0xFF26262E), contentColor = Color.White)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         when (s.status) {
             LinkStatus.COUNTDOWN -> FilledIconButton(onClick = { PhoneLink.command(Command.SkipCountdown) }, colors = main) { Icon(Icons.Rounded.PlayArrow, tr("Старт", "Start")) }
-            LinkStatus.PAUSED -> {
-                FilledIconButton(onClick = onFinish, colors = side, modifier = Modifier.size(42.dp)) { Icon(Icons.Rounded.Stop, tr("Край", "Finish")) }
+            LinkStatus.PAUSED -> if (s.ready) {
+                FilledIconButton(onClick = { PhoneLink.command(Command.Finish) }, colors = side, modifier = Modifier.size(42.dp)) { Icon(Icons.Rounded.Close, tr("Изход", "Leave")) }
+                FilledIconButton(onClick = { PhoneLink.command(Command.Resume) }, colors = main) { Icon(Icons.Rounded.PlayArrow, tr("Старт", "Start")) }
+            } else {
+                FilledIconButton(onClick = onReset, colors = side, modifier = Modifier.size(42.dp)) { Icon(Icons.Rounded.RestartAlt, tr("Нулирай", "Reset")) }
                 FilledIconButton(onClick = { PhoneLink.command(Command.Resume) }, colors = main) { Icon(Icons.Rounded.PlayArrow, tr("Продължи", "Resume")) }
+                FilledIconButton(onClick = onFinish, colors = side, modifier = Modifier.size(42.dp)) { Icon(Icons.Rounded.Stop, tr("Край", "Finish")) }
             }
             else -> {
                 if (s.phase == LinkPhase.NONE) {

@@ -117,7 +117,7 @@ class WorkoutService : Service() {
                     // Only what the notification shows, so it is not rebuilt for every tick.
                     NotificationKey(
                         s.status, s.phaseIndex, (s.distanceM / 10).roundToInt(), s.autoPaused, s.accumulatedMs.takeIf { s.runningSince == null },
-                        s.runningSince, s.savedId, barStep(s), s.totalMs,
+                        s.runningSince, s.savedId, barStep(s), s.totalMs, s.ready,
                     ) to s
                 }
                 .distinctUntilChanged { a, b -> a.first == b.first }
@@ -136,6 +136,7 @@ class WorkoutService : Service() {
         val pausedAt: Long?, val since: Long?, val saved: Long?, val bar: Int,
         /** Changes when a pose is ended early or held longer. */
         val end: Long,
+        val ready: Boolean,
     )
 
     /** How far the bar of a program has moved: a new notification every fiftieth of it, or every 5 s of a short one. */
@@ -162,6 +163,7 @@ class WorkoutService : Service() {
         }
         val text = when {
             s.status == WorkoutStatus.COUNTDOWN -> tr("Започваме…", "Starting…")
+            s.ready -> tr("Нулирано · готово за старт", "Reset · ready to start")
             s.status == WorkoutStatus.PAUSED -> (if (s.autoPaused) tr("Автоматична пауза · ", "Auto pause · ") else tr("Пауза · ", "Paused · ")) + Fmt.clock(active)
             phase != null -> {
                 val label = when (phase.kind) {
@@ -207,8 +209,8 @@ class WorkoutService : Service() {
             }
             WorkoutStatus.PAUSED -> {
                 b.setShowWhen(false)
-                b.addAction(0, tr("Продължи", "Resume"), action(ACTION_RESUME))
-                b.addAction(0, tr("Край", "Finish"), action(ACTION_FINISH))
+                b.addAction(0, if (s.ready) tr("Старт", "Start") else tr("Продължи", "Resume"), action(ACTION_RESUME))
+                b.addAction(0, if (s.ready) tr("Изход", "Leave") else tr("Край", "Finish"), action(ACTION_FINISH))
             }
             else -> b.setShowWhen(false)
         }

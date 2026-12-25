@@ -16,13 +16,17 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
+import bg.evolution.ritam.core.Fmt
 import bg.evolution.ritam.core.I18n
 import bg.evolution.ritam.core.Lang
+import bg.evolution.ritam.core.tr
 import bg.evolution.ritam.data.WorkoutEntity
 import bg.evolution.ritam.ui.theme.RitamTheme
+import bg.evolution.ritam.workout.leaveForGood
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -89,6 +93,57 @@ class NavigationTest {
         compose.onNodeWithContentDescription("Назад").assertDoesNotExist()
     }
 
+    /** Paused, a tap on the left button does nothing; held, it sets the stopwatch back to 0:00, ready to start again. */
+    @Test fun holdingResetsTheStopwatchAndTheListChangesTheAnnouncements() {
+        runBlocking { graph.settings.setLastActivity(ActivityType.FREE); graph.settings.markTipSeen("workout") }
+        Shadows.shadowOf(ApplicationProvider.getApplicationContext<Application>()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        graph.workout.start(ActivityType.FREE)
+        graph.workout.skipCountdown()
+        compose.mainClock.autoAdvance = false
+        compose.setContent { RitamTheme { Box(Modifier.fillMaxSize()) { RitamRoot(graph) } } }
+        fun pass(ms: Long) {
+            shadowOf(Looper.getMainLooper()).idleFor(ms, java.util.concurrent.TimeUnit.MILLISECONDS)
+            compose.mainClock.advanceTimeBy(ms)
+        }
+        try {
+            pass(20_000)
+            graph.voice.stop()
+            pass(1_000)
+            compose.onNodeWithText(tr("Съобщение на ${Fmt.timeStep(60)}", "")).performClick()
+            pass(600)
+            compose.onNodeWithText(Fmt.timeStep(30)).performClick()
+            pass(600)
+            compose.onNodeWithText(tr("Съобщение на ${Fmt.timeStep(30)}", "")).assertIsDisplayed()
+            assertThat(graph.workout.state.value.timeEveryMs).isEqualTo(30_000)
+
+            graph.workout.pause()
+            graph.voice.stop()
+            pass(600)
+            val reset = compose.onNodeWithContentDescription("Нулирай", useUnmergedTree = true)
+            reset.performTouchInput { down(center) }
+            pass(300)
+            reset.performTouchInput { up() }
+            pass(600)
+            assertThat(graph.workout.state.value.ready).isFalse()
+            reset.performTouchInput { down(center) }
+            pass(500)
+            picture("97-reset-0")
+            pass(450)
+            for (i in 1..4) { compose.mainClock.advanceTimeBy(100); picture("97-reset-$i") }
+            assertThat(graph.workout.state.value.ready).isTrue()
+            // The finger is still down where "Leave" is now, and lifting it doesn't leave.
+            compose.onNodeWithContentDescription("Изход", useUnmergedTree = true).performTouchInput { up() }
+            pass(1_000)
+            assertThat(graph.workout.inProgress).isTrue()
+            picture("97-reset-done")
+            compose.onNodeWithText("Старт").performClick()
+            pass(100)
+            assertThat(graph.workout.state.value.ready).isFalse()
+        } finally {
+            graph.workout.leaveForGood()
+        }
+    }
+
     /** What to know before the bioenergetic exercises is told once, before the first series only. */
     @Test fun theWarningBeforeTheFirstSeriesComesOnce() {
         Shadows.shadowOf(ApplicationProvider.getApplicationContext<Application>()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
@@ -123,7 +178,7 @@ class NavigationTest {
             compose.mainClock.advanceTimeBy(1_500)
             assertThat(compose.onAllNodesWithText("Преди първия път").fetchSemanticsNodes()).isEmpty()
         } finally {
-            graph.workout.discard()
+            graph.workout.leaveForGood()
         }
     }
 }
