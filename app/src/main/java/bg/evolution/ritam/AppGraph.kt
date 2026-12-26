@@ -7,6 +7,7 @@ import bg.evolution.ritam.data.AppDatabase
 import bg.evolution.ritam.data.SettingsRepository
 import bg.evolution.ritam.data.WorkoutRepository
 import bg.evolution.ritam.export.HealthConnect
+import bg.evolution.ritam.sensors.BikeLink
 import bg.evolution.ritam.sensors.GpsTracker
 import bg.evolution.ritam.sensors.HeartRateMonitor
 import bg.evolution.ritam.ui.Shortcuts
@@ -33,6 +34,7 @@ class AppGraph private constructor(val context: Context) {
     val voice = VoiceCoach(context, settings.flow, scope)
     val gps = GpsTracker(context)
     val heartRate = HeartRateMonitor(context)
+    val bike = BikeLink(context, { settings.current.bikeAddress }) { address, name -> scope.launch { settings.setBike(address, name) } }
     val workout = WorkoutController(this)
     val updates = UpdateManager(context, settings, scope)
     val healthConnect = HealthConnect(context, repository)

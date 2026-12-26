@@ -227,8 +227,10 @@ fun WorkoutDetailContent(d: WorkoutDetail, fresh: Boolean, onClose: () -> Unit, 
             }
             if (d.kilometres.isNotEmpty()) {
                 Spacer(Modifier.height(22.dp))
-                SectionTitle(tr("По километри", "Kilometre splits"))
-                SplitsCard(d.kilometres, accent, perKm = true)
+                // A long ride would make a list without an end.
+                val step = if (w.activity.bySpeed && d.kilometres.size > 15) 5 else 1
+                SectionTitle(if (step > 1) tr("По $step километра", "Every $step kilometres") else tr("По километри", "Kilometre splits"))
+                SplitsCard(d.kilometres.inSteps(step), accent, perKm = true, speed = w.activity.bySpeed)
             }
             if (d.laps.isNotEmpty()) {
                 Spacer(Modifier.height(22.dp))
@@ -239,9 +241,11 @@ fun WorkoutDetailContent(d: WorkoutDetail, fresh: Boolean, onClose: () -> Unit, 
                 Spacer(Modifier.height(22.dp))
                 SectionTitle(tr("Пулс", "Heart rate"))
                 GlassCard(Modifier.fillMaxWidth()) {
-                    HeartChart(d.heartRate, Modifier.fillMaxWidth().height(150.dp))
+                    SeriesChart(d.heartRate, HeartRed, Modifier.fillMaxWidth().height(150.dp))
                 }
             }
+            RideChart(tr("Скорост", "Speed"), d.ride.mapNotNull { s -> s.speedKmh?.let { s.sec to it.roundToInt() } }, accent.ink(c.dark), w.maxSpeed?.let { Fmt.decimal(it) + " " + Fmt.unitKmh })
+            RideChart(tr("Мощност", "Power"), d.ride.mapNotNull { s -> s.power?.let { s.sec to it } }, PowerYellow, w.maxPower?.let { "$it " + tr("вата", "W") })
         }
         if (fresh) {
             Confetti(Modifier.fillMaxSize())
@@ -276,6 +280,7 @@ fun WorkoutDetailContent(d: WorkoutDetail, fresh: Boolean, onClose: () -> Unit, 
 private fun cheer(type: ActivityType, ms: Long): String = when {
     ms >= 45 * 60_000 -> tr("Страхотна дълга тренировка.", "A great long workout.")
     type == ActivityType.RUN -> tr("Още едно бягане в дневника.", "One more run in the journal.")
+    type == ActivityType.BIKE -> tr("Още едно каране в дневника.", "One more ride in the journal.")
     type == ActivityType.ROPE -> tr("Въжето е отметнато за днес.", "Rope done for today.")
     type == ActivityType.BREATH -> tr("Добре издишано. До следващия път.", "Nicely breathed. Until next time.")
     type == ActivityType.BIO -> tr("Постой още миг и усети краката си.", "Stay a moment longer and feel your legs.")
@@ -367,9 +372,14 @@ private fun Tiles(d: WorkoutDetail) {
     val tiles = buildList {
         if (w.activity.usesGps && w.distanceM >= 50) {
             val pace = (w.activeMs / 1000.0) / w.distanceM * 1000
-            add(Triple(tr("Средно темпо", "Avg pace"), Fmt.pace(pace), tr("/км", "/km")))
-            add(Triple(tr("Скорост", "Speed"), Fmt.speedKmh(pace), tr("км/ч", "km/h")))
+            if (w.activity.byPace) add(Triple(tr("Средно темпо", "Avg pace"), Fmt.pace(pace), tr("/км", "/km")))
+            add(Triple(if (w.activity.byPace) tr("Скорост", "Speed") else tr("Средна скорост", "Avg speed"), Fmt.speedKmh(pace), Fmt.unitKmh))
         }
+        w.maxSpeed?.let { add(Triple(tr("Най-висока", "Top speed"), Fmt.decimal(it), Fmt.unitKmh)) }
+        w.avgPower?.let { add(Triple(tr("Средна мощност", "Avg power"), "$it", tr("вата", "W"))) }
+        w.maxPower?.let { add(Triple(tr("Макс. мощност", "Max power"), "$it", tr("вата", "W"))) }
+        w.avgCadence?.let { add(Triple(tr("Каденс", "Cadence"), "$it", tr("об/мин", "rpm"))) }
+        w.batteryEnd?.let { end -> add(Triple(tr("Батерия", "Battery"), w.batteryStart?.takeIf { it != end }?.let { "$it → $end" } ?: "$end", "%")) }
         if (w.steps > 0) {
             add(Triple(tr("Крачки", "Steps"), Fmt.int(w.steps), null))
             if (minutes > 1) add(Triple(tr("Каденс", "Cadence"), "${(w.steps / minutes).roundToInt()}", tr("кр/мин", "spm")))
@@ -415,11 +425,20 @@ private fun SeriesCard(s: BioSession, accent: Accent) {
     }
 }
 
+/** Every [n] kilometres as one split; the last may be shorter. */
+internal fun List<Split>.inSteps(n: Int): List<Split> =
+    if (n <= 1) this else chunked(n).map { g -> g.last().copy(durationMs = g.sumOf { it.durationMs }, segmentM = g.sumOf { it.segmentM }) }
+
+private val Split.secPerKm: Double get() = durationMs / 1000.0 / (segmentM.coerceAtLeast(1.0) / 1000.0)
+
 @Composable
-private fun SplitsCard(splits: List<Split>, accent: Accent, perKm: Boolean) {
+private fun SplitsCard(splits: List<Split>, accent: Accent, perKm: Boolean, speed: Boolean = false) {
     val c = LocalRitam.current
-    val fastest = splits.filter { !perKm || it.segmentM >= 990 }.minByOrNull { it.durationMs }
+    fun cost(s: Split) = if (perKm) s.secPerKm else s.durationMs.toDouble()
+    val fastest = splits.filter { !perKm || it.segmentM >= 990 }.minByOrNull(::cost)
     val slowest = splits.maxOf { it.durationMs }.coerceAtLeast(1)
+    val longest = splits.maxOf(::cost).coerceAtLeast(0.001)
+    val shortest = splits.minOf(::cost).coerceAtLeast(0.001)
     // Room for the largest number in the column, with the letters chosen on the phone.
     val letters = LocalDensity.current.fontScale.coerceIn(1f, 1.3f)
     val times = (if (!perKm && slowest >= 3_600_000) 78.dp else 58.dp) * letters
@@ -428,7 +447,7 @@ private fun SplitsCard(splits: List<Split>, accent: Accent, perKm: Boolean) {
             val best = s == fastest && splits.size > 1
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 FitText(if (perKm) tr("${s.index} км", "km ${s.index}") else "${s.index}.", MaterialTheme.typography.labelLarge, c.muted, Modifier.width(50.dp * letters).padding(end = 6.dp))
-                val f by animateFloatAsState(s.durationMs.toFloat() / slowest, tween(800 + i * 60), label = "split")
+                val f by animateFloatAsState((if (speed) shortest / cost(s).coerceAtLeast(0.001) else cost(s) / longest).toFloat(), tween(800 + i * 60), label = "split")
                 Box(Modifier.weight(1f).height(10.dp).clip(RoundedCornerShape(50)).background(c.text.copy(alpha = 0.06f))) {
                     Box(
                         Modifier
@@ -441,23 +460,42 @@ private fun SplitsCard(splits: List<Split>, accent: Accent, perKm: Boolean) {
                 Spacer(Modifier.width(10.dp))
                 if (best) Icon(Icons.Rounded.Bolt, tr("Най-бърз", "Fastest"), tint = Color(0xFF34D399), modifier = Modifier.size(16.dp))
                 FitText(
-                    if (perKm) Fmt.pace(s.durationMs / 1000.0 / (s.segmentM.coerceAtLeast(1.0) / 1000.0)) else Fmt.clock(s.durationMs),
+                    if (speed) Fmt.speedKmh(s.secPerKm) else if (perKm) Fmt.pace(s.secPerKm) else Fmt.clock(s.durationMs),
                     NumberStyle.copy(fontSize = 22.sp), c.text, Modifier.width(times),
                     textAlign = androidx.compose.ui.text.style.TextAlign.End,
                 )
             }
         }
-        if (perKm) Text(tr("темпо за всеки километър (мин/км)", "pace for each kilometre (min/km)"), style = MaterialTheme.typography.labelSmall, color = c.faint)
+        if (speed) Text(tr("средна скорост (км/ч)", "average speed (km/h)"), style = MaterialTheme.typography.labelSmall, color = c.faint)
+        else if (perKm) Text(tr("темпо за всеки километър (мин/км)", "pace for each kilometre (min/km)"), style = MaterialTheme.typography.labelSmall, color = c.faint)
+    }
+}
+
+private val HeartRed = Color(0xFFFF4D6D)
+private val PowerYellow = Color(0xFFF5A623)
+
+/** How something of a ride went, if it was measured, with its [highest] value written out. */
+@Composable
+private fun RideChart(title: String, samples: List<Pair<Int, Int>>, color: Color, highest: String?) {
+    if (samples.size < 3 || samples.all { it.second == 0 }) return
+    val c = LocalRitam.current
+    Spacer(Modifier.height(22.dp))
+    SectionTitle(title)
+    GlassCard(Modifier.fillMaxWidth()) {
+        SeriesChart(samples, color, Modifier.fillMaxWidth().height(130.dp), fromZero = true)
+        if (highest != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(tr("най-много $highest", "$highest at most"), style = MaterialTheme.typography.labelSmall, color = c.faint)
+        }
     }
 }
 
 @Composable
-private fun HeartChart(samples: List<Pair<Int, Int>>, modifier: Modifier) {
+private fun SeriesChart(samples: List<Pair<Int, Int>>, color: Color, modifier: Modifier, fromZero: Boolean = false) {
     val c = LocalRitam.current
-    val red = Color(0xFFFF4D6D)
     Canvas(modifier) {
-        val lo = (samples.minOf { it.second } - 10).coerceAtLeast(40)
-        val hi = samples.maxOf { it.second } + 10
+        val lo = if (fromZero) -3 else (samples.minOf { it.second } - 10).coerceAtLeast(40)
+        val hi = samples.maxOf { it.second }.let { if (fromZero) it + (it / 10).coerceAtLeast(1) else it + 10 }
         val t0 = samples.first().first
         val t1 = samples.last().first.coerceAtLeast(t0 + 1)
         fun pt(s: Pair<Int, Int>) = Offset(
@@ -472,9 +510,9 @@ private fun HeartChart(samples: List<Pair<Int, Int>>, modifier: Modifier) {
             lineTo(0f, size.height)
             close()
         }
-        drawPath(fill, Brush.verticalGradient(listOf(red.copy(alpha = 0.35f), red.copy(alpha = 0f))))
-        drawPath(line, red, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-        listOf(lo + 10, hi - 10).forEach { v ->
+        drawPath(fill, Brush.verticalGradient(listOf(color.copy(alpha = 0.35f), color.copy(alpha = 0f))))
+        drawPath(line, color, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        (if (fromZero) listOf(0, samples.maxOf { it.second }) else listOf(lo + 10, hi - 10)).forEach { v ->
             val y = size.height * (1f - (v - lo) / (hi - lo).toFloat())
             drawLine(c.text.copy(alpha = 0.08f), Offset(0f, y), Offset(size.width, y))
         }

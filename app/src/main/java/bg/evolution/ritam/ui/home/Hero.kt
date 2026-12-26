@@ -72,6 +72,8 @@ private class Petals(val lobes: Int, val depth: Float)
 private fun petals(type: ActivityType) = when (type) {
     ActivityType.RUN -> Petals(9, 0.052f)
     ActivityType.WALK -> Petals(4, 0.085f)
+    // The teeth of a chainring.
+    ActivityType.BIKE -> Petals(22, 0.034f)
     ActivityType.ROPE -> Petals(14, 0.040f)
     ActivityType.FREE -> Petals(2, 0.0f)
     ActivityType.BREATH -> Petals(6, 0.105f)

@@ -1,5 +1,6 @@
 package bg.evolution.ritam.ui
 
+import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -17,11 +18,15 @@ import bg.evolution.ritam.core.VoicePreset
 import bg.evolution.ritam.core.tr
 import bg.evolution.ritam.data.WorkoutDetail
 import bg.evolution.ritam.data.WorkoutEntity
+import bg.evolution.ritam.sensors.BikeData
+import bg.evolution.ritam.sensors.BikeState
 import bg.evolution.ritam.sensors.FoundDevice
+import bg.evolution.ritam.sensors.PairedDevice
 import bg.evolution.ritam.ui.components.SheetBody
 import bg.evolution.ritam.ui.history.ExportActions
 import bg.evolution.ritam.ui.history.HistoryScreen
 import bg.evolution.ritam.ui.history.WorkoutDetailContent
+import bg.evolution.ritam.ui.home.BikePill
 import bg.evolution.ritam.ui.home.BioSafety
 import bg.evolution.ritam.ui.home.BioSheet
 import bg.evolution.ritam.ui.home.HomeScreen
@@ -31,6 +36,7 @@ import bg.evolution.ritam.ui.onboarding.LocalTour
 import bg.evolution.ritam.ui.onboarding.TourOverlay
 import bg.evolution.ritam.ui.onboarding.TourState
 import bg.evolution.ritam.ui.onboarding.WelcomeScreen
+import bg.evolution.ritam.ui.settings.BikeContent
 import bg.evolution.ritam.ui.settings.HeartRatePairingScreen
 import bg.evolution.ritam.ui.settings.SettingsScreen
 import bg.evolution.ritam.ui.theme.accentOf
@@ -120,6 +126,8 @@ class TextFitTest : TextFit() {
         }
         runBlocking { graph.settings.setAnnounce(ActivityType.RUN, AnnounceSettings.defaultFor(ActivityType.RUN).copy(targetPaceSec = 330)) }
         sheet("tells run", HomeSheet.TELLS, ActivityType.RUN)
+        sheet("tells bike", HomeSheet.TELLS, ActivityType.BIKE)
+        sheet("mode bike", HomeSheet.MODE, ActivityType.BIKE)
         sheet("tells rope", HomeSheet.TELLS, ActivityType.ROPE)
         sheet("mode free", HomeSheet.MODE, ActivityType.FREE)
         runBlocking {
@@ -182,6 +190,8 @@ class TextFitTest : TextFit() {
             "run" to detail(WorkoutEntity(id = 1, activity = ActivityType.RUN, startedAt = now, endedAt = now, activeMs = 15_161_000, distanceM = 42_195.0, steps = 44_420, avgHr = 148, maxHr = 171, kcal = 3_410, finished = true), kms(12), route = true),
             "run short" to detail(WorkoutEntity(id = 1, activity = ActivityType.RUN, startedAt = now, endedAt = now, activeMs = 1_515_000, distanceM = 5_030.0, steps = 4_420, finished = true), kms(5)),
             "intervals" to detail(WorkoutEntity(id = 1, activity = ActivityType.RUN, startedAt = now, endedAt = now, activeMs = 4_515_000, distanceM = 15_030.0, program = IntervalProgram.PRESETS.maxBy { it.name.length }.name, rounds = 12, roundsDone = 10, finished = true)),
+            "ride" to ride(),
+            "ride by gps" to ride().let { d -> d.copy(workout = d.workout.copy(activeMs = 1_515_000, distanceM = 9_030.0, avgPower = null, maxPower = null, avgCadence = null, batteryStart = null, batteryEnd = null, avgHr = null, maxHr = null), kilometres = d.kilometres.take(9), ride = d.ride.map { it.copy(power = null, cadence = null) }) },
             "rope" to detail(WorkoutEntity(id = 1, activity = ActivityType.ROPE, startedAt = now, endedAt = now, activeMs = 4_515_000, jumps = 12_345, kcal = 410, finished = true)),
             "free" to detail(WorkoutEntity(id = 1, activity = ActivityType.FREE, startedAt = now, endedAt = now, activeMs = 14_515_000, kcal = 410, finished = true), laps = laps(12)),
             "breath" to detail(WorkoutEntity(id = 1, activity = ActivityType.BREATH, startedAt = now, endedAt = now, activeMs = 1_480_000, program = BreathPattern.own(12, 12, 12, 12, cycles = 20).saved, rounds = 20, roundsDone = 20, finished = true)),
@@ -205,6 +215,7 @@ class TextFitTest : TextFit() {
             graph.settings.setPitchAdjust(0.8f)
             graph.settings.setSpeechRate(1.3f)
             graph.settings.setHrDevice("AA:BB", "Polar H10 8A2B4C21")
+            graph.settings.setBike("AA:CC", "smart system eBike")
             graph.settings.setProfile(150, 100)
             graph.settings.setBioGuide(BioGuide.TONES)
         }
@@ -223,6 +234,27 @@ class TextFitTest : TextFit() {
             devices.value = emptyList()
         }
         report("pairing")
+    }
+
+    @Test fun bike() {
+        val name = "smart system eBike"
+        val paired = listOf(PairedDevice("AA:BB", name, true), PairedDevice("AA:CC", "Garmin Forerunner 255 Music", false))
+        val full = BikeData(speedKmh = 28.4, cadence = 104, riderPower = 1_012, battery = 100, odometerM = 14_213_777)
+        for (l in BikeState.Link.entries) check("bike $l", whole = true, journal = false) {
+            BikeContent(BikeState(l, if (l == BikeState.Link.LIVE) full else BikeData(), name), "AA:BB", paired, onClose = {})
+        }
+        check("bike never found", whole = true, journal = false) { BikeContent(BikeState(BikeState.Link.NOT_PAIRED), null, emptyList(), onClose = {}) }
+        check("bike says little", whole = true, journal = false) { BikeContent(BikeState(BikeState.Link.LIVE, BikeData(), name), "AA:BB", paired, onClose = {}) }
+        val state = ReflectionHelpers.getField<MutableStateFlow<BikeState>>(graph.bike, "_state")
+        last(ActivityType.BIKE)
+        runBlocking { graph.settings.setHrDevice("AA:BB", "Polar H10 8A2B4C21") }
+        try {
+            check("home without a bike", screen = homeTabs())
+            for (l in BikeState.Link.entries) check("pill $l", journal = false) { Row { BikePill(BikeState(l, if (l == BikeState.Link.LIVE) full else BikeData(), name), known = true) {} } }
+        } finally {
+            state.value = BikeState()
+        }
+        report("bike")
     }
 
     // ---- first run and updates ----------------------------------------------------------------

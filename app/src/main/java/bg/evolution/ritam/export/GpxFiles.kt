@@ -13,7 +13,7 @@ import bg.evolution.ritam.core.tr
 
 /** Hands a workout's GPX to other apps (share sheet) or writes it where the user chose. */
 object GpxFiles {
-    private fun build(d: WorkoutDetail) = Gpx.build(d.workout, d.route, d.heartRate)
+    private fun build(d: WorkoutDetail) = Gpx.build(d.workout, d.route, d.heartRate, d.ride)
 
     /** A share-sheet intent with the GPX file attached. */
     suspend fun shareIntent(context: Context, d: WorkoutDetail): Intent = withContext(Dispatchers.IO) {

@@ -23,7 +23,15 @@ data class SpeechStats(
     val steps: Int = 0,
     val cadence: Int? = null,
     val jumps: Int = 0,
-)
+    /** The rider's average power on a bike that measures it, in watts. */
+    val avgPower: Int? = null,
+) {
+    /** The average speed as it is told: whole kilometres per hour, null when too slow or fast to be true. */
+    val avgSpeedKmh: Int? get() = avgPaceSecPerKm?.takeIf { it > 0 }?.let { (3600 / it).roundToInt() }?.takeIf { it in 1..60 }
+
+    /** The average power as it is told, to the nearest ten watts. */
+    val avgPowerTens: Int? get() = avgPower?.let { (it / 10.0).roundToInt() * 10 }?.takeIf { it in 10..400 }
+}
 
 /** Everything the voice coach says, in one language. */
 interface SpeechPhrases {
@@ -32,7 +40,7 @@ interface SpeechPhrases {
     fun distance(meters: Double): String
     fun distanceRounded(meters: Double): String = distance(((meters / 10).roundToInt() * 10).toDouble())
     fun pace(secPerKm: Double): String
-    fun distanceMark(markM: Int, stepM: Int, totalMs: Long, splitMs: Long, stats: SpeechStats, content: SpeechContent): String
+    fun distanceMark(markM: Int, stepM: Int, totalMs: Long, splitMs: Long, stats: SpeechStats, content: SpeechContent, type: ActivityType = ActivityType.RUN): String
     fun timeMark(stats: SpeechStats, type: ActivityType, content: SpeechContent): String
     fun jumpMark(jumps: Int, stats: SpeechStats, content: SpeechContent): String
     fun workStart(round: Int, rounds: Int, type: ActivityType): String
@@ -51,6 +59,10 @@ interface SpeechPhrases {
     fun breath(kind: PhaseKind, technique: BreathTechnique, firstCycle: Boolean): String
     /** At the end of a breathing exercise: how many cycles, in how long. */
     fun breathFinished(activeMs: Long, cycles: Int, complete: Boolean): String
+    /** The bike has just been connected, with its battery in percent when it has told it. */
+    fun bikeConnected(battery: Int?): String
+    fun battery(percent: Int): String
+    val BIKE_LOST: String
     val HALFWAY: String
     val START: String
     val PAUSE: String
@@ -125,16 +137,20 @@ object BgPhrases : SpeechPhrases {
      * the last segment took, e.g. "Един километър. Време от старта: пет минути и дванадесет
      * секунди. Последните петстотин метра: две минути и тридесет и пет секунди."
      */
-    override fun distanceMark(markM: Int, stepM: Int, totalMs: Long, splitMs: Long, stats: SpeechStats, content: SpeechContent): String =
+    override fun distanceMark(markM: Int, stepM: Int, totalMs: Long, splitMs: Long, stats: SpeechStats, content: SpeechContent, type: ActivityType): String =
         buildString {
             append(distance(markM.toDouble()).capitalizeFirst()).append('.')
             if (content.total) append(" Време от старта: ").append(duration(totalMs)).append('.')
             if (content.split && markM > stepM) append(' ').append(lastSegment(stepM)).append(": ").append(duration(splitMs)).append('.')
-            if (content.pace) stats.avgPaceSecPerKm?.takeIf { it in 60.0..3600.0 }?.let {
-                append(" Средно темпо: ").append(pace(it)).append('.')
-            }
+            if (content.pace) appendAverage(stats, type)
             appendExtras(stats, content)
         }
+
+    /** How fast on average: "Средно темпо: …", on a bike "Средна скорост: двадесет и два километра в час." */
+    private fun StringBuilder.appendAverage(stats: SpeechStats, type: ActivityType) {
+        if (type.bySpeed) stats.avgSpeedKmh?.let { append(" Средна скорост: ").append(BgNumbers.count(it, Noun.KILOMETER)).append(" в час.") }
+        else stats.avgPaceSecPerKm?.takeIf { it in 60.0..3600.0 }?.let { append(" Средно темпо: ").append(pace(it)).append('.') }
+    }
 
     /** The announcement every N seconds: "Изминаха пет минути. Разстояние: ..." */
     override fun timeMark(stats: SpeechStats, type: ActivityType, content: SpeechContent): String = buildString {
@@ -142,9 +158,7 @@ object BgPhrases : SpeechPhrases {
         if (type.usesGps && content.distance && stats.distanceM >= 10) {
             append(" Разстояние: ").append(distanceRounded(stats.distanceM)).append('.')
         }
-        if (type.usesGps && content.pace) stats.avgPaceSecPerKm?.takeIf { it in 60.0..3600.0 }?.let {
-            append(" Средно темпо: ").append(pace(it)).append('.')
-        }
+        if (type.usesGps && content.pace) appendAverage(stats, type)
         if (type.countsJumps && content.jumps && stats.jumps > 0) {
             append(' ').append(BgNumbers.count(stats.jumps, Noun.JUMP).capitalizeFirst()).append('.')
         }
@@ -201,7 +215,8 @@ object BgPhrases : SpeechPhrases {
         append(" Общо време: ").append(duration(stats.activeMs)).append('.')
         if (type.usesGps && stats.distanceM >= 10) {
             append(" Разстояние: ").append(distanceRounded(stats.distanceM)).append('.')
-            stats.avgPaceSecPerKm?.takeIf { it in 60.0..3600.0 }?.let { append(" Средно темпо: ").append(pace(it)).append('.') }
+            appendAverage(stats, type)
+            stats.avgPowerTens?.let { append(" Средна мощност: ").append(BgNumbers.count(it, Noun.WATT)).append('.') }
         }
         if (type.countsJumps && stats.jumps > 0) append(' ').append(BgNumbers.count(stats.jumps, Noun.JUMP).capitalizeFirst()).append('.')
     }
@@ -243,6 +258,11 @@ object BgPhrases : SpeechPhrases {
         if (cycles > 0) append(" Общо време: ").append(duration(activeMs)).append('.')
     }
 
+    override fun bikeConnected(battery: Int?): String = "Велосипедът е свързан." + battery?.let { " " + battery(it) }.orEmpty()
+
+    override fun battery(percent: Int): String = "Батерия: " + BgNumbers.count(percent, Noun.PERCENT) + "."
+
+    override val BIKE_LOST = "Връзката с велосипеда е прекъсната."
     override val START = "Старт!"
     override val PAUSE = "Пауза."
     override val AUTO_PAUSE = "Автоматична пауза."

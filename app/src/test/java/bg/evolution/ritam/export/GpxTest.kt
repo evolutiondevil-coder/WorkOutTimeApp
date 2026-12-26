@@ -1,6 +1,7 @@
 package bg.evolution.ritam.export
 
 import bg.evolution.ritam.core.ActivityType
+import bg.evolution.ritam.data.RideSample
 import bg.evolution.ritam.data.WorkoutEntity
 import bg.evolution.ritam.sensors.RoutePoint
 import org.junit.Assert.assertEquals
@@ -63,12 +64,30 @@ class GpxTest {
     }
 
     @Test fun heartRateLookup() {
-        val h = HeartRateLookup(listOf(0 to 120, 10 to 131, 40 to 150))
+        val h = SampleLookup(listOf(0 to 120, 10 to 131, 40 to 150))
         assertEquals(120, h.at(4_000))
         assertEquals(131, h.at(6_000))
         assertEquals(150, h.at(52_000))
         assertNull(h.at(80_000))
-        assertNull(HeartRateLookup(emptyList()).at(0))
+        assertNull(SampleLookup<Int>(emptyList()).at(0))
+    }
+
+    /** The way Strava reads it: the power on its own, the cadence beside the heart rate. */
+    @Test fun aRideHasPowerAndCadence() {
+        val ride = workout.copy(activity = ActivityType.BIKE)
+        val samples = listOf(RideSample(0, 21.4, 118, 74), RideSample(10, 25.0, null, null), RideSample(20, 3.1, 0, 0))
+        val root = parse(Gpx.build(ride, route, listOf(0 to 120), samples))
+        assertEquals("cycling", root.getElementsByTagNameNS("*", "type").item(0).textContent)
+        val pts = root.getElementsByTagNameNS("*", "trkpt")
+        fun of(i: Int, name: String) = (pts.item(i) as Element).getElementsByTagNameNS("*", name).item(0)?.textContent
+        assertEquals("118", of(0, "power"))
+        assertEquals("74", of(0, "cad"))
+        assertEquals("120", of(0, "hr"))
+        assertNull(of(1, "power"))
+        assertEquals("120", of(1, "hr"))
+        assertEquals("0", of(2, "power"))
+        assertEquals("0", of(2, "cad"))
+        assertEquals("ritam-ride-2026-12-05-2000.gpx", Gpx.fileName(ride, ZoneOffset.ofHours(2)))
     }
 
     @Test fun fileName() {

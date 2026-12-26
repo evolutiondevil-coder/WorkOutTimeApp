@@ -65,9 +65,8 @@ class BreathSettingsTest {
         settings.setVoice(ActivityType.RUN, VoicePreset.MARTIN)
         settings.setVoice(ActivityType.ROPE, VoicePreset.VIKTORIA)
         val s = await { it.voiceFor(ActivityType.ROPE) == VoicePreset.VIKTORIA }
-        assertThat(ActivityType.entries.map(s::voiceFor)).containsExactly(
-            VoicePreset.MARTIN, VoicePreset.KALOYAN, VoicePreset.VIKTORIA, VoicePreset.KALOYAN, VoicePreset.KALOYAN, VoicePreset.KALOYAN,
-        ).inOrder()
+        val own = mapOf(ActivityType.RUN to VoicePreset.MARTIN, ActivityType.ROPE to VoicePreset.VIKTORIA)
+        for (t in ActivityType.entries) assertThat(s.voiceFor(t)).isEqualTo(own[t] ?: VoicePreset.KALOYAN)
         settings.setVoice(VoicePreset.IVA)
         assertThat(await { it.voiceFor(ActivityType.ROPE) == VoicePreset.IVA }.voices.values.toSet()).containsExactly(VoicePreset.IVA)
     }

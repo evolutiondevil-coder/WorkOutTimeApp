@@ -151,6 +151,16 @@ class VoiceBankTest {
                 yield(p.finished(SpeechStats(1_865_000L, distanceM = 5230.0, avgPaceSecPerKm = 356.0, jumps = 320), type, done))
                 yield(p.timeMark(SpeechStats(605_000L, distanceM = 1830.0, avgPaceSecPerKm = 331.0, heartRate = 151, steps = 1500, cadence = 170, jumps = 900), type, SpeechContent(steps = true)))
             }
+            // On the bike.
+            for (step in ActivityType.BIKE.distanceSteps.filter { it > 0 }) for (m in step..200_000 step step) {
+                val ms = m * 150L + 7_000
+                yield(p.distanceMark(m, step, ms, step * 149L, SpeechStats(ms, avgPaceSecPerKm = ms / (m / 1000.0) / 1000, heartRate = 131), SpeechContent(), ActivityType.BIKE))
+            }
+            for (kmh in 1..60) for (watts in listOf(3, 4, 118, 400, 460, kmh * 6 + 5)) {
+                yield(p.finished(SpeechStats(5_465_000L, distanceM = 31_230.0, avgPaceSecPerKm = 3600.0 / kmh, avgPower = watts), ActivityType.BIKE, true))
+            }
+            for (percent in 0..100) yieldAll(listOf(p.bikeConnected(percent), p.battery(percent)))
+            yieldAll(listOf(p.bikeConnected(null), p.BIKE_LOST))
             for (n in 0..20) yield(p.countdown(n))
             yieldAll(listOf(p.START, p.PAUSE, p.AUTO_PAUSE, p.RESUME, p.GPS_LOST, p.HR_LOST, p.TEST, p.HALFWAY, p.breathFinished(4_000L, 0, false)))
             val b = BgPosePhrases

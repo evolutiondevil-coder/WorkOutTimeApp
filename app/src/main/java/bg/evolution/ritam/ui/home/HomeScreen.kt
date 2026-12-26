@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.ElectricBike
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.GpsNotFixed
 import androidx.compose.material.icons.rounded.GpsOff
@@ -79,6 +80,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
@@ -88,6 +90,7 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
@@ -98,6 +101,7 @@ import bg.evolution.ritam.core.I18n
 import bg.evolution.ritam.core.tr
 import bg.evolution.ritam.data.AppSettings
 import bg.evolution.ritam.data.Stats
+import bg.evolution.ritam.sensors.BikeState
 import bg.evolution.ritam.sensors.GpsState
 import bg.evolution.ritam.sensors.HeartRateState
 import bg.evolution.ritam.ui.NavPillSpace
@@ -112,6 +116,7 @@ import bg.evolution.ritam.ui.components.wakes
 import bg.evolution.ritam.ui.onboarding.TourSpot
 import bg.evolution.ritam.ui.onboarding.tourSpot
 import bg.evolution.ritam.ui.theme.Accent
+import bg.evolution.ritam.ui.theme.BikeAccent
 import bg.evolution.ritam.ui.theme.FreeAccent
 import bg.evolution.ritam.ui.theme.LocalRitam
 import bg.evolution.ritam.ui.theme.accentOf
@@ -119,6 +124,7 @@ import bg.evolution.ritam.ui.workout.cyclesText
 import bg.evolution.ritam.ui.workout.posesText
 import bg.evolution.ritam.update.UpdateState
 import bg.evolution.ritam.voice.VoiceState
+import bg.evolution.ritam.workout.RideMeter
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -136,6 +142,7 @@ fun HomeScreen(
     graph: AppGraph,
     onStart: (ActivityType) -> Unit,
     onUpdate: () -> Unit = { graph.updates.install() },
+    onBike: () -> Unit = {},
 ) {
     val s by graph.settings.flow.collectAsStateWithLifecycle()
     val journal by graph.repository.journal.collectAsStateWithLifecycle()
@@ -164,7 +171,7 @@ fun HomeScreen(
                 Header(journal?.stats, Modifier.padding(horizontal = 20.dp))
                 Notices(graph, s, accent, onUpdate, Modifier.padding(horizontal = 20.dp))
                 Hero(pager, journal?.best, light, FillPart)
-                Sensors(graph, type, s)
+                Sensors(graph, type, s, onBike)
                 Spacer(Modifier.height(12.dp))
                 ActivityDock(pager, Modifier.padding(horizontal = 20.dp).tourSpot(TourSpot.ACTIVITIES))
                 Spacer(Modifier.height(10.dp))
@@ -192,6 +199,13 @@ private fun WarmUp(graph: AppGraph, type: ActivityType, s: AppSettings) {
         val owner = Any()
         if (type.usesGps && graph.gps.hasPermission()) graph.gps.start(owner)
         onDispose { graph.gps.stop(owner) }
+    }
+    // The bike, too, is looked for ahead of time, but only while the app is on the screen.
+    val bike = type == ActivityType.BIKE && s.bikeAddress != null
+    LifecycleStartEffect(bike) {
+        val owner = Any()
+        if (bike) graph.bike.hold(owner)
+        onStopOrDispose { graph.bike.release(owner) }
     }
 }
 
@@ -329,7 +343,7 @@ private fun Notice(
 
 /** GPS and heart-rate state; on its own, because the signal changes every second. */
 @Composable
-private fun Sensors(graph: AppGraph, type: ActivityType, s: AppSettings) {
+private fun Sensors(graph: AppGraph, type: ActivityType, s: AppSettings, onBike: () -> Unit) {
     val context = LocalContext.current
     // The same height with and without them, so the shape above doesn't jump between activities.
     // Two of them go on two lines when they are too long for one.
@@ -342,6 +356,10 @@ private fun Sensors(graph: AppGraph, type: ActivityType, s: AppSettings) {
             GpsPill(gps.state, gps.accuracyM) {
                 if (gps.state == GpsState.DISABLED) runCatching { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
             }
+        }
+        if (type == ActivityType.BIKE) {
+            val bike by graph.bike.state.collectAsStateWithLifecycle()
+            BikePill(bike, known = s.bikeAddress != null, onBike)
         }
         if (s.hrAddress != null) {
             val hr by graph.heartRate.state.collectAsStateWithLifecycle()
@@ -411,7 +429,7 @@ private fun summary(s: AppSettings, type: ActivityType): String? {
     val p = s.programFor(type)
     if (p != null) return tr("${p.name} · общо ${Fmt.durationShort(p.totalSec * 1000L)}", "${p.name} · ${Fmt.durationShort(p.totalSec * 1000L)} in all")
     val pace = s.announceFor(type).targetPaceSec
-    return if (type.usesGps && pace > 0) tr("цел ${Fmt.clock(pace * 1000L)} мин/км", "target ${Fmt.clock(pace * 1000L)} min/km") else null
+    return if (type.byPace && pace > 0) tr("цел ${Fmt.clock(pace * 1000L)} мин/км", "target ${Fmt.clock(pace * 1000L)} min/km") else null
 }
 
 @Composable
@@ -491,6 +509,24 @@ private fun GpsPill(state: GpsState, accuracy: Float?, onClick: () -> Unit) {
     Pill(icon, text, color, onClick)
 }
 
+/** The bike's battery when it is connected; otherwise what it takes to get there. */
+@Composable
+internal fun BikePill(bike: BikeState, known: Boolean, onClick: () -> Unit) {
+    val muted = LocalRitam.current.muted
+    val battery = bike.data.battery
+    val (text, color) = when {
+        !known -> tr("Свържи Bosch велосипед", "Connect a Bosch bike") to BikeAccent.ink(LocalRitam.current.dark)
+        bike.live && battery != null -> tr("Батерия $battery%", "Battery $battery%") to if (battery > RideMeter.LOW.first()) Color(0xFF34D399) else Color(0xFFFBBF24)
+        bike.live -> tr("Свързан", "Connected") to Color(0xFF34D399)
+        bike.link == BikeState.Link.CONNECTING -> tr("Свързване…", "Connecting…") to Color(0xFFFBBF24)
+        bike.link == BikeState.Link.SEARCHING -> tr("Включи велосипеда", "Turn on the bike") to Color(0xFFFBBF24)
+        bike.link == BikeState.Link.IDLE -> tr("Велосипедът се търси…", "Looking for the bike…") to muted
+        bike.link == BikeState.Link.BLUETOOTH_OFF -> tr("Bluetooth е изключен", "Bluetooth is off") to Color(0xFFF87171)
+        else -> tr("Няма връзка с велосипеда", "No link with the bike") to Color(0xFFF87171)
+    }
+    Pill(Icons.Rounded.ElectricBike, text, color, onClick)
+}
+
 @Composable
 private fun HrPill(name: String, hr: HeartRateState) {
     val text = when (hr.connection) {
@@ -502,6 +538,8 @@ private fun HrPill(name: String, hr: HeartRateState) {
 
 @Composable
 private fun Pill(icon: ImageVector, text: String, color: Color, onClick: () -> Unit) {
+    // Bright letters on a dark screen; on a light one they have to be darker to be read.
+    val ink = if (LocalRitam.current.dark) color else lerp(color, Color.Black, 0.42f)
     Row(
         Modifier
             .clip(RoundedCornerShape(50))
@@ -510,8 +548,8 @@ private fun Pill(icon: ImageVector, text: String, color: Color, onClick: () -> U
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, tint = color, modifier = Modifier.size(16.dp))
+        Icon(icon, null, tint = ink, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(6.dp))
-        FitText(text, MaterialTheme.typography.labelMedium, color)
+        FitText(text, MaterialTheme.typography.labelMedium, ink)
     }
 }

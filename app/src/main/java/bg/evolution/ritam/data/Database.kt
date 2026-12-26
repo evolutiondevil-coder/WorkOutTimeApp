@@ -42,6 +42,16 @@ data class WorkoutEntity(
     /** Heart rate every 5 s, as "activeSec:bpm" pairs separated by commas. */
     val hrSeries: String? = null,
     val note: String? = null,
+    /** The highest speed of a ride, in km/h. */
+    val maxSpeed: Double? = null,
+    /** From a connected e-bike: the rider's own power in watts, the turns of the pedals per minute and the battery in percent. */
+    val avgPower: Int? = null,
+    val maxPower: Int? = null,
+    val avgCadence: Int? = null,
+    val batteryStart: Int? = null,
+    val batteryEnd: Int? = null,
+    /** The ride every 5 s, as "activeSec:km/h:watts:rpm" separated by commas (see [bg.evolution.ritam.data.RideSample]). */
+    val rideSeries: String? = null,
 )
 
 @Entity(
@@ -79,7 +89,8 @@ data class PointEntity(
 )
 
 private const val LIST_COLUMNS = "id, activity, startedAt, endedAt, activeMs, distanceM, steps, jumps, avgHr, maxHr, kcal, " +
-    "program, roundsDone, rounds, finished, NULL AS hrSeries, note"
+    "program, roundsDone, rounds, finished, NULL AS hrSeries, note, " +
+    "maxSpeed, avgPower, maxPower, avgCadence, batteryStart, batteryEnd, NULL AS rideSeries"
 
 @Dao
 interface WorkoutDao {
@@ -89,8 +100,8 @@ interface WorkoutDao {
     @Insert suspend fun insertPoints(p: List<PointEntity>)
 
     /**
-     * The finished workouts for lists and totals, without the heart-rate series: it is by far the
-     * biggest part of a row, and only the details of one workout show it.
+     * The finished workouts for lists and totals, without the heart-rate and ride series: they are by far
+     * the biggest part of a row, and only the details of one workout show them.
      */
     @Query("SELECT $LIST_COLUMNS FROM workouts WHERE finished = 1 ORDER BY startedAt DESC")
     fun observeFinished(): Flow<List<WorkoutEntity>>
@@ -138,9 +149,9 @@ interface WorkoutDao {
 
 @Database(
     entities = [WorkoutEntity::class, SplitEntity::class, PointEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun workouts(): WorkoutDao

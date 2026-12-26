@@ -43,7 +43,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
-import bg.evolution.ritam.core.DISTANCE_STEPS
 import bg.evolution.ritam.core.Fmt
 import bg.evolution.ritam.core.I18n
 import bg.evolution.ritam.core.IntervalProgram
@@ -127,8 +126,8 @@ private fun TellsSheet(s: AppSettings, type: ActivityType, accent: Accent, graph
     if (type.usesGps) {
         Spacer(Modifier.height(20.dp))
         Label(tr("Разстояние — на всеки", "Distance — every"))
-        ChoiceRow(DISTANCE_STEPS, a.distanceEveryM, Fmt::distanceStep, { scope.launch { graph.settings.setAnnounce(type, a.copy(distanceEveryM = it)) } }, accent)
-        if (s.intervalsOn[type] != true) {
+        ChoiceRow(type.distanceSteps, a.distanceEveryM, Fmt::distanceStep, { scope.launch { graph.settings.setAnnounce(type, a.copy(distanceEveryM = it)) } }, accent)
+        if (type.byPace && s.intervalsOn[type] != true) {
             Spacer(Modifier.height(20.dp))
             PaceTarget(a.targetPaceSec, s.paceToleranceSec, type) { v -> scope.launch { graph.settings.setAnnounce(type, a.copy(targetPaceSec = v)) } }
         }
@@ -203,7 +202,7 @@ internal fun ProgramCard(s: AppSettings, type: ActivityType, accent: Accent, gra
     val c = LocalRitam.current
     val scope = rememberCoroutineScope()
     val program = s.programFor(type) ?: s.custom
-    val options = IntervalProgram.PRESETS + s.custom
+    val options = IntervalProgram.presetsFor(type) + s.custom
     Column(Modifier.fillMaxWidth().animateContentSize()) {
         ChoiceRow(
             options = options,
@@ -305,6 +304,11 @@ private fun PaceTarget(target: Int, tolerance: Int, type: ActivityType, onChange
 }
 
 private fun samplePhrase(type: ActivityType, timeSec: Int, distM: Int): String = when {
+    type.bySpeed && distM > 0 -> bg.evolution.ritam.core.Phrases.distanceMark(
+        distM * 2, distM, distM * 2 * 160L, distM * 160L,
+        bg.evolution.ritam.core.SpeechStats(distM * 2 * 160L, avgPaceSecPerKm = 160.0),
+        bg.evolution.ritam.core.SpeechContent(split = false, heartRate = false), type,
+    )
     type.usesGps && distM > 0 -> bg.evolution.ritam.core.Phrases.distanceMark(
         distM * 2, distM, distM * 2 * 330L, distM * 330L,
         bg.evolution.ritam.core.SpeechStats(distM * 2 * 330L),

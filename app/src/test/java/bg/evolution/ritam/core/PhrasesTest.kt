@@ -115,6 +115,23 @@ class PhrasesTest {
         assertThat(Phrases.lap(120, 65_000, 0.0, false)).isEqualTo("Обиколка: сто и двадесет. Време: една минута и пет секунди.")
         assertThat(Phrases.countdown(1)).isEqualTo("Едно")
     }
+
+    /** On the bike speed is told, not pace, and at the end how hard it was. */
+    @Test fun aRide() {
+        val stats = SpeechStats(1_500_000, distanceM = 10_000.0, avgPaceSecPerKm = 150.0, avgPower = 124)
+        assertThat(BgPhrases.distanceMark(10_000, 5000, 1_500_000, 730_000, stats, SpeechContent(), ActivityType.BIKE)).isEqualTo(
+            "Десет километра. Време от старта: двадесет и пет минути. Последните пет километра: дванадесет минути и десет секунди. Средна скорост: двадесет и четири километра в час.",
+        )
+        assertThat(BgPhrases.finished(stats, ActivityType.BIKE, true)).endsWith("Разстояние: десет километра. Средна скорост: двадесет и четири километра в час. Средна мощност: сто и двадесет вата.")
+        // The same numbers on foot.
+        assertThat(BgPhrases.finished(stats.copy(avgPower = null), ActivityType.RUN, true)).endsWith("Средно темпо: две минути и тридесет секунди на километър.")
+        assertThat(BgPhrases.bikeConnected(81)).isEqualTo("Велосипедът е свързан. Батерия: осемдесет и един процента.")
+        assertThat(BgPhrases.bikeConnected(null)).isEqualTo("Велосипедът е свързан.")
+        assertThat(BgPhrases.battery(1)).isEqualTo("Батерия: един процент.")
+        // Too little to mention.
+        assertThat(stats.copy(avgPower = 4).avgPowerTens).isNull()
+        assertThat(stats.copy(avgPaceSecPerKm = 20_000.0).avgSpeedKmh).isNull()
+    }
 }
 
 class FmtTest {

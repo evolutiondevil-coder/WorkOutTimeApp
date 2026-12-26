@@ -305,6 +305,7 @@ private fun mainValue(w: WorkoutEntity): String = when {
 }
 
 private fun secondValue(w: WorkoutEntity): String = when {
+    w.activity.bySpeed && w.distanceM >= 50 -> Fmt.clock(w.activeMs) + " · " + Fmt.speedKmh((w.activeMs / 1000.0) / w.distanceM * 1000) + " " + Fmt.unitKmh
     w.activity.usesGps && w.distanceM >= 50 -> Fmt.clock(w.activeMs) + " · " + Fmt.pace((w.activeMs / 1000.0) / w.distanceM * 1000) + tr(" /км", " /km")
     w.jumps > 0 -> Fmt.clock(w.activeMs)
     w.rounds > 0 && w.activity == ActivityType.BREATH -> tr("${w.roundsDone} от ${w.rounds} цикъла", "${w.roundsDone} of ${w.rounds} cycles")

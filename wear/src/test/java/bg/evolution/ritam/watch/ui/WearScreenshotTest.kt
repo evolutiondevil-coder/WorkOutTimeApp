@@ -64,6 +64,11 @@ class WearScreenshotTest {
         )
     }
 
+    private val ride = Snapshot(activity = "BIKE", status = LinkStatus.RUNNING, activeMs = 2_467_000, distanceM = 14_182.0, speed10 = 254, battery = 81, heartRate = 131)
+
+    @Test fun ride() = shot("w11-ride") { LiveScreen(received(ride), ownHr = 131, ambient = false, ambientTick = 0) }
+    @Test fun rideDone() = shot("w12-ride-done") { DoneScreen(ride.copy(status = LinkStatus.FINISHED, paceAvg = 174)) }
+
     @Test fun rope() = shot("w4-rope-rest") {
         LiveScreen(
             received(

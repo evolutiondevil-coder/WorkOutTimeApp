@@ -40,7 +40,7 @@ enum class LinkPaceZone { NONE, SLOW, ON_TARGET, FAST }
  * moves the clock on by itself between messages.
  */
 data class Snapshot(
-    /** ActivityType name on the phone: RUN, WALK, ROPE, FREE, BREATH or BIO. */
+    /** ActivityType name on the phone: RUN, WALK, BIKE, ROPE, FREE, BREATH or BIO. */
     val activity: String = "FREE",
     val status: LinkStatus = LinkStatus.IDLE,
     val activeMs: Long = 0,
@@ -69,6 +69,9 @@ data class Snapshot(
     val problem: String = "",
     /** The name of the pose, for the phases that have one. */
     val label: String = "",
+    /** On the bike: the speed in tenths of km/h and the battery in percent; -1 when unknown. */
+    val speed10: Int = -1,
+    val battery: Int = -1,
 ) {
     val isLive: Boolean get() = status == LinkStatus.COUNTDOWN || status == LinkStatus.RUNNING || status == LinkStatus.PAUSED
 
@@ -101,6 +104,8 @@ data class Snapshot(
             o.writeUTF(speaking.take(400))
             o.writeUTF(problem.take(200))
             o.writeUTF(label.take(60))
+            o.writeShort(speed10)
+            o.writeByte(battery)
         }
         return bytes.toByteArray()
     }
@@ -136,6 +141,9 @@ data class Snapshot(
                     problem = i.readUTF(),
                     // Not there in messages from before 2.3.
                     label = if (i.available() > 0) i.readUTF() else "",
+                    // Not there in messages from before 2.5.
+                    speed10 = if (i.available() > 0) i.readShort().toInt() else -1,
+                    battery = if (i.available() > 0) i.readByte().toInt() else -1,
                 )
             }
         }.getOrNull()
@@ -182,7 +190,7 @@ sealed class Command {
             }
         }
 
-        val ACTIVITIES = setOf("RUN", "WALK", "ROPE", "FREE", "BREATH", "BIO")
+        val ACTIVITIES = setOf("RUN", "WALK", "BIKE", "ROPE", "FREE", "BREATH", "BIO")
     }
 }
 

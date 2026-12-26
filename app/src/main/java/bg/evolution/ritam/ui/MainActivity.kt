@@ -70,6 +70,7 @@ import bg.evolution.ritam.ui.history.HistoryScreen
 import bg.evolution.ritam.ui.history.WorkoutDetailScreen
 import bg.evolution.ritam.ui.home.BioSafetySheet
 import bg.evolution.ritam.ui.home.HomeScreen
+import bg.evolution.ritam.ui.settings.BikeScreen
 import bg.evolution.ritam.ui.settings.HeartRatePairingScreen
 import bg.evolution.ritam.ui.settings.SettingsScreen
 import bg.evolution.ritam.ui.theme.LocalRitam
@@ -152,6 +153,7 @@ private const val TIP_BIO = "bio"
 sealed interface Overlay {
     data class Detail(val id: Long) : Overlay
     data object Pairing : Overlay
+    data object Bike : Overlay
 }
 
 @Composable
@@ -191,7 +193,8 @@ fun RitamRoot(graph: AppGraph, startRequest: ActivityType? = null, onStartHandle
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
             if (type.usesGps) { add(Manifest.permission.ACCESS_FINE_LOCATION); add(Manifest.permission.ACCESS_COARSE_LOCATION) }
             if (type.countsSteps && Build.VERSION.SDK_INT >= 29) add(Manifest.permission.ACTIVITY_RECOGNITION)
-            if (graph.settings.current.hrAddress != null && Build.VERSION.SDK_INT >= 31) add(Manifest.permission.BLUETOOTH_CONNECT)
+            val bluetooth = graph.settings.current.hrAddress != null || (type == ActivityType.BIKE && graph.settings.current.bikeAddress != null)
+            if (bluetooth && Build.VERSION.SDK_INT >= 31) add(Manifest.permission.BLUETOOTH_CONNECT)
         }.filter { androidx.core.content.ContextCompat.checkSelfPermission(context, it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
         if (needed.isEmpty()) {
             if (type.usesGps && graph.gps.status.value.state == GpsState.DISABLED) {
@@ -309,6 +312,7 @@ fun RitamRoot(graph: AppGraph, startRequest: ActivityType? = null, onStartHandle
                 r.startsWith("overlay") -> when (val o = stack.lastOrNull() ?: lastOverlay) {
                     is Overlay.Detail -> WorkoutDetailScreen(graph, o.id, fresh = false, onClose = { stack.removeAt(stack.lastIndex) })
                     Overlay.Pairing -> HeartRatePairingScreen(graph, onClose = { stack.removeAt(stack.lastIndex) })
+                    Overlay.Bike -> BikeScreen(graph, onClose = { stack.removeAt(stack.lastIndex) })
                     null -> Unit
                 }
                 else -> Tabs(
@@ -318,11 +322,11 @@ fun RitamRoot(graph: AppGraph, startRequest: ActivityType? = null, onStartHandle
                         HomeScreen(graph, onStart = ::start, onUpdate = {
                             updateSheet = true
                             graph.updates.install()
-                        })
+                        }, onBike = { stack += Overlay.Bike })
                     },
                     history = { HistoryScreen(graph, onOpen = { stack += Overlay.Detail(it) }) },
                     settings = {
-                        SettingsScreen(graph, onPair = { stack += Overlay.Pairing }, onReplayIntro = {
+                        SettingsScreen(graph, onPair = { stack += Overlay.Pairing }, onBike = { stack += Overlay.Bike }, onReplayIntro = {
                             welcomeSeen = false
                             tab = Tab.HOME
                             scope.launch { graph.settings.setOnboardingDone(false) }

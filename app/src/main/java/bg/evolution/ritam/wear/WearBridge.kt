@@ -99,7 +99,8 @@ class WearBridge(private val graph: AppGraph) {
         val now = SystemClock.elapsedRealtime()
         val speaking = graph.voice.state.value.speaking
         val key = listOf(live.status, live.phaseIndex, live.laps.size, live.kilometres.size, live.programComplete, live.paceZone, live.savedId, speaking, live.totalMs, live.ready, live.timeEveryMs)
-        val due = live.isLive && now - lastSentAt >= 5_000
+        // A speed five seconds old is of no use to anybody.
+        val due = live.isLive && now - lastSentAt >= if (live.activity.bySpeed) 2_000 else 5_000
         if (key == lastKey && !due) return
         lastKey = key
         lastSentAt = now
@@ -137,6 +138,8 @@ class WearBridge(private val graph: AppGraph) {
             speaking = graph.voice.state.value.speaking.orEmpty(),
             problem = problem,
             label = phase?.pose?.title.orEmpty(),
+            speed10 = live.speedNow?.let { (it * 10).roundToInt() } ?: -1,
+            battery = live.battery ?: -1,
         )
     }
 

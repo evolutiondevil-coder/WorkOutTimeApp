@@ -18,6 +18,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
+import kotlin.math.roundToInt
 
 /** A saved workout with everything needed for its detail screen. */
 data class WorkoutDetail(
@@ -26,7 +27,29 @@ data class WorkoutDetail(
     val laps: List<Split>,
     val route: List<RoutePoint>,
     val heartRate: List<Pair<Int, Int>>,
+    val ride: List<RideSample> = emptyList(),
 )
+
+/** A moment of a ride: [sec] of the workout clock; what nothing measured is null. */
+data class RideSample(val sec: Int, val speedKmh: Double?, val power: Int? = null, val cadence: Int? = null) {
+    /** "305:21.4:118:74", with nothing between the colons for what is missing. */
+    fun write(to: StringBuilder) {
+        to.append(sec).append(':')
+        speedKmh?.let { to.append((it * 10).roundToInt() / 10.0) }
+        to.append(':')
+        power?.let(to::append)
+        to.append(':')
+        cadence?.let(to::append)
+    }
+
+    companion object {
+        fun parse(s: String?): List<RideSample> = s.orEmpty().split(',').mapNotNull { one ->
+            val p = one.split(':')
+            if (p.size != 4) null else p[0].toIntOrNull()?.let { RideSample(it, p[1].toDoubleOrNull(), p[2].toIntOrNull(), p[3].toIntOrNull()) }
+                ?.takeIf { it.speedKmh != null || it.power != null || it.cadence != null }
+        }
+    }
+}
 
 /** Totals for the week strip and records on the history screen. */
 data class Stats(
@@ -97,6 +120,7 @@ class WorkoutRepository(private val dao: WorkoutDao, scope: CoroutineScope) {
             laps = splits.filter { it.kind == SplitKind.LAP },
             route = dao.points(id).map { RoutePoint(it.activeMs, it.lat, it.lon, it.altitude, it.segment, it.wallMs) },
             heartRate = parseHr(w.hrSeries),
+            ride = RideSample.parse(w.rideSeries),
         )
     }
 

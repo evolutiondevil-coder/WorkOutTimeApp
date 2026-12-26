@@ -61,15 +61,30 @@ class MarkCounter(val stepM: Int) {
 /**
  * Turns raw GPS fixes into distance, pace and route. Inaccurate fixes are dropped, standing-still
  * jitter is not counted as distance, and impossible jumps (faster than a sprinter) are ignored.
+ *
+ * A bike that tells its odometer counts the way better than the GPS does. While it tells, the GPS
+ * only draws the route; when it falls silent, the GPS takes over from the last thing it told.
  */
 class DistanceTracker(
     announceStepM: Int,
     private val maxAccuracyM: Float = 30f,
-    private val maxSpeedMps: Double = 12.0,
+    private val maxSpeedMps: Double = MAX_RUN_MPS,
 ) {
     var distanceM: Double = 0.0
         private set
     val route = ArrayList<RoutePoint>()
+
+    /** The bike's last odometer reading since the last pause and when it came; null while the GPS counts alone. */
+    private var odometer: Long? = null
+    private var odometerAt = 0L
+    /** The odometer can be relied on right now. */
+    private var told = false
+    /** The bike says that it is standing: whatever the GPS sees meanwhile is noise. */
+    private var still = false
+    /** The way by GPS since that reading, and how much of it is in [distanceM] already. */
+    private var gpsWay = 0.0
+    private var gpsCounted = 0.0
+    private var countedAt = 0L
 
     private val announce = MarkCounter(announceStepM)
     private val kilometres = MarkCounter(1000)
@@ -80,12 +95,21 @@ class DistanceTracker(
     /** (active ms, total distance) of recent accepted fixes, for the current pace. */
     private val window = ArrayDeque<Pair<Long, Double>>()
 
-    /** Call after a pause: the way walked while paused is not counted. */
-    fun newSegment() {
+    /**
+     * Call after a pause: the way walked while paused is not counted. [stood]: it was the kind of
+     * pause in which nobody goes anywhere, so a bike's odometer counts on from where it was.
+     */
+    fun newSegment(stood: Boolean = false) {
         last = null
         if (segmentHasPoints) segment++
         segmentHasPoints = false
         window.clear()
+        if (stood) return
+        odometer = null
+        told = false
+        still = false
+        gpsWay = 0.0
+        gpsCounted = 0.0
     }
 
     data class Result(val accepted: Boolean, val marks: List<DistanceMark>, val kilometres: List<DistanceMark>)
@@ -102,20 +126,75 @@ class DistanceTracker(
         // Jitter while standing still: wait until the movement is clearly bigger than the noise.
         if (d < max(3.0, fix.accuracyM * 0.5)) return Result(false, emptyList(), emptyList())
         if (dtSec > 0 && d / dtSec > maxSpeedMps) return Result(false, emptyList(), emptyList())
+        val r = if (odometer == null) {
+            add(d, prev.activeMs, fix.activeMs)
+        } else {
+            if (!still) gpsWay += d
+            if (told) NOTHING else countGps(fix.activeMs)
+        }
+        accept(fix)
+        return r.copy(accepted = true)
+    }
+
+    /**
+     * The bike has ridden [metres] in all its life by [activeMs] of the workout. The first reading
+     * after the start or a pause is what the next ones are measured from.
+     */
+    fun onOdometer(activeMs: Long, metres: Long, standing: Boolean = false): Result {
+        still = standing
+        if (standing) gpsWay = gpsCounted
+        val before = odometer
+        if (told && metres == before) return NOTHING
+        val since = odometerAt
+        val way = if (before == null) 0.0 else (metres - before).toDouble()
+        val missing = way - gpsCounted
+        odometer = metres
+        odometerAt = activeMs
+        told = true
+        gpsWay = 0.0
+        gpsCounted = 0.0
+        // Another bike's odometer, or one that was reset: only good to measure from.
+        val possible = way >= 0 && way <= maxSpeedMps * (activeMs - since) / 1000.0 + SLACK_M
+        if (before == null) { countedAt = maxOf(countedAt, activeMs); return NOTHING }
+        // Never backwards, also when the GPS has counted a little too much meanwhile.
+        if (!possible || missing <= 0) return NOTHING
+        val r = add(missing, countedAt, activeMs)
+        remember(activeMs)
+        return r
+    }
+
+    /** The bike no longer tells: what the GPS saw since its last word counts, and from now on it counts alone. */
+    fun odometerLost(activeMs: Long): Result {
+        if (!told) return NOTHING
+        told = false
+        still = false
+        return countGps(activeMs)
+    }
+
+    private fun countGps(atMs: Long): Result {
+        val d = gpsWay - gpsCounted
+        gpsCounted = gpsWay
+        return add(d, countedAt, atMs)
+    }
+
+    private fun add(d: Double, fromMs: Long, toMs: Long): Result {
+        if (d <= 0) return NOTHING
         val from = distanceM
         distanceM += d
-        val marks = announce.advance(from, distanceM, prev.activeMs, fix.activeMs)
-        val kms = kilometres.advance(from, distanceM, prev.activeMs, fix.activeMs)
-        accept(fix)
-        return Result(true, marks, kms)
+        countedAt = toMs
+        return Result(false, announce.advance(from, distanceM, fromMs, toMs), kilometres.advance(from, distanceM, fromMs, toMs))
     }
 
     private fun accept(fix: GeoFix) {
         last = fix
         segmentHasPoints = true
         route += RoutePoint(fix.activeMs, fix.lat, fix.lon, fix.altitude, segment, fix.wallMs)
-        window.addLast(fix.activeMs to distanceM)
-        while (window.size > 2 && fix.activeMs - window.first().first > 30_000) window.removeFirst()
+        remember(fix.activeMs)
+    }
+
+    private fun remember(activeMs: Long) {
+        window.addLast(activeMs to distanceM)
+        while (window.size > 2 && activeMs - window.first().first > 30_000) window.removeFirst()
     }
 
     /** Pace over roughly the last 30 seconds, in seconds per kilometre; null when not moving. */
@@ -134,4 +213,12 @@ class DistanceTracker(
     /** Average pace of the whole workout in seconds per kilometre. */
     fun averagePace(activeMs: Long): Double? =
         if (distanceM < 50) null else (activeMs / 1000.0) / distanceM * 1000.0
+
+    companion object {
+        /** Faster than a sprinter on foot, and than an e-bike down a mountain. */
+        const val MAX_RUN_MPS = 12.0
+        const val MAX_RIDE_MPS = 28.0
+        private const val SLACK_M = 100.0
+        private val NOTHING = Result(false, emptyList(), emptyList())
+    }
 }

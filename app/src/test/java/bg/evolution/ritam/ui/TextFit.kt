@@ -44,6 +44,8 @@ import bg.evolution.ritam.core.Lang
 import bg.evolution.ritam.core.PoseStep
 import bg.evolution.ritam.core.Split
 import bg.evolution.ritam.core.SplitKind
+import bg.evolution.ritam.data.RideSample
+import bg.evolution.ritam.data.WorkoutDetail
 import bg.evolution.ritam.data.WorkoutEntity
 import bg.evolution.ritam.sensors.RoutePoint
 import bg.evolution.ritam.ui.theme.RitamTheme
@@ -117,10 +119,11 @@ abstract class TextFit {
      *
      * @param whole a page that scrolls: it gets all the height it wants, to check it to its end
      * @param covered something lies over the screen, so texts may be on top of each other
+     * @param journal the screen shows something of the journal, which is worth waiting for
      */
     protected fun check(
         name: String, whole: Boolean = false, covered: Boolean = false, advanceMs: Long = 1_500,
-        on: List<Phone> = phones, langs: List<Lang> = Lang.entries, then: () -> Unit = {}, screen: @Composable () -> Unit,
+        on: List<Phone> = phones, langs: List<Lang> = Lang.entries, journal: Boolean = true, then: () -> Unit = {}, screen: @Composable () -> Unit,
     ) {
         compose.mainClock.autoAdvance = false
         for (lang in langs) {
@@ -144,10 +147,11 @@ abstract class TextFit {
                 }
                 // The journal is read on another thread, on the real clock.
                 for (i in 1..30) {
-                    if (graph.repository.journal.value != null) break
+                    if (!journal || graph.repository.journal.value != null) break
                     Thread.sleep(10)
                     shadowOf(Looper.getMainLooper()).idle()
                 }
+                shadowOf(Looper.getMainLooper()).idle()
                 compose.mainClock.advanceTimeBy(advanceMs)
                 then()
                 look(name, "$lang $p", covered)
@@ -264,6 +268,7 @@ abstract class TextFit {
         r.insert(WorkoutEntity(activity = ActivityType.ROPE, startedAt = now - day, endedAt = now, activeMs = 4_500_000, jumps = 12_284, program = "Въже 1 мин / 30 с", roundsDone = 10, rounds = 10, kcal = 160, finished = true))
         r.insert(WorkoutEntity(activity = ActivityType.ROPE, startedAt = now - 12 * day, endedAt = now, activeMs = 4_500_000, jumps = 13_284, finished = true))
         r.insert(WorkoutEntity(activity = ActivityType.WALK, startedAt = now - 2 * day, endedAt = now, activeMs = 12_710_000, distanceM = 13_480.0, steps = 14_900, finished = true))
+        r.insert(ride().workout.copy(id = 0, startedAt = now - 2 * day - 5 * 3600_000))
         r.insert(WorkoutEntity(activity = ActivityType.FREE, startedAt = now - 3 * day, endedAt = now, activeMs = 5_260_000, rounds = 12, roundsDone = 10, program = IntervalProgram.PRESETS[2].name, finished = true))
         r.insert(WorkoutEntity(activity = ActivityType.FREE, startedAt = now - 13 * day, endedAt = now, activeMs = 7_260_000, finished = true))
         r.insert(WorkoutEntity(activity = ActivityType.BREATH, startedAt = now - 4 * day, endedAt = now, activeMs = 80_000, program = BreathPattern.relax().saved, rounds = 4, roundsDone = 4, finished = true))
@@ -272,6 +277,16 @@ abstract class TextFit {
 
     protected fun bio(series: BioSeries, rounds: Int = 1, guide: BioGuide = BioGuide.FULL) =
         BioSession(series, series.poses.map { PoseStep(it, it.defaultSec) }, rounds, guide)
+
+    /** A long ride with everything a bike tells. */
+    protected fun ride(): WorkoutDetail {
+        val now = System.currentTimeMillis()
+        val w = WorkoutEntity(
+            id = 1, activity = ActivityType.BIKE, startedAt = now, endedAt = now, activeMs = 15_161_000, distanceM = 112_195.0, avgHr = 148, maxHr = 171, kcal = 3_410, finished = true,
+            maxSpeed = 61.4, avgPower = 138, maxPower = 1_012, avgCadence = 78, batteryStart = 100, batteryEnd = 9,
+        )
+        return WorkoutDetail(w, kms(112).map { it.copy(durationMs = 130_000L + it.index * 500) }, emptyList(), route(), List(20) { it * 25 to 128 + it }, List(60) { RideSample(it * 5, 18.0 + it % 14, 90 + it * 3 % 120, 60 + it % 30) })
+    }
 
     protected val noActions = WorkoutActions({}, {}, {}, {}, {}, {})
 

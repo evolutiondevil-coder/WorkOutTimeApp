@@ -8,6 +8,8 @@ enum class ActivityType(
 ) {
     RUN(usesGps = true, countsSteps = true, countsJumps = false),
     WALK(usesGps = true, countsSteps = true, countsJumps = false),
+    /** Riding a bicycle, with the numbers of a Bosch e-bike when one is connected ([bg.evolution.ritam.sensors.BikeLink]). */
+    BIKE(usesGps = true, countsSteps = false, countsJumps = false),
     ROPE(usesGps = false, countsSteps = false, countsJumps = true),
     FREE(usesGps = false, countsSteps = false, countsJumps = false),
     /** Breathing exercises ([BreathPattern]): breathing in, holding and breathing out, timed. */
@@ -19,6 +21,7 @@ enum class ActivityType(
     val title: String get() = when (this) {
         RUN -> tr("Бягане", "Run")
         WALK -> tr("Ходене", "Walk")
+        BIKE -> tr("Велосипед", "Bike")
         ROPE -> tr("Въже", "Jump rope")
         FREE -> tr("Хронометър", "Stopwatch")
         BREATH -> tr("Дишане", "Breathing")
@@ -28,11 +31,21 @@ enum class ActivityType(
     val subtitle: String get() = when (this) {
         RUN -> tr("GPS, темпо, крачки", "GPS, pace, steps")
         WALK -> tr("GPS, крачки", "GPS, steps")
+        BIKE -> tr("Скорост, мощност, батерия", "Speed, power, battery")
         ROPE -> tr("Интервали, скокове", "Intervals, jumps")
         FREE -> tr("Всякакъв спорт", "Any workout")
         BREATH -> tr("4-7-8, кутия или свое", "4-7-8, box or your own")
         BIO -> tr("Лъкът и още, по Лоуен", "Lowen’s bow and more")
     }
+
+    /** Whether how fast it goes is told as minutes per kilometre. */
+    val byPace: Boolean get() = this == RUN || this == WALK
+
+    /** Whether how fast it goes is told as kilometres per hour. */
+    val bySpeed: Boolean get() = this == BIKE
+
+    /** The distances to be told at, 0 for never. */
+    val distanceSteps: List<Int> get() = if (bySpeed) RIDE_STEPS else DISTANCE_STEPS
 
     /** What the two interval phases are called for this activity. */
     val workLabel: String get() = if (usesGps) tr("Бързо", "Fast") else tr("Работа", "Work")
@@ -138,6 +151,9 @@ val TIME_STEPS = listOf(0, 30, 60, 90, 120, 180, 300, 600)
 /** Choices for "tell me every … metres" (0 = off). */
 val DISTANCE_STEPS = listOf(0, 250, 500, 1000, 2000)
 
+/** The same on a bike, where a kilometre is over in no time. */
+val RIDE_STEPS = listOf(0, 1000, 2000, 5000, 10_000)
+
 /** Choices for "tell me every … jumps" (0 = off). */
 val JUMP_STEPS = listOf(0, 50, 100, 200, 500)
 
@@ -146,13 +162,14 @@ data class AnnounceSettings(
     val timeEverySec: Int = 60,
     val distanceEveryM: Int = 0,
     val jumpsEvery: Int = 0,
-    /** Target pace in seconds per km for running and walking (0 = no target). */
+    /** Target pace in seconds per km for running and walking (0 = no target); a bike has none. */
     val targetPaceSec: Int = 0,
 ) {
     companion object {
         fun defaultFor(type: ActivityType) = when (type) {
             ActivityType.RUN -> AnnounceSettings(timeEverySec = 0, distanceEveryM = 1000)
             ActivityType.WALK -> AnnounceSettings(timeEverySec = 0, distanceEveryM = 1000)
+            ActivityType.BIKE -> AnnounceSettings(timeEverySec = 0, distanceEveryM = 5000)
             ActivityType.ROPE -> AnnounceSettings(timeEverySec = 60, jumpsEvery = 0)
             ActivityType.FREE -> AnnounceSettings(timeEverySec = 60)
             ActivityType.BREATH -> AnnounceSettings(timeEverySec = 0)
@@ -199,7 +216,18 @@ data class IntervalProgram(
             IntervalProgram("rope-1-30", trPlain("Въже 1 мин / 30 с", "Rope 1 min / 30 s"), workSec = 60, restSec = 30, rounds = 10),
             IntervalProgram("box", trPlain("Боксови рундове", "Boxing rounds"), workSec = 180, restSec = 60, rounds = 5),
             IntervalProgram("run-2-1", trPlain("Интервално бягане", "Interval run"), workSec = 120, restSec = 60, rounds = 6, warmupSec = 300, cooldownSec = 300),
+            IntervalProgram("bike-3-2", trPlain("Интервално каране", "Interval ride"), workSec = 180, restSec = 120, rounds = 6, warmupSec = 600, cooldownSec = 300),
         )
+
+        /** The programs that make sense for [type]: running intervals are for the legs, not for the bike, and the other way round. */
+        fun presetsFor(type: ActivityType): List<IntervalProgram> = PRESETS.filter { it.id != if (type == ActivityType.BIKE) "run-2-1" else "bike-3-2" }
+
+        /** The program an activity has until another one is chosen. */
+        fun defaultFor(type: ActivityType): String = when {
+            type == ActivityType.BIKE -> "bike-3-2"
+            type.usesGps -> "run-2-1"
+            else -> "rope-1-30"
+        }
 
         fun custom(workSec: Int, restSec: Int, rounds: Int, warmupSec: Int = 0, cooldownSec: Int = 0) =
             IntervalProgram(CUSTOM_ID, trPlain("Моя програма", "My program"), workSec, restSec, rounds, warmupSec, cooldownSec)
@@ -210,6 +238,7 @@ data class IntervalProgram(
             "rope-1-30" to ("Въже 1 мин / 30 с" to "Rope 1 min / 30 s"),
             "box" to ("Боксови рундове" to "Boxing rounds"),
             "run-2-1" to ("Интервално бягане" to "Interval run"),
+            "bike-3-2" to ("Интервално каране" to "Interval ride"),
             CUSTOM_ID to ("Моя програма" to "My program"),
         )
 

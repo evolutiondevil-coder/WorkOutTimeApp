@@ -135,8 +135,8 @@ enum class TourSpot {
 
     val text: String get() = when (this) {
         ACTIVITIES -> tr(
-            "Плъзни встрани или докосни икона: бягане и ходене с GPS, въже с броене на скоковете, хронометър за всичко останало, дишане и биоенергетика.",
-            "Swipe sideways or tap an icon: running and walking with GPS, the jump rope with a jump counter, a stopwatch for everything else, breathing and bioenergetics.",
+            "Плъзни встрани или докосни икона: бягане, ходене и велосипед с GPS, въже с броене на скоковете, хронометър за всичко останало, дишане и биоенергетика.",
+            "Swipe sideways or tap an icon: running, walking and cycling with GPS, the jump rope with a jump counter, a stopwatch for everything else, breathing and bioenergetics.",
         )
         MODE -> tr(
             "„Свободно“ е обикновен хронометър. „Интервали“ редува работа и почивка по програма: Табата, боксови рундове или твоя собствена.",

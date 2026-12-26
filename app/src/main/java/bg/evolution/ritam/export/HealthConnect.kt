@@ -147,6 +147,7 @@ class HealthConnect(private val context: Context, private val repository: Workou
         val exerciseType = when {
             w.activity == ActivityType.RUN -> ExerciseSessionRecord.EXERCISE_TYPE_RUNNING
             w.activity == ActivityType.WALK -> ExerciseSessionRecord.EXERCISE_TYPE_WALKING
+            w.activity == ActivityType.BIKE -> ExerciseSessionRecord.EXERCISE_TYPE_BIKING
             w.activity == ActivityType.BREATH -> ExerciseSessionRecord.EXERCISE_TYPE_GUIDED_BREATHING
             w.activity == ActivityType.BIO -> ExerciseSessionRecord.EXERCISE_TYPE_STRETCHING
             w.rounds > 0 -> ExerciseSessionRecord.EXERCISE_TYPE_HIGH_INTENSITY_INTERVAL_TRAINING

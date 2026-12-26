@@ -59,6 +59,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ElectricBike
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Flag
@@ -122,6 +123,7 @@ import bg.evolution.ritam.core.Fmt
 import bg.evolution.ritam.core.PaceZone
 import bg.evolution.ritam.core.Phase
 import bg.evolution.ritam.core.PhaseKind
+import bg.evolution.ritam.sensors.BikeState
 import bg.evolution.ritam.sensors.GpsState
 import bg.evolution.ritam.sensors.GpsStatus
 import bg.evolution.ritam.sensors.HeartRateState
@@ -148,6 +150,7 @@ import bg.evolution.ritam.ui.theme.NumberStyle
 import bg.evolution.ritam.ui.theme.RestAccent
 import bg.evolution.ritam.ui.theme.accentOf
 import bg.evolution.ritam.workout.LiveWorkout
+import bg.evolution.ritam.workout.RideMeter
 import bg.evolution.ritam.workout.WorkoutStatus
 import bg.evolution.ritam.core.tr
 import androidx.compose.runtime.rememberCoroutineScope
@@ -280,8 +283,8 @@ fun WorkoutContent(
             if (live.phases.isNotEmpty()) RoundDots(live, accent)
             Spacer(Modifier.height(10.dp))
         }
-        val rest = @Composable {
-            StatsPanel(live)
+        val rest: @Composable (tall: Boolean) -> Unit = { tall ->
+            StatsPanel(live, tall)
             Spacer(Modifier.height(14.dp))
             Controls(live, accent, actions)
             Spacer(Modifier.height(10.dp))
@@ -293,14 +296,14 @@ fun WorkoutContent(
                     Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, content = clock)
                     Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()), Arrangement.SpaceEvenly, Alignment.CenterHorizontally) {
                         top()
-                        rest()
+                        rest(false)
                     }
                 }
             } else {
                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                     top()
                     clock()
-                    rest()
+                    rest(this@BoxWithConstraints.maxHeight >= 700.dp)
                 }
             }
         }
@@ -327,7 +330,7 @@ internal fun rememberRewind(live: LiveWorkout): Rewind {
     return rewind
 }
 
-/** The clock in its ring; on runs and walks, one swipe away from the route so far. */
+/** The clock in its ring; outdoors, one swipe away from the route so far. */
 @Composable
 private fun Dial(live: LiveWorkout, ticker: State<Long>, accent: Accent, actions: WorkoutActions, modifier: Modifier) {
     if (!live.usesGps || live.status == WorkoutStatus.COUNTDOWN) {
@@ -429,6 +432,10 @@ private fun TopBar(live: LiveWorkout, gps: GpsStatus, accent: Accent, locked: Bo
             }
         }
         if (live.activity.usesGps) GpsDot(live, gps)
+        if (live.bikeLink != BikeState.Link.IDLE) {
+            Spacer(Modifier.width(8.dp))
+            BikeDot(live.bikeLink)
+        }
         if (live.hrConnection != HeartRateState.Connection.IDLE) {
             Spacer(Modifier.width(8.dp))
             HeartDot(live)
@@ -456,6 +463,17 @@ private fun GpsDot(live: LiveWorkout, gps: GpsStatus) {
     } else {
         Icon(icon, "GPS", tint = color, modifier = Modifier.size(22.dp))
     }
+}
+
+/** Green while the bike tells its numbers, amber while it is looked for, red when it can't be. */
+@Composable
+private fun BikeDot(link: BikeState.Link) {
+    val color = when (link) {
+        BikeState.Link.LIVE -> Color(0xFF34D399)
+        BikeState.Link.SEARCHING, BikeState.Link.CONNECTING -> Color(0xFFFBBF24)
+        else -> Color(0xFFF87171)
+    }
+    Icon(Icons.Rounded.ElectricBike, if (link == BikeState.Link.LIVE) tr("Велосипедът е свързан", "Bike connected") else tr("Няма връзка с велосипеда", "No link with the bike"), tint = color, modifier = Modifier.size(22.dp))
 }
 
 @Composable
@@ -732,6 +750,8 @@ private data class Tile(val label: String, val value: String, val unit: String? 
 
 private val HeartRed = Color(0xFFFF4D6D)
 
+private fun kmh(v: Double?) = v?.let { Fmt.decimal(it) } ?: "–"
+
 /** The numbers under the clock, the most important first. */
 private fun tiles(live: LiveWorkout): List<Tile> = buildList {
     val hr = live.heartRate?.takeIf { live.hrConnection == HeartRateState.Connection.CONNECTED }
@@ -749,6 +769,23 @@ private fun tiles(live: LiveWorkout): List<Tile> = buildList {
             hr?.let(::add)
             add(Tile(tr("Средно", "Average"), Fmt.pace(live.paceAvg), tr("/км", "/km")))
             if (live.cadence != null) add(Tile(tr("Каденс", "Cadence"), "${live.cadence}", tr("кр/мин", "spm"))) else add(Tile(tr("Крачки", "Steps"), Fmt.int(live.steps)))
+        }
+        ActivityType.BIKE -> {
+            val average = Tile(tr("Средна", "Average"), kmh(live.speedAvg), Fmt.unitKmh)
+            add(Tile(tr("Скорост", "Speed"), kmh(live.speedNow), Fmt.unitKmh))
+            add(Tile(tr("Разстояние", "Distance"), Fmt.km(live.distanceM), Fmt.unitKm))
+            if (live.bikeLink == BikeState.Link.LIVE) {
+                add(Tile(tr("Мощност", "Power"), "${live.power ?: "–"}", tr("вата", "W")))
+                add(Tile(tr("Каденс", "Cadence"), "${live.cadence ?: "–"}", tr("об/мин", "rpm")))
+                val low = (live.battery ?: 100) <= RideMeter.LOW.first()
+                add(Tile(tr("Батерия", "Battery"), "${live.battery ?: "–"}", "%", if (low) Color(0xFFFFB020) else Color.Unspecified))
+                add(average)
+            } else {
+                add(average)
+                add(Tile(tr("Най-висока", "Highest"), kmh(live.speedMax), Fmt.unitKmh))
+            }
+            hr?.let(::add)
+            kcal?.let(::add)
         }
         ActivityType.ROPE -> {
             if (live.jumpCounter) {
@@ -772,15 +809,17 @@ private fun tiles(live: LiveWorkout): List<Tile> = buildList {
 
 /**
  * One panel instead of a pile of cards: the two main numbers big enough to read while running,
- * the rest in a row under them.
+ * the rest in a row under them, or in two on a [tall] screen.
  */
 @Composable
-private fun StatsPanel(live: LiveWorkout) = LimitedLetters(1.15f) {
+private fun StatsPanel(live: LiveWorkout, tall: Boolean) = LimitedLetters(1.15f) {
     val c = LocalRitam.current
     val all = tiles(live)
     if (all.isEmpty()) return@LimitedLetters
     val main = all.take(2)
-    val rest = all.drop(2).take(3)
+    // Only a bike has that much to tell.
+    val rows = if (live.activity == ActivityType.BIKE && tall) 2 else 1
+    val rest = all.drop(2).chunked(3).take(rows)
     val line = c.text.copy(alpha = 0.08f)
     GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 6.dp, vertical = 12.dp), shape = RoundedCornerShape(28.dp)) {
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
@@ -791,7 +830,14 @@ private fun StatsPanel(live: LiveWorkout) = LimitedLetters(1.15f) {
         }
         if (rest.isNotEmpty()) {
             Box(Modifier.padding(horizontal = 12.dp, vertical = 9.dp).fillMaxWidth().height(1.dp).background(line))
-            Row(Modifier.fillMaxWidth()) { rest.forEach { t -> Metric(t, big = false, Modifier.weight(1f)) } }
+            rest.forEachIndexed { i, row ->
+                if (i > 0) Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth()) {
+                    row.forEach { t -> Metric(t, big = false, Modifier.weight(1f)) }
+                    // Under one another, also when the last row is shorter.
+                    if (i > 0) repeat(rest[0].size - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
         }
     }
 }

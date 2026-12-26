@@ -24,7 +24,7 @@ class TextFitPoseTest : TextFit() {
         val now = SystemClock.elapsedRealtime() + 1_500
         val w = live(now)
         val ticker = mutableLongStateOf(now)
-        check("pose $name", on = on) { WorkoutContent(w, null, GpsStatus(), noActions, ticker) }
+        check("pose $name", on = on, journal = false) { WorkoutContent(w, null, GpsStatus(), noActions, ticker) }
     }
 
     /** Each pose while getting into it, step by step, while holding it with each of the reminders, and the rest after it. */

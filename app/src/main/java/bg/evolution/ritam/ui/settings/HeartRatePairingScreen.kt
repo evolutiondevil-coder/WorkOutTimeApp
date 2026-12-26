@@ -41,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import bg.evolution.ritam.AppGraph
@@ -100,7 +101,7 @@ fun HeartRatePairingScreen(graph: AppGraph, onClose: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium, color = c.muted,
             )
             Spacer(Modifier.height(20.dp))
-            Radar(scanning)
+            Radar(scanning, Icons.Rounded.Favorite, Heart)
             Spacer(Modifier.height(16.dp))
             if (!hrm.supported) {
                 Text(tr("Този телефон няма Bluetooth LE.", "This phone has no Bluetooth LE."), color = c.muted)
@@ -158,19 +159,19 @@ private fun signal(rssi: Int) = when {
     else -> tr("слаб", "weak")
 }
 
-/** Expanding circles while scanning. */
+/** Expanding circles while something is looked for. */
 @Composable
-private fun Radar(active: Boolean) {
+internal fun Radar(active: Boolean, icon: ImageVector, color: Color) {
     val t = rememberInfiniteTransition(label = "radar").animateFloat(0f, 1f, infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "radarT")
     Box(Modifier.fillMaxWidth().height(140.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(140.dp)) {
             val r = size.minDimension / 2
             if (active) for (k in 0..2) {
                 val p = (t.value + k / 3f) % 1f
-                drawCircle(Heart.copy(alpha = 0.35f * (1 - p)), r * (0.3f + 0.7f * p))
+                drawCircle(color.copy(alpha = 0.35f * (1 - p)), r * (0.3f + 0.7f * p))
             }
-            drawCircle(Heart.copy(alpha = 0.2f), r * 0.32f)
+            drawCircle(color.copy(alpha = 0.2f), r * 0.32f)
         }
-        Icon(Icons.Rounded.Favorite, null, tint = Heart, modifier = Modifier.size(38.dp))
+        Icon(icon, null, tint = color, modifier = Modifier.size(38.dp))
     }
 }

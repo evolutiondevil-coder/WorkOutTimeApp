@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DirectionsBike
 import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Check
@@ -132,6 +133,7 @@ private val Bow: ImageVector by lazy {
 private val KINDS = listOf(
     Kind("RUN", "Бягане", "Run", Color(0xFFFF5E3A), Color(0xFFE8265E), Icons.AutoMirrored.Rounded.DirectionsRun),
     Kind("WALK", "Ходене", "Walk", Color(0xFFFFB020), Color(0xFFFF6A00), Icons.AutoMirrored.Rounded.DirectionsWalk),
+    Kind("BIKE", "Велосипед", "Bike", Color(0xFFF45BD0), Color(0xFFA21CAF), Icons.AutoMirrored.Rounded.DirectionsBike),
     Kind("ROPE", "Въже", "Jump rope", Color(0xFFA66BFF), Color(0xFF4F46E5), Icons.Rounded.Loop),
     Kind("FREE", "Хронометър", "Stopwatch", Color(0xFF22D3B6), Color(0xFF0EA5E9), Icons.Rounded.Timer),
     Kind("BREATH", "Дишане", "Breathing", Color(0xFF4ADE9A), Color(0xFF0E9F7A), Icons.Rounded.Air),
@@ -295,6 +297,8 @@ private fun km(m: Double) = String.format(Locale.ROOT, "%.2f", m / 1000).replace
 
 private fun pace(sec: Int) = if (sec <= 0) "–:––" else String.format(Locale.ROOT, "%d:%02d", sec / 60, sec % 60)
 
+private fun speed(tenths: Int) = if (tenths < 0) "–" else "${tenths / 10},${tenths % 10}"
+
 private fun paceColor(z: LinkPaceZone) = when (z) {
     LinkPaceZone.ON_TARGET -> Color(0xFF34D399)
     LinkPaceZone.SLOW -> Color(0xFFFFB020)
@@ -321,7 +325,8 @@ internal fun LiveScreen(r: Received, ownHr: Int?, ambient: Boolean, ambientTick:
     val rest = s.phase == LinkPhase.REST || s.phase == LinkPhase.COOLDOWN || s.phase == LinkPhase.READY || s.phase == LinkPhase.FEEL
     val breath = s.phase in BREATHS
     val color = if (rest) Rest else breathColor(s.phase, k.color)
-    val gps = s.activity == "RUN" || s.activity == "WALK"
+    val bike = s.activity == "BIKE"
+    val gps = s.activity == "RUN" || s.activity == "WALK" || bike
     val hr = ownHr ?: s.heartRate.takeIf { it > 0 }
     var confirmFinish by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
@@ -377,6 +382,7 @@ internal fun LiveScreen(r: Received, ownHr: Int?, ambient: Boolean, ambientTick:
             FitLine(big, TextStyle(fontFamily = Numbers, fontSize = if (big.length > 5) 40.sp else 50.sp, color = Color.White))
             val line = when {
                 s.ready -> null
+                bike -> tr("${km(s.distanceM)} км · ${speed(s.speed10)} км/ч", "${km(s.distanceM)} km · ${speed(s.speed10)} km/h")
                 gps -> tr("${km(s.distanceM)} км · ${pace(s.paceNow)}", "${km(s.distanceM)} km · ${pace(s.paceNow)}")
                 breath && s.rounds > 0 -> tr("Цикъл ${s.round.coerceAtLeast(1)}/${s.rounds}", "Cycle ${s.round.coerceAtLeast(1)}/${s.rounds}")
                 s.phase in POSES -> s.label.takeIf { it.isNotEmpty() && s.phase != LinkPhase.FEEL }
@@ -478,6 +484,7 @@ internal fun DoneScreen(s: Snapshot, onDone: () -> Unit = {}) = OnePage {
         Text(tr("Браво!", "Well done!"), fontFamily = Sofia, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
         Text(clock(s.activeMs), style = TextStyle(fontFamily = Numbers, fontSize = 36.sp, color = Color.White))
         val extra = when {
+            s.distanceM >= 10 && s.activity == "BIKE" -> speed(if (s.paceAvg > 0) 36_000 / s.paceAvg else -1).let { tr("${km(s.distanceM)} км · $it км/ч", "${km(s.distanceM)} km · $it km/h") }
             s.distanceM >= 10 -> tr("${km(s.distanceM)} км · ${pace(s.paceAvg)} /км", "${km(s.distanceM)} km · ${pace(s.paceAvg)} /km")
             s.jumps > 0 -> tr("${s.jumps} скока", "${s.jumps} jumps")
             else -> null

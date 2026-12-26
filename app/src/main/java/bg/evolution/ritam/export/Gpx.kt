@@ -2,6 +2,7 @@ package bg.evolution.ritam.export
 
 import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.programTitle
+import bg.evolution.ritam.data.RideSample
 import bg.evolution.ritam.data.WorkoutEntity
 import bg.evolution.ritam.sensors.RoutePoint
 import java.time.Instant
@@ -32,15 +33,15 @@ class WallClock(private val startedAt: Long, route: List<RoutePoint>) {
     }
 }
 
-/** Heart-rate samples (seconds of workout time to bpm), looked up by workout time. */
-class HeartRateLookup(samples: List<Pair<Int, Int>>) {
+/** Samples taken every few seconds (seconds of workout time to a value), looked up by workout time. */
+class SampleLookup<T>(samples: List<Pair<Int, T>>) {
     private val sorted = samples.sortedBy { it.first }
 
     /** The sample closest to [activeMs], if one is within [maxGapSec]. */
-    fun at(activeMs: Long, maxGapSec: Int = 15): Int? {
+    fun at(activeMs: Long, maxGapSec: Int = 15): T? {
         if (sorted.isEmpty()) return null
         val sec = activeMs / 1000.0
-        var best: Pair<Int, Int>? = null
+        var best: Pair<Int, T>? = null
         var bestGap = Double.MAX_VALUE
         // Binary search for the insertion point, then look at both neighbours.
         var lo = 0
@@ -58,7 +59,10 @@ class HeartRateLookup(samples: List<Pair<Int, Int>>) {
     }
 }
 
-/** Writes a workout's route as GPX 1.1, with heart rate in the Garmin extension Strava reads. */
+/**
+ * Writes a workout's route as GPX 1.1, with heart rate and cadence in the Garmin extension and the
+ * rider's power beside it, the way Strava reads them.
+ */
 object Gpx {
     const val MIME = "application/gpx+xml"
 
@@ -66,6 +70,7 @@ object Gpx {
         val kind = when (w.activity) {
             ActivityType.RUN -> "run"
             ActivityType.WALK -> "walk"
+            ActivityType.BIKE -> "ride"
             ActivityType.ROPE -> "rope"
             ActivityType.FREE -> "workout"
             ActivityType.BREATH -> "breathing"
@@ -75,13 +80,15 @@ object Gpx {
         return "ritam-$kind-$time.gpx"
     }
 
-    fun build(w: WorkoutEntity, route: List<RoutePoint>, heartRate: List<Pair<Int, Int>>): String {
+    fun build(w: WorkoutEntity, route: List<RoutePoint>, heartRate: List<Pair<Int, Int>>, ride: List<RideSample> = emptyList()): String {
         val clock = WallClock(w.startedAt, route)
-        val hr = HeartRateLookup(heartRate)
+        val hr = SampleLookup(heartRate)
+        val bike = SampleLookup(ride.map { it.sec to it })
         val name = escape(w.program?.let { programTitle(w.activity, it) } ?: w.activity.title)
         val type = when (w.activity) {
             ActivityType.RUN -> "running"
             ActivityType.WALK -> "walking"
+            ActivityType.BIKE -> "cycling"
             else -> "workout"
         }
         return buildString {
@@ -98,9 +105,18 @@ object Gpx {
                     append("      <trkpt lat=\"").append(coord(p.lat)).append("\" lon=\"").append(coord(p.lon)).append("\">")
                     p.altitude?.let { append("<ele>").append(String.format(Locale.ROOT, "%.1f", it)).append("</ele>") }
                     append("<time>").append(time(if (p.wallMs > 0) p.wallMs else clock.at(p.activeMs))).append("</time>")
-                    hr.at(p.activeMs)?.let {
-                        append("<extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>").append(it)
-                        append("</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions>")
+                    val bpm = hr.at(p.activeMs)
+                    val now = bike.at(p.activeMs)
+                    if (bpm != null || now?.power != null || now?.cadence != null) {
+                        append("<extensions>")
+                        now?.power?.let { append("<power>").append(it).append("</power>") }
+                        if (bpm != null || now?.cadence != null) {
+                            append("<gpxtpx:TrackPointExtension>")
+                            bpm?.let { append("<gpxtpx:hr>").append(it).append("</gpxtpx:hr>") }
+                            now?.cadence?.let { append("<gpxtpx:cad>").append(it).append("</gpxtpx:cad>") }
+                            append("</gpxtpx:TrackPointExtension>")
+                        }
+                        append("</extensions>")
                     }
                     append("</trkpt>\n")
                 }

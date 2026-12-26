@@ -15,6 +15,7 @@ import bg.evolution.ritam.core.PhaseKind
 import bg.evolution.ritam.core.Phrases
 import bg.evolution.ritam.core.SpeechContent
 import bg.evolution.ritam.core.SpeechStats
+import bg.evolution.ritam.sensors.BikeState
 import bg.evolution.ritam.sensors.GpsState
 import bg.evolution.ritam.sensors.GpsStatus
 import bg.evolution.ritam.sensors.HeartRateState
@@ -32,7 +33,7 @@ class TextFitWorkoutTest : TextFit() {
         val now = SystemClock.elapsedRealtime() + 1_500
         val w = live(now)
         val ticker = mutableLongStateOf(now)
-        check("workout $name", then = then, covered = covered, on = phones + sideways) { WorkoutContent(w, speaking(), gps, noActions, ticker) }
+        check("workout $name", then = then, covered = covered, on = phones + sideways, journal = false) { WorkoutContent(w, speaking(), gps, noActions, ticker) }
     }
 
     private fun running(now: Long, type: ActivityType, ms: Long) = LiveWorkout(
@@ -52,6 +53,15 @@ class TextFitWorkoutTest : TextFit() {
         )
     }
 
+    private fun riding(now: Long, ms: Long, link: BikeState.Link) = running(now, ActivityType.BIKE, ms).copy(
+        steps = 0, distanceM = 112_195.0, speedNow = 28.4, speedMax = 61.4, paceAvg = 130.0, bikeLink = link, battery = 9.takeIf { link != BikeState.Link.IDLE },
+        power = 1_012.takeIf { link == BikeState.Link.LIVE }, cadence = 104.takeIf { link == BikeState.Link.LIVE },
+    )
+
+    private val rideWords = {
+        Phrases.distanceMark(110_000, 10_000, 16_127_000L, 1_567_000L, SpeechStats(16_127_000L, distanceM = 110_000.0, avgPaceSecPerKm = 130.0, heartRate = 148), SpeechContent(), ActivityType.BIKE)
+    }
+
     @Test fun workoutPaused() {
         for (t in ActivityType.entries) if (t != ActivityType.BREATH && t != ActivityType.BIO) {
             workout("paused ${t.name}", { running(it, t, 4_022_300).paused() })
@@ -69,6 +79,10 @@ class TextFitWorkoutTest : TextFit() {
         workout("run", { running(it, ActivityType.RUN, 754_300) }, longWords)
         workout("run target", { running(it, ActivityType.RUN, 4_022_300).copy(targetPace = 300, paceZone = PaceZone.SLOW) }, gps = GpsStatus(GpsState.WEAK, 28f))
         workout("walk", { running(it, ActivityType.WALK, 36_022_300).copy(cadence = null, heartRate = null, hrConnection = HeartRateState.Connection.IDLE) })
+        for ((name, link) in listOf("ride" to BikeState.Link.LIVE, "ride lost" to BikeState.Link.SEARCHING, "ride by gps" to BikeState.Link.IDLE)) {
+            workout(name, { riding(it, 15_161_000, link) }, if (link == BikeState.Link.LIVE) rideWords else ({ null }))
+        }
+        workout("ride paused", { riding(it, 0, BikeState.Link.LIVE).paused() })
         workout("rope", { running(it, ActivityType.ROPE, 4_022_300) })
         workout("free", { running(it, ActivityType.FREE, 4_022_300) })
         workout("free short", { running(it, ActivityType.FREE, 12_300).copy(laps = emptyList(), kcal = null) })
@@ -81,13 +95,14 @@ class TextFitWorkoutTest : TextFit() {
             val series = bio(BioSeries.FULL).takeIf { t == ActivityType.BIO }
             LiveWorkout(activity = t, status = WorkoutStatus.COUNTDOWN, countdownEndsAt = now + 2_400, breath = b, bio = series, phases = (b?.phases() ?: series?.phases()).orEmpty())
         })
-        check("workout tip", covered = true) { WorkoutTip {} }
+        check("workout tip", covered = true, journal = false) { WorkoutTip {} }
         report("workoutRunning")
     }
 
     @Test fun workoutIntervals() {
         val p = IntervalProgram.PRESETS.first().copy(name = IntervalProgram.PRESETS.maxBy { it.name.length }.name, rounds = 40, workSec = 900, restSec = 900, warmupSec = 1800, cooldownSec = 1800)
         val phases = p.phases()
+        workout("intervals ride", { now -> riding(now, phases[1].startMs + 18_300, BikeState.Link.LIVE).copy(program = p, phases = phases, phaseIndex = 1) })
         for (t in listOf(ActivityType.RUN, ActivityType.ROPE, ActivityType.FREE)) for (kind in listOf(PhaseKind.WARMUP, PhaseKind.WORK, PhaseKind.REST, PhaseKind.COOLDOWN)) {
             val i = phases.indexOfLast { it.kind == kind }
             workout("intervals ${t.name} $kind", { now -> running(now, t, phases[i].startMs + 18_300).copy(program = p, phases = phases, phaseIndex = i) })

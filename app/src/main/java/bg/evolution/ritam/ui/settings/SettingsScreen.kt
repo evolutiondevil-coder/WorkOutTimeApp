@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.ElectricBike
 import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -92,6 +93,7 @@ import bg.evolution.ritam.ui.components.GlassCard
 import bg.evolution.ritam.ui.components.SectionTitle
 import bg.evolution.ritam.ui.components.Segmented
 import bg.evolution.ritam.ui.theme.FreeAccent
+import bg.evolution.ritam.ui.theme.BikeAccent
 import bg.evolution.ritam.ui.theme.LocalRitam
 import bg.evolution.ritam.ui.theme.NumberStyle
 import bg.evolution.ritam.ui.theme.RunAccent
@@ -102,7 +104,7 @@ import kotlinx.coroutines.launch
 import bg.evolution.ritam.core.tr
 
 @Composable
-fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Unit = {}) {
+fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onBike: () -> Unit = {}, onReplayIntro: () -> Unit = {}) {
     val s by graph.settings.flow.collectAsStateWithLifecycle()
     val voice by graph.voice.state.collectAsStateWithLifecycle()
     val hr by graph.heartRate.state.collectAsStateWithLifecycle()
@@ -202,7 +204,7 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Uni
                 fun save(n: bg.evolution.ritam.core.SpeechContent) = scope.launch { repo.setSpeech(n) }
                 SwitchRow(tr("Общо време", "Total time"), tr("„Време от старта:\u00A0…“", "“Time:\u00A0…”"), sp.total) { save(sp.copy(total = it)) }
                 SwitchRow(tr("Време на отсечката", "Split time"), tr("„Последните 500 метра:\u00A0…“", "“Last 500 metres in\u00A0…”"), sp.split) { save(sp.copy(split = it)) }
-                SwitchRow(tr("Средно темпо", "Avg pace"), tr("минути на километър", "minutes per kilometre"), sp.pace) { save(sp.copy(pace = it)) }
+                SwitchRow(tr("Средно темпо или скорост", "Avg pace or speed"), tr("минути на километър, а с велосипед километри в час", "minutes per kilometre, on the bike kilometres per hour"), sp.pace) { save(sp.copy(pace = it)) }
                 SwitchRow(tr("Разстояние", "Distance"), tr("при съобщенията за време", "with the time announcements"), sp.distance) { save(sp.copy(distance = it)) }
                 SwitchRow(tr("Пулс", "Heart rate"), tr("когато има свързан пулсомер или часовник", "when a heart rate sensor or watch is connected"), sp.heartRate) { save(sp.copy(heartRate = it)) }
                 SwitchRow(tr("Крачки и каденс", "Steps and cadence"), tr("при бягане и ходене", "when running and walking"), sp.steps) { save(sp.copy(steps = it)) }
@@ -218,7 +220,8 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Uni
                 Spacer(Modifier.height(10.dp))
                 SwitchRow(tr("Звукови сигнали", "Sound signals"), tr("Мелодия при старт, смяна на интервал и 3-2-1", "A tune at the start, at interval changes and 3-2-1"), s.chimes) { v -> scope.launch { repo.setChimes(v) } }
                 SwitchRow(tr("Вибрация", "Vibration"), tr("При смяна на интервал и обратно броене", "At interval changes and in the countdown"), s.vibrate) { v -> scope.launch { repo.setVibrate(v) } }
-                SwitchRow(tr("Автоматична пауза", "Auto pause"), tr("При бягане: спира часовника, когато спреш (светофар)", "When running: stops the clock while you stand still (traffic lights)"), s.autoPause) { v -> scope.launch { repo.setAutoPause(v) } }
+                SwitchRow(tr("Автоматична пауза", "Auto pause"), tr("При бягане и ходене: спира часовника, когато спреш (светофар)", "When running and walking: stops the clock while you stand still (traffic lights)"), s.autoPause) { v -> scope.launch { repo.setAutoPause(v) } }
+                SwitchRow(tr("Автоматична пауза с велосипед", "Auto pause on the bike"), tr("Спира часовника, докато велосипедът стои на място", "Stops the clock while the bike stands still"), s.autoPauseBike) { v -> scope.launch { repo.setAutoPauseBike(v) } }
                 SwitchRow(tr("Екранът да не изгасва", "Keep the screen on"), tr("По време на тренировка (харчи повече батерия)", "During a workout (uses more battery)"), s.keepScreenOn) { v -> scope.launch { repo.setKeepScreenOn(v) } }
                 Spacer(Modifier.height(10.dp))
                 Text(tr("Допуск на целевото темпо", "Pace target tolerance"), style = MaterialTheme.typography.bodyLarge, color = c.text)
@@ -302,6 +305,27 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onReplayIntro: () -> Uni
                     Spacer(Modifier.height(8.dp))
                     PillButton(tr("Разреши", "Allow"), accent) { askBackgroundLocation.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) }
                 }
+            }
+
+            Spacer(Modifier.height(18.dp))
+            SectionTitle(tr("Електрически велосипед", "E-bike"))
+            GlassCard(Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(BikeAccent.main.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.ElectricBike, null, tint = BikeAccent.ink(c.dark))
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(s.bikeName ?: tr("Няма свързан велосипед", "No bike connected"), style = MaterialTheme.typography.titleSmall, color = c.text)
+                        Text(
+                            if (s.bikeAddress == null) tr("Скорост, мощност, каденс и батерия на живо от Bosch smart system", "Live speed, power, cadence and battery from the Bosch smart system")
+                            else tr("Свързва се сам, щом избереш „Велосипед“", "Connects by itself once you choose “Bike”"),
+                            style = MaterialTheme.typography.bodySmall, color = c.muted,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                PillButton(if (s.bikeAddress == null) tr("Свържи", "Connect") else tr("Отвори", "Open"), accent, onBike)
             }
 
             Spacer(Modifier.height(18.dp))

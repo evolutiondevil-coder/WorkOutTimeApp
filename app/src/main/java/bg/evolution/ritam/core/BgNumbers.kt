@@ -16,6 +16,8 @@ enum class Noun(val gender: Gender, val one: String, val many: String) {
     CYCLE(Gender.MASCULINE, "цикъл", "цикъла"),
     LAP(Gender.FEMININE, "обиколка", "обиколки"),
     KCAL(Gender.FEMININE, "килокалория", "килокалории"),
+    WATT(Gender.MASCULINE, "ват", "вата"),
+    PERCENT(Gender.MASCULINE, "процент", "процента"),
 }
 
 /**

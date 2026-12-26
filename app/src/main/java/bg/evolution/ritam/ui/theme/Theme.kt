@@ -42,6 +42,8 @@ data class Accent(val main: Color, val deep: Color, val glow: Color) {
 
 val RunAccent = Accent(Color(0xFFFF5E3A), Color(0xFFE8265E), Color(0xFFFF8A5C))
 val WalkAccent = Accent(Color(0xFFFFB020), Color(0xFFFF6A00), Color(0xFFFFCF6B))
+/** The bike: a bright magenta, far from the red of the run and from the blue of the easy parts. */
+val BikeAccent = Accent(Color(0xFFF45BD0), Color(0xFFA21CAF), Color(0xFFFFA3E8))
 val RopeAccent = Accent(Color(0xFFA66BFF), Color(0xFF4F46E5), Color(0xFFC4A1FF))
 val FreeAccent = Accent(Color(0xFF22D3B6), Color(0xFF0EA5E9), Color(0xFF7CF0DC))
 val RestAccent = Accent(Color(0xFF38BDF8), Color(0xFF6366F1), Color(0xFF93DBFF))
@@ -53,6 +55,7 @@ val BioAccent = Accent(Color(0xFFB9DC45), Color(0xFF4F9A2A), Color(0xFFDFF59A))
 fun accentOf(type: ActivityType): Accent = when (type) {
     ActivityType.RUN -> RunAccent
     ActivityType.WALK -> WalkAccent
+    ActivityType.BIKE -> BikeAccent
     ActivityType.ROPE -> RopeAccent
     ActivityType.FREE -> FreeAccent
     ActivityType.BREATH -> BreathAccent

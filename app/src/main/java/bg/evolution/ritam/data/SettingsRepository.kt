@@ -54,6 +54,8 @@ data class AppSettings(
     val chimes: Boolean = true,
     val vibrate: Boolean = true,
     val autoPause: Boolean = false,
+    /** The same on the bike, where one stops at every traffic light. */
+    val autoPauseBike: Boolean = true,
     val keepScreenOn: Boolean = false,
     val jumpCounter: Boolean = true,
     val jumpSensitivity: Int = 1,
@@ -63,7 +65,7 @@ data class AppSettings(
     val lastActivity: ActivityType = ActivityType.RUN,
     val announce: Map<ActivityType, AnnounceSettings> = ActivityType.entries.associateWith { AnnounceSettings.defaultFor(it) },
     val intervalsOn: Map<ActivityType, Boolean> = ActivityType.entries.associateWith { it == ActivityType.ROPE },
-    val programId: Map<ActivityType, String> = ActivityType.entries.associateWith { if (it.usesGps) "run-2-1" else "rope-1-30" },
+    val programId: Map<ActivityType, String> = ActivityType.entries.associateWith { IntervalProgram.defaultFor(it) },
     val custom: IntervalProgram = IntervalProgram.custom(workSec = 45, restSec = 15, rounds = 10),
     // Breathing
     val breathTechnique: BreathTechnique = BreathTechnique.RELAX,
@@ -85,6 +87,9 @@ data class AppSettings(
     // Heart-rate sensor or watch over Bluetooth
     val hrAddress: String? = null,
     val hrName: String? = null,
+    // A Bosch bike paired by eBike Flow
+    val bikeAddress: String? = null,
+    val bikeName: String? = null,
     // Look
     val theme: ThemeMode = ThemeMode.DARK,
     val autoUpdate: Boolean = true,
@@ -102,6 +107,8 @@ data class AppSettings(
     val tipsSeen: Set<String> = emptySet(),
 ) {
     fun voiceFor(type: ActivityType): VoicePreset = voices[type] ?: VoicePreset.IVA
+
+    fun autoPauseFor(type: ActivityType) = if (type == ActivityType.BIKE) autoPauseBike else autoPause
 
     fun announceFor(type: ActivityType) = announce[type] ?: AnnounceSettings.defaultFor(type)
 
@@ -162,6 +169,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         val chimes = booleanPreferencesKey("chimes")
         val vibrate = booleanPreferencesKey("vibrate")
         val autoPause = booleanPreferencesKey("auto_pause")
+        val autoPauseBike = booleanPreferencesKey("auto_pause_bike")
         val keepScreenOn = booleanPreferencesKey("keep_screen_on")
         val jumpCounter = booleanPreferencesKey("jump_counter")
         val jumpSensitivity = intPreferencesKey("jump_sensitivity")
@@ -191,6 +199,8 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         val age = intPreferencesKey("age")
         val hrAddress = stringPreferencesKey("hr_address")
         val hrName = stringPreferencesKey("hr_name")
+        val bikeAddress = stringPreferencesKey("bike_address")
+        val bikeName = stringPreferencesKey("bike_name")
         val theme = stringPreferencesKey("theme")
         val autoUpdate = booleanPreferencesKey("auto_update")
         val updateLater = stringPreferencesKey("update_later")
@@ -246,6 +256,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
             chimes = p[K.chimes] ?: d.chimes,
             vibrate = p[K.vibrate] ?: d.vibrate,
             autoPause = p[K.autoPause] ?: d.autoPause,
+            autoPauseBike = p[K.autoPauseBike] ?: d.autoPauseBike,
             keepScreenOn = p[K.keepScreenOn] ?: d.keepScreenOn,
             jumpCounter = p[K.jumpCounter] ?: d.jumpCounter,
             jumpSensitivity = p[K.jumpSensitivity] ?: d.jumpSensitivity,
@@ -290,6 +301,8 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
             age = p[K.age] ?: d.age,
             hrAddress = p[K.hrAddress]?.takeIf { it.isNotBlank() },
             hrName = p[K.hrName]?.takeIf { it.isNotBlank() },
+            bikeAddress = p[K.bikeAddress]?.takeIf { it.isNotBlank() },
+            bikeName = p[K.bikeName]?.takeIf { it.isNotBlank() },
             theme = p[K.theme]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: d.theme,
             autoUpdate = p[K.autoUpdate] ?: d.autoUpdate,
             updateLater = p[K.updateLater]?.takeIf { it.isNotBlank() },
@@ -339,6 +352,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     suspend fun setChimes(v: Boolean) = edit { it[K.chimes] = v }
     suspend fun setVibrate(v: Boolean) = edit { it[K.vibrate] = v }
     suspend fun setAutoPause(v: Boolean) = edit { it[K.autoPause] = v }
+    suspend fun setAutoPauseBike(v: Boolean) = edit { it[K.autoPauseBike] = v }
     suspend fun setKeepScreenOn(v: Boolean) = edit { it[K.keepScreenOn] = v }
     suspend fun setJumpCounter(v: Boolean) = edit { it[K.jumpCounter] = v }
     suspend fun setJumpSensitivity(v: Int) = edit { it[K.jumpSensitivity] = v }
@@ -376,6 +390,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     suspend fun setBioOwn(poses: Set<Pose>) = edit { p -> if (poses.isNotEmpty()) p[K.bioOwn] = poses.map { it.key }.toSet() }
     suspend fun setProfile(weightKg: Int, age: Int) = edit { it[K.weight] = weightKg; it[K.age] = age }
     suspend fun setHrDevice(address: String?, name: String?) = edit { it[K.hrAddress] = address.orEmpty(); it[K.hrName] = name.orEmpty() }
+    suspend fun setBike(address: String?, name: String?) = edit { it[K.bikeAddress] = address.orEmpty(); it[K.bikeName] = name.orEmpty() }
     suspend fun setTheme(v: ThemeMode) = edit { it[K.theme] = v.name }
     suspend fun setAutoUpdate(v: Boolean) = edit { it[K.autoUpdate] = v }
     suspend fun setUpdateLater(version: String?, until: Long) = edit { it[K.updateLater] = version.orEmpty(); it[K.updateLaterUntil] = until }

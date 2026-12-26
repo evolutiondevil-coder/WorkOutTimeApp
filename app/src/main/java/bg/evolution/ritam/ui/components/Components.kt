@@ -35,6 +35,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DirectionsBike
 import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Air
@@ -288,6 +289,7 @@ fun ActivityBadge(type: ActivityType, accent: Accent, modifier: Modifier = Modif
 fun activityIcon(type: ActivityType): ImageVector = when (type) {
     ActivityType.RUN -> Icons.AutoMirrored.Rounded.DirectionsRun
     ActivityType.WALK -> Icons.AutoMirrored.Rounded.DirectionsWalk
+    ActivityType.BIKE -> Icons.AutoMirrored.Rounded.DirectionsBike
     ActivityType.ROPE -> JumpRopeIcon
     ActivityType.FREE -> Icons.Rounded.Timer
     ActivityType.BREATH -> Icons.Rounded.Air

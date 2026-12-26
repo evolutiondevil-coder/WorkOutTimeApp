@@ -268,7 +268,7 @@ private class Step(val icon: ImageVector, val color: Color, val title: String, v
 @Composable
 private fun HowPage(active: Boolean) {
     val steps = listOf(
-        Step(Icons.Rounded.Bolt, RunAccent.main, tr("Избираш тренировка", "Pick a workout"), tr("Бягане, ходене, въже, хронометър, дишане или биоенергетика.", "Run, walk, jump rope, stopwatch, breathing or bioenergetics.")),
+        Step(Icons.Rounded.Bolt, RunAccent.main, tr("Избираш тренировка", "Pick a workout"), tr("Бягане, ходене, велосипед, въже, хронометър, дишане или биоенергетика.", "Run, walk, bike, jump rope, stopwatch, breathing or bioenergetics.")),
         Step(Icons.Rounded.Timer, WalkAccent.main, tr("Натискаш „Старт“", "Tap “Start”"), tr("След 3, 2, 1 часовникът тръгва.", "After 3, 2, 1 the clock is running.")),
         Step(Icons.AutoMirrored.Rounded.VolumeUp, RopeAccent.main, tr("Слушаш", "Listen"), tr("Гласът казва времето, разстоянието, темпото и кога да смениш интервала.", "The voice tells you the time, distance, pace and when the interval changes.")),
         Step(Icons.Rounded.Lock, FreeAccent.main, tr("Заключваш телефона", "Lock the phone"), tr("Всичко продължава; паузата и обиколката са и в известието.", "Everything keeps going; pause and lap are in the notification too.")),
@@ -312,10 +312,10 @@ private fun StepRow(step: Step, index: Int, active: Boolean) {
 private fun PermissionsPage(active: Boolean) {
     val c = LocalRitam.current
     val items = listOf(
-        Step(Icons.Rounded.LocationOn, RunAccent.main, tr("Местоположение", "Location"), tr("За разстоянието и маршрута при бягане и ходене.", "For distance and the route when you run or walk.")),
+        Step(Icons.Rounded.LocationOn, RunAccent.main, tr("Местоположение", "Location"), tr("За разстоянието и маршрута навън.", "For distance and the route outdoors.")),
         Step(Icons.Rounded.Notifications, WalkAccent.main, tr("Известия", "Notifications"), tr("За часовника и бутоните при заключен екран.", "For the clock and buttons on the lock screen.")),
         Step(Icons.AutoMirrored.Rounded.DirectionsRun, RopeAccent.main, tr("Физическа активност", "Physical activity"), tr("За крачките и каденса.", "For steps and cadence.")),
-        Step(Icons.Rounded.Favorite, Color(0xFFFF4D6D), tr("Bluetooth (по избор)", "Bluetooth (optional)"), tr("За пулсомер или часовник.", "For a heart rate strap or a watch.")),
+        Step(Icons.Rounded.Favorite, Color(0xFFFF4D6D), tr("Bluetooth (по избор)", "Bluetooth (optional)"), tr("За пулсомер, часовник или Bosch велосипед.", "For a heart rate strap, a watch or a Bosch bike.")),
     )
     PageColumn {
         Spacer(Modifier.height(12.dp))

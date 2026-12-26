@@ -106,7 +106,7 @@ class WearTextFitTest {
 
     private fun everything() {
         val long = 15_161_000L
-        for (a in listOf("RUN", "ROPE", "BREATH", "BIO")) live("reset $a", Snapshot(activity = a, status = LinkStatus.PAUSED, activeMs = 0, rounds = 4, heartRate = 188))
+        for (a in listOf("RUN", "BIKE", "ROPE", "BREATH", "BIO")) live("reset $a", Snapshot(activity = a, status = LinkStatus.PAUSED, activeMs = 0, rounds = 4, heartRate = 188))
         for (st in listOf(LinkStatus.RUNNING, LinkStatus.PAUSED)) {
             live("run $st", Snapshot(activity = "RUN", status = st, activeMs = long, distanceM = 42_195.0, paceNow = 1434, targetPace = 300, paceZone = LinkPaceZone.SLOW, heartRate = 188))
             live("rope $st", Snapshot(activity = "ROPE", status = st, activeMs = long, jumps = 12_345))
@@ -125,10 +125,11 @@ class WearTextFitTest {
         live("feel", Snapshot(activity = "BIO", status = LinkStatus.RUNNING, activeMs = 1_480_000, phase = LinkPhase.FEEL, phaseLeftMs = 11_800, phaseDurationMs = 32_000, rounds = 80, label = "Крака нагоре"))
         live("countdown", Snapshot(activity = "FREE", status = LinkStatus.COUNTDOWN, countdownLeftMs = 9_400))
         live("ambient", Snapshot(activity = "RUN", status = LinkStatus.RUNNING, activeMs = long, distanceM = 42_195.0, paceNow = 1434), ambient = true)
-        for (a in listOf("RUN", "ROPE", "FREE")) check("done $a") {
-            DoneScreen(Snapshot(activity = a, status = LinkStatus.FINISHED, activeMs = long, distanceM = if (a == "RUN") 42_195.0 else 0.0, paceAvg = 1434, jumps = if (a == "ROPE") 12_345 else 0))
+        for (st in listOf(LinkStatus.RUNNING, LinkStatus.PAUSED)) live("ride $st", Snapshot(activity = "BIKE", status = st, activeMs = long, distanceM = 112_195.0, speed10 = 614, battery = 100, heartRate = 188))
+        for (a in listOf("RUN", "BIKE", "ROPE", "FREE")) check("done $a") {
+            DoneScreen(Snapshot(activity = a, status = LinkStatus.FINISHED, activeMs = long, distanceM = if (a == "RUN" || a == "BIKE") 112_195.0 else 0.0, paceAvg = 1434, jumps = if (a == "ROPE") 12_345 else 0))
         }
-        for (a in listOf("RUN", "FREE", "BREATH", "BIO")) check("waiting $a") { Waiting(kind(a)) }
+        for (a in listOf("RUN", "BIKE", "FREE", "BREATH", "BIO")) check("waiting $a") { Waiting(kind(a)) }
         check("no phone") { NoPhone {} }
         assertEquals("", found.joinToString("\n"))
     }

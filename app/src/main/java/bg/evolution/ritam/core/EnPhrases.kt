@@ -53,25 +53,26 @@ object EnPhrases : SpeechPhrases {
     private fun lastSegment(stepM: Int): String =
         if (stepM == 1000) "Last kilometre" else "Last " + distance(stepM.toDouble())
 
-    override fun distanceMark(markM: Int, stepM: Int, totalMs: Long, splitMs: Long, stats: SpeechStats, content: SpeechContent): String =
+    override fun distanceMark(markM: Int, stepM: Int, totalMs: Long, splitMs: Long, stats: SpeechStats, content: SpeechContent, type: ActivityType): String =
         buildString {
             append(distance(markM.toDouble()).capitalizeFirst()).append('.')
             if (content.total) append(" Time: ").append(duration(totalMs)).append('.')
             if (content.split && markM > stepM) append(' ').append(lastSegment(stepM)).append(" in ").append(duration(splitMs)).append('.')
-            if (content.pace) stats.avgPaceSecPerKm?.takeIf { it in 60.0..3600.0 }?.let {
-                append(" Average pace: ").append(paceShort(it)).append('.')
-            }
+            if (content.pace) appendAverage(stats, type)
             appendExtras(stats, content)
         }
+
+    private fun StringBuilder.appendAverage(stats: SpeechStats, type: ActivityType) {
+        if (type.bySpeed) stats.avgSpeedKmh?.let { append(" Average speed: ").append(count(it, "kilometre")).append(" per hour.") }
+        else stats.avgPaceSecPerKm?.takeIf { it in 60.0..3600.0 }?.let { append(" Average pace: ").append(paceShort(it)).append('.') }
+    }
 
     override fun timeMark(stats: SpeechStats, type: ActivityType, content: SpeechContent): String = buildString {
         append(elapsed(stats.activeMs))
         if (type.usesGps && content.distance && stats.distanceM >= 10) {
             append(" Distance: ").append(distanceRounded(stats.distanceM)).append('.')
         }
-        if (type.usesGps && content.pace) stats.avgPaceSecPerKm?.takeIf { it in 60.0..3600.0 }?.let {
-            append(" Average pace: ").append(paceShort(it)).append('.')
-        }
+        if (type.usesGps && content.pace) appendAverage(stats, type)
         if (type.countsJumps && content.jumps && stats.jumps > 0) append(' ').append(count(stats.jumps, "jump")).append('.')
         appendExtras(stats, content)
     }
@@ -120,7 +121,8 @@ object EnPhrases : SpeechPhrases {
         append(" Total time: ").append(duration(stats.activeMs)).append('.')
         if (type.usesGps && stats.distanceM >= 10) {
             append(" Distance: ").append(distanceRounded(stats.distanceM)).append('.')
-            stats.avgPaceSecPerKm?.takeIf { it in 60.0..3600.0 }?.let { append(" Average pace: ").append(paceShort(it)).append('.') }
+            appendAverage(stats, type)
+            stats.avgPowerTens?.let { append(" Average power: ").append(count(it, "watt")).append('.') }
         }
         if (type.countsJumps && stats.jumps > 0) append(' ').append(count(stats.jumps, "jump")).append('.')
     }
@@ -161,6 +163,11 @@ object EnPhrases : SpeechPhrases {
 
     override fun countdown(n: Int): String = listOf("Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten").getOrElse(n) { "$n" }
 
+    override fun bikeConnected(battery: Int?): String = "Bike connected." + battery?.let { " " + battery(it) }.orEmpty()
+
+    override fun battery(percent: Int): String = "Battery: $percent percent."
+
+    override val BIKE_LOST = "Bike disconnected."
     override val START = "Go!"
     override val PAUSE = "Paused."
     override val AUTO_PAUSE = "Auto pause."

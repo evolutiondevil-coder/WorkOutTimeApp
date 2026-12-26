@@ -47,4 +47,12 @@ class EnPhrasesTest {
         assertThat(p.countdown(3)).isEqualTo("Three")
         assertThat(p.countdown(15)).isEqualTo("15")
     }
+
+    @Test fun aRide() {
+        val stats = SpeechStats(1_500_000, distanceM = 10_000.0, avgPaceSecPerKm = 150.0, avgPower = 124)
+        assertThat(p.distanceMark(10_000, 5000, 1_500_000, 730_000, stats, SpeechContent(), ActivityType.BIKE))
+            .isEqualTo("10 kilometres. Time: 25 minutes. Last 5 kilometres in 12 minutes and 10 seconds. Average speed: 24 kilometres per hour.")
+        assertThat(p.finished(stats, ActivityType.BIKE, true)).endsWith("Average speed: 24 kilometres per hour. Average power: 120 watts.")
+        assertThat(p.bikeConnected(81)).isEqualTo("Bike connected. Battery: 81 percent.")
+    }
 }

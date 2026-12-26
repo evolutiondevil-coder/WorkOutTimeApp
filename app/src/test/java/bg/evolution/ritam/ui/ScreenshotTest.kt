@@ -6,6 +6,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.PixelCopy
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.LocalDensity
@@ -21,6 +22,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.Modifier
+import bg.evolution.ritam.data.RideSample
+import bg.evolution.ritam.sensors.BikeData
+import bg.evolution.ritam.sensors.BikeState
+import bg.evolution.ritam.sensors.PairedDevice
+import bg.evolution.ritam.ui.settings.BikeContent
 import bg.evolution.ritam.ui.workout.TellsList
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -91,6 +97,7 @@ import bg.evolution.ritam.ui.workout.WorkoutContent
 import bg.evolution.ritam.workout.LiveWorkout
 import bg.evolution.ritam.workout.WorkoutStatus
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
@@ -322,6 +329,79 @@ class ScreenshotTest {
     @Test fun breathReset() = workoutShot("93-reset-breath", BreathPattern.relax().let { reset(ActivityType.BREATH).copy(breath = it, phases = it.phases()) })
     @Test fun bioReset() = workoutShot("94-reset-bio", BioSession(BioSeries.SHORT, BioSeries.SHORT.poses.map { PoseStep(it, it.defaultSec) }).let { reset(ActivityType.BIO).copy(bio = it, phases = it.phases()) })
     @Test @Config(qualifiers = NARROW) fun stopwatchResetNarrowLarge() = workoutShot("95-reset-narrow-large", reset(ActivityType.FREE).copy(kcal = 0), letters = 1.3f)
+
+    // ---- the bike ------------------------------------------------------------------------------
+
+    private val ebike = "smart system eBike"
+    private val riding = BikeData(speedKmh = 25.4, cadence = 78, riderPower = 164, battery = 81, odometerM = 4_213_777, standing = false)
+
+    private fun rideDetail(): WorkoutDetail {
+        val now = System.currentTimeMillis()
+        val w = WorkoutEntity(
+            id = 1, activity = ActivityType.BIKE, startedAt = now - 5_465_000, endedAt = now, activeMs = 5_465_000, distanceM = 31_230.0, kcal = 742, finished = true,
+            maxSpeed = 41.6, avgPower = 124, maxPower = 402, avgCadence = 74, batteryStart = 92, batteryEnd = 58, avgHr = 131, maxHr = 158,
+        )
+        val kms = List(31) { i -> Split(SplitKind.KILOMETER, i + 1, 0, 175_000L + (22_000 * sin(i / 2.5)).toLong(), (i + 1) * 1000.0, 1000.0) }
+        val ride = List(400) { i ->
+            val hill = sin(i / 31.0)
+            val stop = i % 97 in 90..94
+            RideSample(i * 13, if (stop) 0.0 else 22 - 9 * hill + 3 * sin(i / 3.0), if (stop) 0 else (130 + 110 * hill + 40 * sin(i / 2.0)).toInt().coerceAtLeast(0), if (stop) 0 else 74)
+        }
+        return WorkoutDetail(w, kms, emptyList(), route(), hr(), ride)
+    }
+
+    private fun rideLive(now: Long, link: BikeState.Link = BikeState.Link.LIVE) = LiveWorkout(
+        workoutId = 1, activity = ActivityType.BIKE, status = WorkoutStatus.RUNNING, accumulatedMs = 0, runningSince = now - 2_467_400, distanceEveryM = 5000,
+        usesGps = true, distanceM = 14_182.0, paceAvg = 174.0, speedNow = 25.4, speedMax = 41.6, bikeLink = link, battery = 81.takeIf { link == BikeState.Link.LIVE },
+        power = 164.takeIf { link == BikeState.Link.LIVE }, cadence = 78.takeIf { link == BikeState.Link.LIVE }, heartRate = 131.takeIf { link == BikeState.Link.LIVE },
+        hrConnection = if (link == BikeState.Link.LIVE) HeartRateState.Connection.CONNECTED else HeartRateState.Connection.IDLE, kcal = 312,
+    )
+
+    private fun rideShot(name: String, link: BikeState.Link = BikeState.Link.LIVE, theme: ThemeMode = ThemeMode.DARK, said: String? = null, change: LiveWorkout.() -> LiveWorkout = { this }) {
+        val now = SystemClock.elapsedRealtime() + 1_500
+        val ticker = mutableLongStateOf(now)
+        shot(name, theme) { WorkoutContent(rideLive(now, link).change(), said, GpsStatus(GpsState.GOOD, 4f), noActions, ticker) }
+    }
+
+    private fun homeBike(name: String, theme: ThemeMode = ThemeMode.DARK, bike: BikeState? = null) {
+        runBlocking {
+            graph.settings.setLastActivity(ActivityType.BIKE)
+            if (bike != null) graph.settings.setBike("AA:BB", ebike)
+        }
+        withContext { graph.repository.insert(rideDetail().workout.copy(id = 0)) }
+        val state = ReflectionHelpers.getField<MutableStateFlow<BikeState>>(graph.bike, "_state")
+        shot(name, theme) {
+            // The screen looks for the bike itself, and there is none here.
+            LaunchedEffect(Unit) { if (bike != null) repeat(20) { state.value = bike; delay(50) } }
+            HomeScreen(graph, {})
+        }
+        state.value = BikeState()
+    }
+
+    @Test fun homeBikeNew() = homeBike("100-home-bike")
+    @Test fun homeBikeLive() = homeBike("101-home-bike-live", bike = BikeState(BikeState.Link.LIVE, riding, ebike))
+    @Test @Config(qualifiers = NARROW) fun homeBikeNarrowLight() = homeBike("102-home-bike-narrow-light", ThemeMode.LIGHT, BikeState(BikeState.Link.SEARCHING, name = ebike))
+    @Test fun ride() = rideShot("103-ride", said = "Десет километра. Време от старта: двадесет и девет минути. Средна скорост: двадесет и един километра в час.")
+    @Test @Config(qualifiers = NARROW) fun rideNarrow() = rideShot("104-ride-narrow")
+    @Test fun rideByGpsLight() = rideShot("105-ride-gps-light", BikeState.Link.IDLE, ThemeMode.LIGHT)
+    @Test @Config(qualifiers = "bg-w360dp-h640dp-xxhdpi") fun rideSmall() = rideShot("106-ride-small") { copy(battery = 14) }
+    @Test fun rideAtALight() = rideShot("107-ride-auto-pause") { copy(status = WorkoutStatus.PAUSED, autoPaused = true, accumulatedMs = 2_467_400, runningSince = null, speedNow = 0.0, power = 0, cadence = 0) }
+    @Test fun rideIntervals() = rideShot("108-ride-intervals") {
+        val p = IntervalProgram.PRESETS.first { it.id == "bike-3-2" }
+        copy(program = p, phases = p.phases(), phaseIndex = 1, runningSince = SystemClock.elapsedRealtime() + 1_500 - p.phases()[1].startMs - 71_300)
+    }
+    @Test fun rideSummary() = shot("110-ride-summary", advanceMs = 4_000) { WorkoutDetailContent(rideDetail(), fresh = true, onClose = {}, onDelete = {}) }
+    @Test @Config(qualifiers = "bg-w411dp-h2600dp-xhdpi") fun rideWhole() = shot("111-ride-whole", advanceMs = 4_000) { WorkoutDetailContent(rideDetail(), fresh = false, onClose = {}, onDelete = {}) }
+    @Test @Config(qualifiers = "bg-w411dp-h2600dp-xhdpi") fun rideWholeLight() = shot("112-ride-whole-light", ThemeMode.LIGHT, advanceMs = 4_000) { WorkoutDetailContent(rideDetail(), fresh = false, onClose = {}, onDelete = {}) }
+
+    private fun bikeShot(name: String, state: BikeState, chosen: String? = null, paired: List<PairedDevice> = emptyList(), theme: ThemeMode = ThemeMode.DARK) =
+        shot(name, theme) { BikeContent(state, chosen, paired, onClose = {}) }
+
+    @Test @Config(qualifiers = "bg-w411dp-h1100dp-xxhdpi") fun bikeNotPaired() = bikeShot("115-bike-not-paired", BikeState(BikeState.Link.NOT_PAIRED), paired = listOf(PairedDevice("AA:CC", "JBL Flip 5", false)))
+    @Test @Config(qualifiers = "bg-w411dp-h1100dp-xxhdpi") fun bikeSearching() = bikeShot("116-bike-searching", BikeState(BikeState.Link.SEARCHING, name = ebike), "AA:BB", listOf(PairedDevice("AA:BB", ebike, true)))
+    @Test fun bikeLive() = bikeShot("117-bike-live", BikeState(BikeState.Link.LIVE, riding, ebike), "AA:BB")
+    @Test fun bikeLiveLight() = bikeShot("118-bike-live-light", BikeState(BikeState.Link.LIVE, riding, ebike), "AA:BB", theme = ThemeMode.LIGHT)
+    @Test @Config(qualifiers = NARROW) fun bikeOldSoftware() = bikeShot("119-bike-old-software", BikeState(BikeState.Link.NO_LIVE_DATA, name = ebike), theme = ThemeMode.LIGHT)
 
     // ---- narrow phones and larger letters ----------------------------------------------------
 

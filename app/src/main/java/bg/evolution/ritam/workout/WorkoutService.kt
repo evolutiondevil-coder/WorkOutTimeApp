@@ -159,7 +159,7 @@ class WorkoutService : Service() {
         val phase = s.currentPhase?.takeIf { !s.programComplete }
         val title = buildString {
             append(s.activity.title)
-            if (s.usesGps && s.distanceM >= 10) append(" · ").append(Fmt.distance(s.distanceM))
+            if (s.activity.usesGps && s.distanceM >= 10) append(" · ").append(Fmt.distance(s.distanceM))
         }
         val text = when {
             s.status == WorkoutStatus.COUNTDOWN -> tr("Започваме…", "Starting…")
@@ -179,6 +179,7 @@ class WorkoutService : Service() {
                 }
                 tr("$label · общо ${Fmt.clock(active)}", "$label · total ${Fmt.clock(active)}")
             }
+            s.activity.bySpeed && s.speedAvg != null -> tr("Средна скорост ${Fmt.decimal(s.speedAvg ?: 0.0)} ${Fmt.unitKmh}", "Avg speed ${Fmt.decimal(s.speedAvg ?: 0.0)} ${Fmt.unitKmh}")
             s.usesGps && s.paceAvg != null -> tr("Средно темпо ${Fmt.pace(s.paceAvg)} /км", "Avg pace ${Fmt.pace(s.paceAvg)} /km")
             else -> tr("Тренировката върви", "Workout in progress")
         }

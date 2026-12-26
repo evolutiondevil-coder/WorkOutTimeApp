@@ -26,8 +26,15 @@ class WearLinkTest {
     /** The phone may still have a version that sends no name. */
     @Test fun aMessageWithoutANameIsUnderstood() {
         val s = Snapshot(activity = "RUN", status = LinkStatus.RUNNING, activeMs = 5_000, speaking = "Старт!")
-        val old = s.encode().let { it.copyOf(it.size - 2) }
+        val old = s.encode().let { it.copyOf(it.size - 5) }
         assertEquals(s, Snapshot.decode(old))
+    }
+
+    @Test fun aRideHasItsSpeedAndBattery() {
+        val s = Snapshot(activity = "BIKE", status = LinkStatus.RUNNING, activeMs = 5_000, distanceM = 12_400.0, speed10 = 254, battery = 81)
+        assertEquals(s, Snapshot.decode(s.encode()))
+        // From a phone that knows of names, but not of bikes.
+        assertEquals(s.copy(speed10 = -1, battery = -1), Snapshot.decode(s.encode().let { it.copyOf(it.size - 3) }))
     }
 
     @Test fun unknownVersionIsIgnored() {
@@ -37,7 +44,7 @@ class WearLinkTest {
     }
 
     @Test fun commands() {
-        val all = listOf(Command.Start("ROPE"), Command.Pause, Command.Resume, Command.Lap, Command.Reset, Command.Finish, Command.SkipCountdown, Command.Next, Command.Start("BIO"))
+        val all = listOf(Command.Start("ROPE"), Command.Pause, Command.Resume, Command.Lap, Command.Reset, Command.Finish, Command.SkipCountdown, Command.Next, Command.Start("BIO"), Command.Start("BIKE"))
         for (c in all) assertEquals(c, Command.decode(c.encode()))
         assertNull(Command.decode("start:SWIM".toByteArray()))
         assertNull(Command.decode("dance".toByteArray()))
