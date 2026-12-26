@@ -90,6 +90,8 @@ data class AppSettings(
     // A Bosch bike paired by eBike Flow
     val bikeAddress: String? = null,
     val bikeName: String? = null,
+    /** The rider agreed that the bike is asked over the channel of eBike Flow, too. */
+    val bikeMayAsk: Boolean = false,
     // Look
     val theme: ThemeMode = ThemeMode.DARK,
     val autoUpdate: Boolean = true,
@@ -201,6 +203,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         val hrName = stringPreferencesKey("hr_name")
         val bikeAddress = stringPreferencesKey("bike_address")
         val bikeName = stringPreferencesKey("bike_name")
+        val bikeMayAsk = booleanPreferencesKey("bike_may_ask")
         val theme = stringPreferencesKey("theme")
         val autoUpdate = booleanPreferencesKey("auto_update")
         val updateLater = stringPreferencesKey("update_later")
@@ -303,6 +306,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
             hrName = p[K.hrName]?.takeIf { it.isNotBlank() },
             bikeAddress = p[K.bikeAddress]?.takeIf { it.isNotBlank() },
             bikeName = p[K.bikeName]?.takeIf { it.isNotBlank() },
+            bikeMayAsk = p[K.bikeMayAsk] ?: d.bikeMayAsk,
             theme = p[K.theme]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: d.theme,
             autoUpdate = p[K.autoUpdate] ?: d.autoUpdate,
             updateLater = p[K.updateLater]?.takeIf { it.isNotBlank() },
@@ -390,7 +394,12 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     suspend fun setBioOwn(poses: Set<Pose>) = edit { p -> if (poses.isNotEmpty()) p[K.bioOwn] = poses.map { it.key }.toSet() }
     suspend fun setProfile(weightKg: Int, age: Int) = edit { it[K.weight] = weightKg; it[K.age] = age }
     suspend fun setHrDevice(address: String?, name: String?) = edit { it[K.hrAddress] = address.orEmpty(); it[K.hrName] = name.orEmpty() }
-    suspend fun setBike(address: String?, name: String?) = edit { it[K.bikeAddress] = address.orEmpty(); it[K.bikeName] = name.orEmpty() }
+    suspend fun setBike(address: String?, name: String?) = edit {
+        it[K.bikeAddress] = address.orEmpty()
+        it[K.bikeName] = name.orEmpty()
+        if (address == null) it.remove(K.bikeMayAsk)
+    }
+    suspend fun setBikeMayAsk(v: Boolean) = edit { it[K.bikeMayAsk] = v }
     suspend fun setTheme(v: ThemeMode) = edit { it[K.theme] = v.name }
     suspend fun setAutoUpdate(v: Boolean) = edit { it[K.autoUpdate] = v }
     suspend fun setUpdateLater(version: String?, until: Long) = edit { it[K.updateLater] = version.orEmpty(); it[K.updateLaterUntil] = until }

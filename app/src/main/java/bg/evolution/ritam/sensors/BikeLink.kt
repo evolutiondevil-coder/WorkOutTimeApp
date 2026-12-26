@@ -33,6 +33,8 @@ data class BikeState(
     val name: String? = null,
     /** The version of the bike's software, e.g. "21.11.0". Only asked for when the numbers don't come. */
     val software: String? = null,
+    /** No numbers so far, but the bike could be asked over the channel of eBike Flow, if the rider agrees. */
+    val offersMore: Boolean = false,
 ) {
     enum class Link {
         /** Nobody needs the bike right now. */
@@ -63,6 +65,10 @@ data class PairedDevice(val address: String, val name: String, val likely: Boole
  * The numbers of a Bosch bike of the smart system (Purion 200, Kiox, LED Remote…), live over
  * Bluetooth, by the Live Data Interface Bosch has published.
  *
+ * Some bikes leave that interface empty. Then Ritam listens in on what the bike sends to the phone for
+ * eBike Flow ([BikeBus]), which takes nothing but listening. Only when the rider has agreed
+ * ([mayAsk]) does it also ask the bike there itself.
+ *
  * The phone must already be paired with the bike by Bosch's own app, eBike Flow: Ritam connects
  * over that pairing and only reads. It never pairs with the bike itself and never offers itself as
  * an accessory for the bike to connect to. Phones change their Bluetooth address all the time, and
@@ -72,6 +78,8 @@ class BikeLink(
     private val context: Context,
     /** The address of the bike in use, null before one was found. */
     private val chosen: () -> String?,
+    /** Whether the bike may be asked over the channel of eBike Flow, too. */
+    private val mayAsk: () -> Boolean = { false },
     /** A bike told its numbers for the first time: its address and name. */
     private val onFound: (String, String) -> Unit,
 ) {
@@ -143,7 +151,9 @@ class BikeLink(
         sessions.clear()
     }
 
-    private fun show(link: BikeState.Link, name: String? = null, software: String? = null) { _state.value = BikeState(link, name = name, software = software) }
+    private fun show(link: BikeState.Link, name: String? = null, software: String? = null, offersMore: Boolean = false) {
+        _state.value = BikeState(link, name = name, software = software, offersMore = offersMore)
+    }
 
     private fun begin() {
         listen()
@@ -215,6 +225,19 @@ class BikeLink(
         private val about = ArrayDeque<BluetoothGattCharacteristic>()
         private var software: String? = null
 
+        /** The channel of eBike Flow: what comes over it, when something last did, and what was done to hear more. */
+        private var bus = BikeBus()
+        private var busOut: BluetoothGattCharacteristic? = null
+        private var busIn: BluetoothGattCharacteristic? = null
+        private var busListening = false
+        private var busSubscribed = false
+        private var busAt = 0L
+        private var questions = 0
+        /** The numbers come over that channel; and when the bike was last seen to roll. */
+        private var byBus = false
+        private var rolledAt = 0L
+        private var speedTold: Double? = null
+
         private fun later(ms: Long, what: () -> Unit) { main.postAtTime(what, token, SystemClock.uptimeMillis() + ms) }
 
         @SuppressLint("MissingPermission")
@@ -232,6 +255,15 @@ class BikeLink(
             mtu = SMALLEST_MTU
             seen.clear()
             about.clear()
+            bus = BikeBus()
+            busOut = null
+            busIn = null
+            busListening = false
+            busSubscribed = false
+            busAt = 0
+            questions = 0
+            byBus = false
+            speedTold = null
             step = Step.OPENING
             // Once straight away; then the phone waits by itself for the bike to be turned on.
             val wait = misses > 0
@@ -312,6 +344,7 @@ class BikeLink(
                 if (ch == null || ccc == null) return noLiveData()
                 g.getService(ABOUT)?.let { s -> about += ABOUT_WHAT.keys.mapNotNull(s::getCharacteristic) }
                 if (about.none { it.uuid == SOFTWARE }) note("no software version")
+                g.getService(BUS)?.let { s -> busOut = s.getCharacteristic(BUS_OUT); busIn = s.getCharacteristic(BUS_IN) }
                 subscribe(g, ch, ccc)
             }
 
@@ -324,6 +357,7 @@ class BikeLink(
             @SuppressLint("MissingPermission")
             override fun onDescriptorWrite(g: BluetoothGatt, ccc: BluetoothGattDescriptor, status: Int) {
                 if (g != gatt) return
+                if (ccc.characteristic.uuid == BUS_OUT) return note("bus subscribed ($status)")
                 if (step == Step.RENEWING) {
                     note("unsubscribed ($status)")
                     return subscribe(g, ccc.characteristic, ccc)
@@ -359,7 +393,10 @@ class BikeLink(
                 if (status == BluetoothGatt.GATT_SUCCESS) {
                     readFailures = 0
                     told("read", value, full = false)
-                    if (step == Step.LISTENING) askAbout(g)
+                    if (step == Step.LISTENING) {
+                        listenIn(g)
+                        askAbout(g)
+                    }
                 } else {
                     note("read ($status)")
                     if (++readFailures >= MAX_REFUSALS) again()
@@ -373,7 +410,9 @@ class BikeLink(
             }
 
             override fun onCharacteristicChanged(g: BluetoothGatt, ch: BluetoothGattCharacteristic, value: ByteArray) {
-                if (g == gatt && ch.uuid == LIVE_DATA) told("told", value, full = value.size >= mtu - 3)
+                if (g != gatt) return
+                if (ch.uuid == LIVE_DATA) told("told", value, full = value.size >= mtu - 3)
+                if (ch.uuid == BUS_OUT) overheard(value)
             }
 
             @Deprecated("Deprecated in Java")
@@ -394,7 +433,91 @@ class BikeLink(
         }
 
         /** Why no numbers come. The service for them is there long before the software fills it. */
-        private fun showQuiet() = show(if (tooOld(software)) BikeState.Link.NO_LIVE_DATA else BikeState.Link.QUIET, nameOf(device), software)
+        private fun showQuiet() =
+            show(if (tooOld(software)) BikeState.Link.NO_LIVE_DATA else BikeState.Link.QUIET, nameOf(device), software, offersMore = busOut != null && !mayAsk())
+
+        /**
+         * No numbers where they should be. Whatever the bike sends to this phone for eBike Flow can be
+         * heard by Ritam, too: this is only said to the phone, nothing goes out to the bike.
+         */
+        @SuppressLint("MissingPermission")
+        private fun listenIn(g: BluetoothGatt) {
+            if (busListening) return
+            busListening = g.setCharacteristicNotification(busOut ?: return, true)
+        }
+
+        /** Something for eBike Flow. */
+        private fun overheard(packet: ByteArray) {
+            if (step != Step.LISTENING && !(step == Step.LIVE && byBus)) return
+            val t = bus.merge(data, packet)
+            if (t.messages == 0) return
+            val now = SystemClock.uptimeMillis()
+            if (busAt == 0L) note("bus ${packet.size} B")
+            busAt = now
+            if (t.numbers.isEmpty()) {
+                // The bike never stops talking there while it is on, even with nothing new for the rider.
+                if (step == Step.LIVE) heardAt = now
+                return
+            }
+            for (id in t.numbers) if (seen.add("bus $id")) note("bus " + id.toString(16) + " " + valueOf(id, t.data))
+            // There the last speed may stay on after the bike has stopped, and may even be repeated.
+            if (t.data.odometerM != data.odometerM || BikeBus.SPEED in t.numbers && t.data.speedKmh != speedTold) rolledAt = now
+            if (BikeBus.SPEED in t.numbers) speedTold = t.data.speedKmh
+            data = rolling(t.data, now)
+            heardAt = now
+            live(overBus = true)
+        }
+
+        private fun rolling(d: BikeData, now: Long): BikeData =
+            if ((d.speedKmh ?: 0.0) == 0.0 || now - rolledAt <= ROLL_MS) d
+            else d.copy(speedKmh = 0.0, cadence = d.cadence?.let { 0 }, riderPower = d.riderPower?.let { 0 }, standing = true)
+
+        private fun valueOf(id: Int, d: BikeData): Any? = when (id) {
+            BikeBus.CADENCE -> d.cadence
+            BikeBus.RIDER_POWER -> d.riderPower
+            BikeBus.ODOMETER -> d.odometerM
+            BikeBus.SPEED -> d.speedKmh
+            BikeBus.BATTERY -> d.battery
+            else -> ""
+        }
+
+        /** With the rider's consent: gets the channel going when it is silent, and asks for what hasn't been told. */
+        @SuppressLint("MissingPermission")
+        private fun askBus(g: BluetoothGatt, quiet: Long) {
+            val out = busOut ?: return
+            if (!mayAsk()) return
+            if (busAt == 0L) {
+                // Too early, while the bike is starting, this would silence the channel for eBike Flow as well.
+                // With eBike Flow connected it isn't needed at all: then the bike is heard already.
+                if (quiet < BUS_MS || busSubscribed) return
+                listenIn(g)
+                val ccc = out.getDescriptor(HeartRateMonitor.CCC) ?: return
+                busSubscribed = write(g, ccc, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                return
+            }
+            val missing = listOfNotNull(
+                BikeBus.BATTERY.takeIf { data.battery == null },
+                BikeBus.ODOMETER.takeIf { data.odometerM == null },
+                BikeBus.SPEED.takeIf { data.speedKmh == null },
+            )
+            if (missing.isEmpty() || questions >= MAX_QUESTIONS) return
+            val id = missing[questions % missing.size]
+            if (send(g, busIn ?: return, BikeBus.question(id, questions))) {
+                questions++
+                note("bus ask " + id.toString(16))
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        private fun send(g: BluetoothGatt, ch: BluetoothGattCharacteristic, value: ByteArray): Boolean = if (Build.VERSION.SDK_INT >= 33) {
+            g.writeCharacteristic(ch, value, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) == BluetoothStatusCodes.SUCCESS
+        } else {
+            ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            @Suppress("DEPRECATION")
+            ch.value = value
+            @Suppress("DEPRECATION")
+            g.writeCharacteristic(ch)
+        }
 
         private fun noLiveData() {
             forget()
@@ -426,8 +549,17 @@ class BikeLink(
                 // Old numbers are worse than none: the GPS takes over.
                 note("silent")
                 step = Step.LISTENING
+                byBus = false
+                busAt = 0
+                questions = 0
                 data = BikeData()
                 showQuiet()
+            }
+            if (step == Step.LIVE && byBus) {
+                data = rolling(data, now)
+                _state.value = BikeState(BikeState.Link.LIVE, data, nameOf(device))
+                askBus(g, 0)
+                return later(ASK_MS) { ask(g, ch) }
             }
             if (step == Step.LISTENING) {
                 if (quietAt == 0L) quietAt = now
@@ -439,7 +571,9 @@ class BikeLink(
                     renewed = ccc == null || write(g, ccc, BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE)
                     if (renewed && ccc != null) return expect(Step.RENEWING, true)
                 }
-                if (quiet >= patience) {
+                askBus(g, quiet)
+                // While it is heard to talk to eBike Flow, starting over wouldn't bring anything.
+                if (quiet >= patience && now - busAt > STALE_MS) {
                     // Nothing helps but to start over, less and less often: the bike may just be asleep.
                     patience = (patience * 2).coerceAtMost(MAX_PATIENCE_MS)
                     forget()
@@ -463,6 +597,12 @@ class BikeLink(
             data = t.data
             heardAt = now
             if (t.whole && !full) wholeAt = now
+            live(overBus = false)
+        }
+
+        /** The bike has told a number. */
+        private fun live(overBus: Boolean) {
+            byBus = overBus
             if (step != Step.LIVE) {
                 step = Step.LIVE
                 misses = 0
@@ -483,6 +623,16 @@ class BikeLink(
         val SERVICE: UUID = UUID.fromString("0000eb20-eaa2-11e9-81b4-2a2ae2dbcce4")
         val LIVE_DATA: UUID = UUID.fromString("0000eb21-eaa2-11e9-81b4-2a2ae2dbcce4")
         const val MTU = 247
+
+        /** The channel of eBike Flow: what the bike says, and where it is asked. */
+        val BUS: UUID = UUID.fromString("00000010-eaa2-11e9-81b4-2a2ae2dbcce4")
+        val BUS_OUT: UUID = UUID.fromString("00000011-eaa2-11e9-81b4-2a2ae2dbcce4")
+        val BUS_IN: UUID = UUID.fromString("00000012-eaa2-11e9-81b4-2a2ae2dbcce4")
+        /** How long the bike has to be silent, long after it has started, before that channel is touched. */
+        internal const val BUS_MS = 8_000L
+        /** A bike that rolls counts a metre at least this often. */
+        internal const val ROLL_MS = 8_000L
+        private const val MAX_QUESTIONS = 12
 
         /** The standard service in which a device tells what it is. Its serial number is left alone. */
         val ABOUT: UUID = UUID.fromString("0000180a-0000-1000-8000-00805f9b34fb")

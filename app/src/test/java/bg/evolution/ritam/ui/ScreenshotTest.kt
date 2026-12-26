@@ -402,8 +402,8 @@ class ScreenshotTest {
     @Test @Config(qualifiers = "bg-w411dp-h1100dp-xxhdpi") fun bikeSearching() = bikeShot("116-bike-searching", BikeState(BikeState.Link.SEARCHING, name = ebike), "AA:BB", listOf(PairedDevice("AA:BB", ebike, true)))
     private val bikeNotes = listOf("0.0  connect", "1.1  connected (0)", "3.7  mtu 517 (0)", "4.4  services (0) 1800 1801 180a eb20 fe02", "4.5  subscribed (0)", "4.6  read 0 B", "4.7  software 21.11.0", "4.8  firmware 21.11.0", "4.9  model BRC3800", "16.7  read 0 B  ×7", "16.8  unsubscribed (0)", "16.9  subscribed (0)", "29.1  read 0 B  ×6")
 
-    @Test @Config(qualifiers = "bg-w411dp-h1250dp-xxhdpi") fun bikeQuiet() =
-        shot("120-bike-quiet", ThemeMode.DARK) { BikeContent(BikeState(BikeState.Link.QUIET, name = ebike, software = "21.11.0"), "AA:BB", listOf(PairedDevice("AA:BB", ebike, true)), onClose = {}, notes = bikeNotes) }
+    @Test @Config(qualifiers = "bg-w411dp-h1500dp-xxhdpi") fun bikeQuiet() =
+        shot("120-bike-quiet", ThemeMode.DARK) { BikeContent(BikeState(BikeState.Link.QUIET, name = ebike, software = "21.11.0", offersMore = true), "AA:BB", listOf(PairedDevice("AA:BB", ebike, true)), onClose = {}, notes = bikeNotes) }
     @Test fun bikeDetails() = shot("121-bike-details", ThemeMode.LIGHT) { Column(Modifier.padding(20.dp)) { Details(bikeNotes, opened = true) } }
     @Test @Config(qualifiers = NARROW) fun homeBikeQuiet() = homeBike("122-home-bike-quiet", bike = BikeState(BikeState.Link.QUIET, name = ebike))
 

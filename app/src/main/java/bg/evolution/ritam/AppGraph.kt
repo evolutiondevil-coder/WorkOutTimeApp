@@ -34,7 +34,7 @@ class AppGraph private constructor(val context: Context) {
     val voice = VoiceCoach(context, settings.flow, scope)
     val gps = GpsTracker(context)
     val heartRate = HeartRateMonitor(context)
-    val bike = BikeLink(context, { settings.current.bikeAddress }) { address, name -> scope.launch { settings.setBike(address, name) } }
+    val bike = BikeLink(context, { settings.current.bikeAddress }, { settings.current.bikeMayAsk }) { address, name -> scope.launch { settings.setBike(address, name) } }
     val workout = WorkoutController(this)
     val updates = UpdateManager(context, settings, scope)
     val healthConnect = HealthConnect(context, repository)

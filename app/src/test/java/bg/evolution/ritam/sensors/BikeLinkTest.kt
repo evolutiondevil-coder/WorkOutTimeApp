@@ -39,12 +39,19 @@ class ShadowBikeGatt : ShadowBluetoothGatt() {
     val asked = ArrayList<String>()
     var service: BluetoothGattService? = null
     var about: BluetoothGattService? = null
+    var bus: BluetoothGattService? = null
+    val questions = ArrayList<String>()
 
     @Implementation override fun requestMtu(mtu: Int): Boolean { asked += "mtu $mtu"; return true }
     @Implementation override fun discoverServices(): Boolean { asked += "services"; return true }
-    @Implementation override fun getService(uuid: UUID): BluetoothGattService? = listOfNotNull(service, about).firstOrNull { it.uuid == uuid }
-    @Implementation override fun setCharacteristicNotification(c: BluetoothGattCharacteristic, on: Boolean): Boolean { asked += "notify $on"; return true }
-    @Implementation(minSdk = 33) override fun writeDescriptor(d: BluetoothGattDescriptor, value: ByteArray): Int { asked += if (value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) "subscribe" else "unsubscribe"; return BluetoothStatusCodes.SUCCESS }
+    @Implementation override fun getService(uuid: UUID): BluetoothGattService? = listOfNotNull(service, about, bus).firstOrNull { it.uuid == uuid }
+    @Implementation override fun setCharacteristicNotification(c: BluetoothGattCharacteristic, on: Boolean): Boolean { asked += (if (c.uuid == BikeLink.BUS_OUT) "bus " else "") + "notify $on"; return true }
+    @Implementation(minSdk = 33) override fun writeDescriptor(d: BluetoothGattDescriptor, value: ByteArray): Int { asked += (if (d.characteristic.uuid == BikeLink.BUS_OUT) "bus " else "") + if (value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) "subscribe" else "unsubscribe"; return BluetoothStatusCodes.SUCCESS }
+    @Implementation(minSdk = 33) override fun writeCharacteristic(c: BluetoothGattCharacteristic, value: ByteArray, type: Int): Int {
+        check(c.uuid == BikeLink.BUS_IN && type == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
+        questions += value.joinToString(" ") { "%02x".format(it) }
+        return BluetoothStatusCodes.SUCCESS
+    }
     @Implementation fun readCharacteristic(c: BluetoothGattCharacteristic): Boolean { asked += if (c.uuid == BikeLink.LIVE_DATA) "read" else "about " + c.uuid.toString().substring(4, 8); return true }
 }
 
@@ -55,7 +62,8 @@ class BikeLinkTest {
     private val adapter = app.getSystemService(BluetoothManager::class.java).adapter
     private var chosen: String? = null
     private val found = ArrayList<Pair<String, String>>()
-    private val link by lazy { BikeLink(app, { chosen }) { a, n -> chosen = a; found += a to n } }
+    private var mayAsk = false
+    private val link by lazy { BikeLink(app, { chosen }, { mayAsk }) { a, n -> chosen = a; found += a to n } }
 
     private val liveData = BluetoothGattCharacteristic(BikeLink.LIVE_DATA, BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_READ, BluetoothGattCharacteristic.PERMISSION_READ)
         .apply { addDescriptor(BluetoothGattDescriptor(HeartRateMonitor.CCC, BluetoothGattDescriptor.PERMISSION_WRITE)) }
@@ -100,24 +108,35 @@ class BikeLinkTest {
     private fun drop(status: Int = 8) = answers.onConnectionStateChange(gatt, status, BluetoothProfile.STATE_DISCONNECTED)
 
     /** From the connection to the first numbers, step by step as the bike answers. */
-    private fun upTo(message: ByteArray = BikeMessage.of(speedKmh = 0.0, cadence = 0, power = 0, battery = 81, odometerM = 4_213_777, standing = true), mtu: Int = 247, about: BluetoothGattService? = null) {
+    private fun upTo(message: ByteArray = BikeMessage.of(speedKmh = 0.0, cadence = 0, power = 0, battery = 81, odometerM = 4_213_777, standing = true), mtu: Int = 247, about: BluetoothGattService? = null, bus: BluetoothGattService? = null) {
         connect()
         pass(BikeLink.SETTLE_MS)
         answers.onMtuChanged(gatt, mtu, 0)
         gatt.end().service = service
         gatt.end().about = about
+        gatt.end().bus = bus
         answers.onServicesDiscovered(gatt, 0)
         answers.onDescriptorWrite(gatt, liveData.descriptors[0], 0)
         answers.onCharacteristicRead(gatt, liveData, message, 0)
     }
 
+    private val busOut = BluetoothGattCharacteristic(BikeLink.BUS_OUT, BluetoothGattCharacteristic.PROPERTY_NOTIFY, BluetoothGattCharacteristic.PERMISSION_READ)
+        .apply { addDescriptor(BluetoothGattDescriptor(HeartRateMonitor.CCC, BluetoothGattDescriptor.PERMISSION_WRITE)) }
+    private val bus = BluetoothGattService(BikeLink.BUS, BluetoothGattService.SERVICE_TYPE_PRIMARY).apply {
+        addCharacteristic(busOut)
+        addCharacteristic(BluetoothGattCharacteristic(BikeLink.BUS_IN, BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE, BluetoothGattCharacteristic.PERMISSION_WRITE))
+    }
+    private fun forFlow(vararg messages: ByteArray) = answers.onCharacteristicChanged(gatt, busOut, messages.reduce(ByteArray::plus))
+    private val assistMode = BusMessage.of(0x9809, 3)
+
     /** Time passes for a bike that answers every question for its numbers at once, with [answer]. */
-    private fun answering(ms: Long, answer: () -> ByteArray?) {
+    private fun answering(ms: Long, renews: Boolean = false, answer: () -> ByteArray?) {
         val end = gatt.end()
         var before = end.asked.count { it == "read" }
         repeat((ms / 500).toInt()) {
             pass(500)
             if (gatt.end() !== end) return
+            if (renews && end.asked.last() == "unsubscribe") repeat(2) { answers.onDescriptorWrite(gatt, liveData.descriptors[0], 0) }
             val reads = end.asked.count { it == "read" }
             if (reads > before) answer()?.let { answers.onCharacteristicRead(gatt, liveData, it, 0) }
             before = reads
@@ -180,6 +199,93 @@ class BikeLinkTest {
         assertThat(asked.none { it.startsWith("about") }).isTrue()
         answering(10_000) { BikeMessage.of(battery = 80) }
         assertThat(asked.none { it.startsWith("about") }).isTrue()
+    }
+
+    /** The newest software, and still nothing where the numbers should be; but eBike Flow gets them. */
+    @Test fun whatTheBikeTellsFlow() {
+        link.hold(this)
+        upTo(ByteArray(0), bus = bus)
+        // This is only said to the phone: nothing goes out to the bike on that channel.
+        assertThat(asked.last()).isEqualTo("bus notify true")
+        answering(3_000) { ByteArray(0) }
+        forFlow(assistMode)
+        assertThat(link.state.value.live).isFalse()
+        forFlow(assistMode, BusMessage.of(BikeBus.BATTERY, 81), BusMessage.of(0x808B, 420))
+        assertThat(link.state.value).isEqualTo(BikeState(Link.LIVE, BikeData(battery = 81), "smart system eBike"))
+        assertThat(found).containsExactly(bike.address to "smart system eBike")
+        forFlow(BusMessage.speed(21.4), BusMessage.of(BikeBus.CADENCE, 148), BusMessage.of(BikeBus.RIDER_POWER, 118), BusMessage.of(BikeBus.ODOMETER, 4_213_777))
+        assertThat(link.state.value.data).isEqualTo(BikeData(21.4, 74, 118, 81, 4_213_777, false))
+        // As long as it talks, it isn't asked and the numbers stay.
+        val reads = asked.count { it == "read" }
+        repeat(20) { pass(1_000); forFlow(BusMessage.of(BikeBus.ODOMETER, 4_213_778L + it), assistMode) }
+        assertThat(link.state.value.data).isEqualTo(BikeData(21.4, 74, 118, 81, 4_213_797, false))
+        assertThat(asked.count { it == "read" }).isEqualTo(reads)
+        assertThat(asked.none { it == "bus subscribe" }).isTrue()
+        assertThat(gatt.end().questions).isEmpty()
+        // The speed stays on although not a metre is added, even when it is repeated: the bike stands.
+        repeat(12) { pass(1_000); forFlow(BusMessage.speed(21.4), assistMode) }
+        assertThat(link.state.value.data).isEqualTo(BikeData(0.0, 0, 0, 81, 4_213_797, true))
+        forFlow(BusMessage.speed(6.2))
+        assertThat(link.state.value.data.speedKmh).isEqualTo(6.2)
+        // Turned off: old numbers aren't kept.
+        pass(BikeLink.STALE_MS + 2_500)
+        assertThat(link.state.value).isEqualTo(BikeState(Link.QUIET, name = "smart system eBike", offersMore = true))
+        assertThat(gatts()).hasSize(1)
+        assertThat(link.notes.value.joinToString("\n")).containsMatch("bus 4 B|bus 6 B")
+        assertThat(link.notes.value.joinToString("\n")).contains("bus 8088 81")
+    }
+
+    @Test fun askedOnlyWithConsent() {
+        link.hold(this)
+        upTo(ByteArray(0), bus = bus)
+        answering(BikeLink.BUS_MS + 500) { ByteArray(0) }
+        assertThat(link.state.value).isEqualTo(BikeState(Link.QUIET, name = "smart system eBike", offersMore = true))
+        assertThat(asked.none { it == "bus subscribe" }).isTrue()
+        mayAsk = true
+        answering(2_000) { ByteArray(0) }
+        assertThat(asked.count { it == "bus subscribe" }).isEqualTo(1)
+        answers.onDescriptorWrite(gatt, busOut.descriptors[0], 0)
+        assertThat(link.state.value.offersMore).isFalse()
+        // Nobody is asked before the channel is seen to work.
+        assertThat(gatt.end().questions).isEmpty()
+        forFlow(assistMode)
+        answering(6_500, renews = true) { ByteArray(0) }
+        assertThat(gatt.end().questions.take(3)).containsExactly("30 05 40 80 80 88 00", "30 05 40 80 98 18 01", "30 05 40 80 98 2d 02").inOrder()
+        forFlow(BusMessage.answer(BikeBus.BATTERY, 81))
+        assertThat(link.state.value).isEqualTo(BikeState(Link.LIVE, BikeData(battery = 81), "smart system eBike"))
+        forFlow(BusMessage.answer(BikeBus.ODOMETER, 4_213_777), BusMessage.speed(0.0))
+        val asked = gatt.end().questions.size
+        repeat(5) { pass(2_000); forFlow(assistMode) }
+        // Everything is known now.
+        assertThat(gatt.end().questions).hasSize(asked)
+        assertThat(link.state.value.data).isEqualTo(BikeData(speedKmh = 0.0, battery = 81, odometerM = 4_213_777, standing = true))
+        assertThat(this.asked.count { it == "bus subscribe" }).isEqualTo(1)
+    }
+
+    /** A bike that doesn't know the answers isn't asked for ever. */
+    @Test fun questionsWithoutAnswers() {
+        mayAsk = true
+        link.hold(this)
+        upTo(ByteArray(0), bus = bus)
+        forFlow(assistMode)
+        // Heard already, thanks to eBike Flow: no need to touch the channel.
+        repeat(60) { answering(1_000, renews = true) { ByteArray(0) }; forFlow(assistMode) }
+        assertThat(asked.none { it == "bus subscribe" }).isTrue()
+        assertThat(gatt.end().questions).hasSize(12)
+        assertThat(link.state.value).isEqualTo(BikeState(Link.QUIET, name = "smart system eBike"))
+        assertThat(gatts()).hasSize(1)
+    }
+
+    /** The published way is the better one, whenever it works. */
+    @Test fun theOtherChannelIsLeftAloneWhenNotNeeded() {
+        mayAsk = true
+        link.hold(this)
+        upTo(bus = bus)
+        answering(20_000) { BikeMessage.of(speedKmh = 12.0, battery = 81) }
+        assertThat(asked.none { it.startsWith("bus") }).isTrue()
+        forFlow(BusMessage.of(BikeBus.BATTERY, 3))
+        assertThat(link.state.value.data.battery).isEqualTo(81)
+        assertThat(gatt.end().questions).isEmpty()
     }
 
     @Test fun whichVersionsAreTooOld() {

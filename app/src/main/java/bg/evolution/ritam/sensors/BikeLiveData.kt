@@ -66,6 +66,9 @@ object BikeLiveData {
         return fields.joinToString(" ")
     }
 
+    /** All whole numbers in a protobuf message; false when it isn't one or is cut short. */
+    internal fun numbers(message: ByteArray, each: (field: Int, value: Long) -> Unit): Boolean = walk(message) { f, v -> each(f, v) } == End.WHOLE
+
     private enum class End { WHOLE, CUT, NONSENSE }
 
     /** Goes through the fields one by one, up to the end or to where the message was cut. */

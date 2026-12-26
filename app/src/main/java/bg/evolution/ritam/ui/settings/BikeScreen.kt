@@ -76,6 +76,8 @@ class BikeActions(
     val again: () -> Unit = {},
     val choose: (PairedDevice) -> Unit = {},
     val forget: () -> Unit = {},
+    /** The bike may be asked over the channel of eBike Flow, too. */
+    val askMore: () -> Unit = {},
 )
 
 /** Finds the Bosch bike the phone is paired with, shows its numbers live and remembers it. */
@@ -115,13 +117,15 @@ fun BikeScreen(graph: AppGraph, onClose: () -> Unit) {
                 }
             },
             forget = { scope.launch { graph.settings.setBike(null, null); onClose() } },
+            // The link looks at the setting each time it is about to ask.
+            askMore = { scope.launch { graph.settings.setBikeMayAsk(true) } },
         ),
-        notes,
+        notes, s.bikeMayAsk,
     )
 }
 
 @Composable
-internal fun BikeContent(state: BikeState, chosen: String?, paired: List<PairedDevice>, onClose: () -> Unit, actions: BikeActions = BikeActions(), notes: List<String> = emptyList()) {
+internal fun BikeContent(state: BikeState, chosen: String?, paired: List<PairedDevice>, onClose: () -> Unit, actions: BikeActions = BikeActions(), notes: List<String> = emptyList(), mayAsk: Boolean = false) {
     val c = LocalRitam.current
     val looking = state.link == Link.SEARCHING || state.link == Link.CONNECTING || state.link == Link.QUIET
     Box(Modifier.fillMaxSize()) {
@@ -150,6 +154,10 @@ internal fun BikeContent(state: BikeState, chosen: String?, paired: List<PairedD
                 Spacer(Modifier.height(12.dp))
                 Problem(state, actions)
             }
+            if (state.offersMore) {
+                Spacer(Modifier.height(18.dp))
+                OtherWay(actions.askMore)
+            }
             if (!state.live) {
                 Spacer(Modifier.height(18.dp))
                 if (state.link == Link.QUIET) {
@@ -168,7 +176,7 @@ internal fun BikeContent(state: BikeState, chosen: String?, paired: List<PairedD
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { paired.forEach { Paired(it, it.address == chosen) { actions.choose(it) } } }
                 }
             }
-            if (chosen != null) {
+            if (chosen != null || mayAsk) {
                 Spacer(Modifier.height(18.dp))
                 PillButton(tr("Забрави велосипеда", "Forget this bike"), null, actions.forget)
             }
@@ -244,6 +252,32 @@ private fun Problem(state: BikeState, actions: BikeActions) {
             Spacer(Modifier.height(12.dp))
             PillButton(action.first, BikeAccent, action.second)
         }
+    }
+}
+
+/** The numbers can also be had where eBike Flow gets them. That isn't published by Bosch, so the rider decides. */
+@Composable
+private fun OtherWay(onClick: () -> Unit) {
+    val c = LocalRitam.current
+    SectionTitle(tr("Има и друг начин", "There is another way"))
+    GlassCard(Modifier.fillMaxWidth()) {
+        Text(
+            tr(
+                "Ритъм може да пита велосипеда и по канала, който ползва eBike Flow. Пита само за скорост, батерия и километраж и не променя настройките му.",
+                "Ritam can also ask the bike over the channel eBike Flow uses. It only asks for speed, battery and distance and changes none of its settings.",
+            ),
+            style = MaterialTheme.typography.bodyMedium, color = c.text,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            tr(
+                "Този канал не е описан от Bosch и може да спре да работи след обновяване. Ако после Flow не показва данни, изключи и включи велосипеда. „Забрави велосипеда“ спира този начин.",
+                "This channel isn’t documented by Bosch and may stop working after an update. If Flow shows no data afterwards, turn the bike off and on. “Forget this bike” ends it.",
+            ),
+            style = MaterialTheme.typography.bodySmall, color = c.muted,
+        )
+        Spacer(Modifier.height(12.dp))
+        PillButton(tr("Опитай така", "Try this way"), BikeAccent, onClick)
     }
 }
 
