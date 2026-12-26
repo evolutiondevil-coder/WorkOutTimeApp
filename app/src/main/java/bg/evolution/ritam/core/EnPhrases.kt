@@ -145,13 +145,13 @@ object EnPhrases : SpeechPhrases {
         PaceZone.ON_TARGET -> "Good pace."
     }
 
-    override fun breath(kind: PhaseKind, technique: BreathTechnique, firstCycle: Boolean): String {
-        val how = firstCycle && technique == BreathTechnique.RELAX
+    override fun breath(kind: PhaseKind, technique: BreathTechnique): String {
+        val how = technique == BreathTechnique.RELAX
         return when (kind) {
-            PhaseKind.CLEANSE -> "Breathe out fully through your mouth."
-            PhaseKind.INHALE -> if (how) "Breathe in through your nose." else "Breathe in."
-            PhaseKind.HOLD_IN, PhaseKind.HOLD_OUT -> "Hold."
-            PhaseKind.EXHALE -> if (how) "Breathe out through your mouth." else "Breathe out."
+            PhaseKind.CLEANSE -> "Breathe out fully through the mouth."
+            PhaseKind.INHALE -> if (how) "Breathe in quietly, through the nose." else "Breathe in."
+            PhaseKind.HOLD_IN, PhaseKind.HOLD_OUT -> if (how) "Hold, don’t breathe." else "Hold."
+            PhaseKind.EXHALE -> if (how) "Breathe out through the mouth, lips slightly pursed." else "Breathe out."
             else -> ""
         }
     }

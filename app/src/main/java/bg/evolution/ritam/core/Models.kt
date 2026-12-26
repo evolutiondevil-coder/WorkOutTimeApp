@@ -283,6 +283,16 @@ val PhaseKind.breathTitle: String get() = when (this) {
     else -> ""
 }
 
+/** How to do it, under [breathTitle], for 4-7-8 as Dr. Weil teaches it. The voice says both ([SpeechPhrases.breath]). */
+fun PhaseKind.breathHow(technique: BreathTechnique): String? = when {
+    technique != BreathTechnique.RELAX -> null
+    this == PhaseKind.CLEANSE -> tr("през устата", "through the mouth")
+    this == PhaseKind.INHALE -> tr("тихо, през носа", "quietly, through the nose")
+    this == PhaseKind.HOLD_IN -> tr("без да дишаш", "don’t breathe")
+    this == PhaseKind.EXHALE -> tr("през устата, с леко свити устни", "through the mouth, lips slightly pursed")
+    else -> null
+}
+
 /** The breathing exercises. */
 enum class BreathTechnique(val key: String) {
     /**
@@ -351,7 +361,7 @@ data class BreathPattern(
     }
 
     /** Every cue the voice says in this exercise, so it can have them ready. */
-    fun cues(): List<String> = phases().map { Phrases.breath(it.kind, technique, it.round <= 1) }.distinct()
+    fun cues(): List<String> = phases().map { Phrases.breath(it.kind, technique) }.distinct()
 
     companion object {
         /** Dr. Weil advises 4 cycles at first and no more than 8 even after a month. */

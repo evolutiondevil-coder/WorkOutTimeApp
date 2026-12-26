@@ -44,6 +44,7 @@ import bg.evolution.ritam.core.BreathPattern
 import bg.evolution.ritam.core.BreathTechnique
 import bg.evolution.ritam.core.Phase
 import bg.evolution.ritam.core.PhaseKind
+import bg.evolution.ritam.core.breathHow
 import bg.evolution.ritam.core.breathTitle
 import bg.evolution.ritam.core.tr
 import bg.evolution.ritam.ui.theme.LocalRitam
@@ -82,16 +83,6 @@ fun lungs(phase: Phase, active: Long): Float {
         PhaseKind.HOLD_OUT -> 0f
         else -> READY_LUNGS
     }
-}
-
-/** A short "how" under the cue, for 4-7-8 as Dr. Weil teaches it. */
-private fun hint(kind: PhaseKind, technique: BreathTechnique): String? = when {
-    technique != BreathTechnique.RELAX -> null
-    kind == PhaseKind.CLEANSE -> tr("през устата", "through the mouth")
-    kind == PhaseKind.INHALE -> tr("тихо, през носа", "quietly, through the nose")
-    kind == PhaseKind.HOLD_IN -> tr("без да дишаш", "don’t breathe")
-    kind == PhaseKind.EXHALE -> tr("през устата, с леко свити устни", "through the mouth, lips slightly pursed")
-    else -> null
 }
 
 /**
@@ -227,7 +218,7 @@ fun BreathView(live: LiveWorkout, ticker: State<Long>, onSkipCountdown: () -> Un
             }
             val sub = when {
                 counting -> tr("Докосни за старт", "Tap to start")
-                phase != null -> hint(kind, b.technique)
+                phase != null -> kind.breathHow(b.technique)
                 else -> null
             }
             if (sub != null) FitText(sub, MaterialTheme.typography.labelMedium, c.text.copy(alpha = 0.8f), Modifier.widthIn(max = (ball * 0.48f).dp), maxLines = 2, textAlign = TextAlign.Center)

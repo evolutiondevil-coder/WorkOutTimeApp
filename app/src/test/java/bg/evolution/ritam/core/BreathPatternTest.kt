@@ -87,9 +87,26 @@ class BreathPatternTest {
 
     @Test fun cuesInBulgarian() {
         assertThat(BreathPattern.relax().cues()).containsExactly(
-            "Издишай докрай през устата.", "Вдишай през носа.", "Задръж.", "Издишай през устата.", "Вдишай.", "Издишай.",
+            "Издишай докрай през устата.", "Вдишай тихо, през носа.", "Задръж, без да дишаш.", "Издишай през устата, с леко свити устни.",
         ).inOrder()
         assertThat(BreathPattern.box().cues()).containsExactly("Вдишай.", "Задръж.", "Издишай.").inOrder()
+    }
+
+    /** The voice reads what is on the screen, all of it, in every cycle. */
+    @Test fun saysWhatTheScreenShows() {
+        fun words(s: String) = s.lowercase().split(Regex("[^\\p{L}’]+")).filter { it.isNotEmpty() }
+        try {
+            for ((lang, phrases) in listOf(Lang.BG to BgPhrases, Lang.EN to EnPhrases)) {
+                I18n.lang = lang
+                for (p in listOf(BreathPattern.relax(), BreathPattern.box(), BreathPattern.own())) for (k in p.phases().map { it.kind }.distinct()) {
+                    val how = k.breathHow(p.technique)
+                    assertThat(words(phrases.breath(k, p.technique))).isEqualTo(words(k.breathTitle + " " + how.orEmpty()))
+                    assertThat(how != null).isEqualTo(p.technique == BreathTechnique.RELAX)
+                }
+            }
+        } finally {
+            I18n.lang = Lang.BG
+        }
     }
 
     @Test fun summaryInBulgarian() {
@@ -101,9 +118,9 @@ class BreathPatternTest {
     }
 
     @Test fun cuesAndSummaryInEnglish() {
-        assertThat(EnPhrases.breath(PhaseKind.INHALE, BreathTechnique.RELAX, firstCycle = true)).isEqualTo("Breathe in through your nose.")
-        assertThat(EnPhrases.breath(PhaseKind.INHALE, BreathTechnique.BOX, firstCycle = true)).isEqualTo("Breathe in.")
-        assertThat(EnPhrases.breath(PhaseKind.HOLD_OUT, BreathTechnique.OWN, firstCycle = false)).isEqualTo("Hold.")
+        assertThat(EnPhrases.breath(PhaseKind.INHALE, BreathTechnique.RELAX)).isEqualTo("Breathe in quietly, through the nose.")
+        assertThat(EnPhrases.breath(PhaseKind.INHALE, BreathTechnique.BOX)).isEqualTo("Breathe in.")
+        assertThat(EnPhrases.breath(PhaseKind.HOLD_OUT, BreathTechnique.OWN)).isEqualTo("Hold.")
         assertThat(EnPhrases.breathFinished(80_000, 4, complete = true))
             .isEqualTo("Well done! Breathing complete. 4 cycles in 1 minute and 20 seconds.")
         assertThat(EnPhrases.breathFinished(30_000, 1, complete = false)).isEqualTo("Breathing complete. 1 cycle in 30 seconds.")

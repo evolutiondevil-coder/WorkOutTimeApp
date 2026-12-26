@@ -96,7 +96,7 @@ class WorkoutVoiceTest {
             assertThat(until { graph.workout.state.value.status == WorkoutStatus.FINISHED }).isTrue()
             assertThat(until { heardNow().any { "Дишането приключи" in it.first } }).isTrue()
             assertThat(heardNow().map { it.second }.toSet()).containsExactly(VoicePreset.RAYA)
-            val phases = exercise.phases().map { Phrases.breath(it.kind, exercise.technique, it.round <= 1) }
+            val phases = exercise.phases().map { Phrases.breath(it.kind, exercise.technique) }
             val spoken = heardNow().map { it.first }
             assertThat(spoken.take(3)).containsExactly("Три", "Две", "Едно").inOrder()
             assertThat(spoken.drop(3).dropLast(1)).isEqualTo(phases)

@@ -159,7 +159,7 @@ internal fun BreathVoiceSheet(s: AppSettings, accent: Accent, graph: AppGraph) {
         Spacer(Modifier.height(8.dp))
         ActivityVoice(
             s, ActivityType.BREATH, s.voiceFor(ActivityType.BREATH).takeIf { spoken },
-            Phrases.breath(PhaseKind.INHALE, s.breathTechnique, firstCycle = true), graph,
+            Phrases.breath(PhaseKind.INHALE, s.breathTechnique), graph,
         )
     }
 }
@@ -205,8 +205,8 @@ private fun cueAbout(cue: BreathCue, vibrate: Boolean): String {
     val buzz = if (vibrate) tr(" Телефонът също вибрира при всяка смяна.", " The phone also buzzes at each change.") else ""
     return when (cue) {
         BreathCue.VOICE -> tr(
-            "Гласът казва „Вдишай“, „Задръж“ и „Издишай“ в началото на всяка част.",
-            "The voice says “Breathe in”, “Hold” and “Breathe out” as each part begins.",
+            "Гласът чете указанията от екрана в началото на всяка част.",
+            "The voice reads what the screen says as each part begins.",
         ) + buzz
         BreathCue.TONES -> tr(
             "Без думи: тон нагоре за вдишване, кратък тон за задържане и тон надолу за издишване.",

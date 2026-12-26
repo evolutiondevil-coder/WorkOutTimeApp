@@ -584,7 +584,7 @@ class WorkoutController(private val graph: AppGraph) {
     private fun breathCue(p: Phase, b: BreathPattern, s: AppSettings) {
         val cue = breathGuide(s)
         when (cue) {
-            BreathCue.VOICE -> say(Phrases.breath(p.kind, b.technique, p.round <= 1), flush = true)
+            BreathCue.VOICE -> say(Phrases.breath(p.kind, b.technique), flush = true)
             BreathCue.TONES -> chime.play(
                 when (p.kind) {
                     PhaseKind.INHALE -> Sound.BREATH_IN

@@ -53,10 +53,10 @@ interface SpeechPhrases {
     fun paceAdvice(zone: PaceZone, paceSecPerKm: Double): String
     fun countdown(n: Int): String
     /**
-     * The cue as a breathing phase begins: "Вдишай.", "Задръж.", "Издишай.". In the first cycle
-     * of 4-7-8 it also says how ("през носа", "през устата").
+     * The cue as a breathing phase begins, word for word what the screen shows: "Вдишай.", "Задръж.",
+     * "Издишай.", and with 4-7-8 also how, in every cycle ([breathHow]).
      */
-    fun breath(kind: PhaseKind, technique: BreathTechnique, firstCycle: Boolean): String
+    fun breath(kind: PhaseKind, technique: BreathTechnique): String
     /** At the end of a breathing exercise: how many cycles, in how long. */
     fun breathFinished(activeMs: Long, cycles: Int, complete: Boolean): String
     /** The bike has just been connected, with its battery in percent when it has told it. */
@@ -240,13 +240,13 @@ object BgPhrases : SpeechPhrases {
 
     override fun countdown(n: Int): String = BgNumbers.words(n, Gender.NEUTER).capitalizeFirst()
 
-    override fun breath(kind: PhaseKind, technique: BreathTechnique, firstCycle: Boolean): String {
-        val how = firstCycle && technique == BreathTechnique.RELAX
+    override fun breath(kind: PhaseKind, technique: BreathTechnique): String {
+        val how = technique == BreathTechnique.RELAX
         return when (kind) {
             PhaseKind.CLEANSE -> "Издишай докрай през устата."
-            PhaseKind.INHALE -> if (how) "Вдишай през носа." else "Вдишай."
-            PhaseKind.HOLD_IN, PhaseKind.HOLD_OUT -> "Задръж."
-            PhaseKind.EXHALE -> if (how) "Издишай през устата." else "Издишай."
+            PhaseKind.INHALE -> if (how) "Вдишай тихо, през носа." else "Вдишай."
+            PhaseKind.HOLD_IN, PhaseKind.HOLD_OUT -> if (how) "Задръж, без да дишаш." else "Задръж."
+            PhaseKind.EXHALE -> if (how) "Издишай през устата, с леко свити устни." else "Издишай."
             else -> ""
         }
     }

@@ -640,7 +640,7 @@ class ScreenshotTest {
     @Test fun workoutBreathInhale() {
         val now = SystemClock.elapsedRealtime() + 1_500
         val ticker = mutableLongStateOf(now)
-        shot("53-workout-breath-inhale") { WorkoutContent(breathLive(now, BreathPattern.relax(), PhaseKind.INHALE, 2, 2_600), "Вдишай.", GpsStatus(), noActions, ticker) }
+        shot("53-workout-breath-inhale") { WorkoutContent(breathLive(now, BreathPattern.relax(), PhaseKind.INHALE, 2, 2_600), "Вдишай тихо, през носа.", GpsStatus(), noActions, ticker) }
     }
 
     @Test fun workoutBreathHoldBox() {
@@ -654,7 +654,7 @@ class ScreenshotTest {
         val now = SystemClock.elapsedRealtime() + 1_500
         val ticker = mutableLongStateOf(now)
         shot("55-workout-breath-exhale-narrow-light", ThemeMode.LIGHT) {
-            WorkoutContent(breathLive(now, BreathPattern.relax(), PhaseKind.EXHALE, 1, 3_100), "Издишай през устата.", GpsStatus(), noActions, ticker)
+            WorkoutContent(breathLive(now, BreathPattern.relax(), PhaseKind.EXHALE, 1, 3_100), "Издишай през устата, с леко свити устни.", GpsStatus(), noActions, ticker)
         }
     }
 

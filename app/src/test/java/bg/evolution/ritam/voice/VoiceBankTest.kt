@@ -6,6 +6,7 @@ import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.BgNumbers
 import bg.evolution.ritam.core.BgPhrases
 import bg.evolution.ritam.core.BgPosePhrases
+import bg.evolution.ritam.core.BreathPattern
 import bg.evolution.ritam.core.BreathTechnique
 import bg.evolution.ritam.core.I18n
 import bg.evolution.ritam.core.Lang
@@ -92,6 +93,16 @@ class VoiceBankTest {
         }
     }
 
+    /** Even at the slowest speaking rate a breath's instruction is over before the breath is. */
+    @Test fun breathingInstructionsFitTheirPhase() {
+        val phases = BreathPattern.relax().phases().distinctBy { it.kind }
+        assertThat(phases).hasSize(4)
+        for (v in VoicePreset.choices(Lang.BG)) for (p in phases) {
+            val text = BgPhrases.breath(p.kind, BreathTechnique.RELAX)
+            assertWithMessage("$v $text").that(VoiceBank.of(context, v)!!.say(text, rate = 0.6f).durationMs).isIn(Range.closed(1_500L, p.durationMs - 300))
+        }
+    }
+
     @Test fun onlyTheVoiceInUseStaysOpen() {
         val iva = VoiceBank.of(context, VoicePreset.IVA)
         assertThat(VoiceBank.of(context, VoicePreset.IVA)).isSameInstanceAs(iva)
@@ -170,7 +181,7 @@ class VoiceBankTest {
             }
             yieldAll(listOf(b.turnOver, b.otherLeg, b.tenLeft, b.rest, b.feel))
             for (sec in 1..3 * 3600) for (done in listOf(true, false)) yield(b.finished(sec * 1000L, done))
-            for (t in BreathTechnique.entries) for (k in PhaseKind.entries.filter { it.breath }) for (first in listOf(true, false)) yield(p.breath(k, t, first))
+            for (t in BreathTechnique.entries) for (k in PhaseKind.entries.filter { it.breath }) yield(p.breath(k, t))
         }
     }
 }
