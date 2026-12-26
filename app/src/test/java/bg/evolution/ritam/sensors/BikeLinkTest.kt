@@ -43,7 +43,7 @@ class ShadowBikeGatt : ShadowBluetoothGatt() {
     @Implementation override fun discoverServices(): Boolean { asked += "services"; return true }
     @Implementation override fun getService(uuid: UUID): BluetoothGattService? = service?.takeIf { it.uuid == uuid }
     @Implementation override fun setCharacteristicNotification(c: BluetoothGattCharacteristic, on: Boolean): Boolean { asked += "notify $on"; return true }
-    @Implementation(minSdk = 33) override fun writeDescriptor(d: BluetoothGattDescriptor, value: ByteArray): Int { asked += "subscribe"; return BluetoothStatusCodes.SUCCESS }
+    @Implementation(minSdk = 33) override fun writeDescriptor(d: BluetoothGattDescriptor, value: ByteArray): Int { asked += if (value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) "subscribe" else "unsubscribe"; return BluetoothStatusCodes.SUCCESS }
     @Implementation fun readCharacteristic(c: BluetoothGattCharacteristic): Boolean { asked += "read"; return true }
 }
 
@@ -90,14 +90,122 @@ class BikeLinkTest {
     private fun drop(status: Int = 8) = answers.onConnectionStateChange(gatt, status, BluetoothProfile.STATE_DISCONNECTED)
 
     /** From the connection to the first numbers, step by step as the bike answers. */
-    private fun upTo(message: ByteArray = BikeMessage.of(speedKmh = 0.0, cadence = 0, power = 0, battery = 81, odometerM = 4_213_777, standing = true)) {
+    private fun upTo(message: ByteArray = BikeMessage.of(speedKmh = 0.0, cadence = 0, power = 0, battery = 81, odometerM = 4_213_777, standing = true), mtu: Int = 247) {
         connect()
         pass(BikeLink.SETTLE_MS)
-        answers.onMtuChanged(gatt, 247, 0)
+        answers.onMtuChanged(gatt, mtu, 0)
         gatt.end().service = service
         answers.onServicesDiscovered(gatt, 0)
         answers.onDescriptorWrite(gatt, liveData.descriptors[0], 0)
         answers.onCharacteristicRead(gatt, liveData, message, 0)
+    }
+
+    /** Time passes for a bike that answers every question for its numbers at once, with [answer]. */
+    private fun answering(ms: Long, answer: () -> ByteArray?) {
+        val end = gatt.end()
+        var before = end.asked.count { it == "read" }
+        repeat((ms / 500).toInt()) {
+            pass(500)
+            if (gatt.end() !== end) return
+            val reads = end.asked.count { it == "read" }
+            if (reads > before) answer()?.let { answers.onCharacteristicRead(gatt, liveData, it, 0) }
+            before = reads
+        }
+    }
+
+    /** What a real Purion 200 did: it answered, and there was nothing in the answer. */
+    @Test fun aFirstAnswerWithNothingInIt() {
+        link.hold(this)
+        upTo(ByteArray(0))
+        // That is no reason to say that the numbers are here, nor to give up.
+        assertThat(link.state.value.link).isEqualTo(Link.CONNECTING)
+        assertThat(found).isEmpty()
+        answering(5_000) { ByteArray(0) }
+        assertThat(link.state.value).isEqualTo(BikeState(Link.QUIET, name = "smart system eBike"))
+        assertThat(asked.count { it == "read" }).isAtLeast(3)
+        // The time and the light are not what the rider wants to see.
+        answering(2_000) { BikeMessage.number(11, 1_798_000_000) + BikeMessage.number(17, 1) }
+        assertThat(link.state.value.link).isEqualTo(Link.QUIET)
+        answering(2_000) { BikeMessage.of(speedKmh = 0.0, battery = 81) }
+        assertThat(link.state.value).isEqualTo(BikeState(Link.LIVE, BikeData(speedKmh = 0.0, battery = 81), "smart system eBike"))
+        assertThat(found).containsExactly(bike.address to "smart system eBike")
+        assertThat(gatts()).hasSize(1)
+        assertThat(link.notes.value.joinToString("\n")).containsMatch("read 0 B  ×[34]")
+        assertThat(link.notes.value.last()).endsWith("read 4 B  1=0 10=81")
+    }
+
+    @Test fun aBikeThatStaysSilent() {
+        link.hold(this)
+        upTo(ByteArray(0))
+        answering(BikeLink.RENEW_MS + 500) { ByteArray(0) }
+        // First it is asked anew to tell what changes…
+        assertThat(asked.takeLast(1)).containsExactly("unsubscribe")
+        answers.onDescriptorWrite(gatt, liveData.descriptors[0], 0)
+        assertThat(asked.takeLast(2)).containsExactly("notify true", "subscribe").inOrder()
+        answers.onDescriptorWrite(gatt, liveData.descriptors[0], 0)
+        assertThat(asked.last()).isEqualTo("read")
+        assertThat(link.state.value.link).isEqualTo(Link.QUIET)
+        answering(BikeLink.RECONNECT_MS) { ByteArray(0) }
+        pass(2_000)
+        // …then everything starts over, without the message on the screen coming and going.
+        assertThat(gatts()).hasSize(2)
+        assertThat(gatts().first().end().isClosed).isTrue()
+        assertThat(asked.count { it == "unsubscribe" }).isEqualTo(0)
+        assertThat(link.state.value.link).isEqualTo(Link.QUIET)
+        upTo(ByteArray(0))
+        assertThat(link.state.value.link).isEqualTo(Link.QUIET)
+        // The next time it waits longer.
+        answering(BikeLink.RENEW_MS + 500) { ByteArray(0) }
+        repeat(2) { answers.onDescriptorWrite(gatt, liveData.descriptors[0], 0) }
+        answering(BikeLink.RECONNECT_MS) { ByteArray(0) }
+        assertThat(gatts()).hasSize(2)
+        answers.onCharacteristicChanged(gatt, liveData, BikeMessage.of(battery = 80))
+        assertThat(link.state.value.live).isTrue()
+        // However long it lasts, the notes stay short.
+        assertThat(link.notes.value.size).isAtMost(40)
+    }
+
+    @Test fun aBikeThatTellsByItselfIsNotAsked() {
+        link.hold(this)
+        upTo()
+        val before = asked.count { it == "read" }
+        repeat(20) { pass(1_000); answers.onCharacteristicChanged(gatt, liveData, BikeMessage.of(speedKmh = 20.0 + it)) }
+        assertThat(asked.count { it == "read" }).isEqualTo(before)
+        assertThat(link.state.value.data.speedKmh).isEqualTo(39.0)
+        // It tells nothing any more, but answers.
+        answering(6_000) { BikeMessage.of(speedKmh = 0.0, battery = 80) }
+        assertThat(asked.count { it == "read" }).isGreaterThan(before)
+        assertThat(link.state.value.data).isEqualTo(BikeData(0.0, 0, 0, 80, 4_213_777, true))
+        // Not even that: old numbers are not kept on the screen.
+        pass(BikeLink.STALE_MS + 2_500)
+        assertThat(link.state.value).isEqualTo(BikeState(Link.QUIET, name = "smart system eBike"))
+    }
+
+    /** Where the phone doesn't get the larger message size, what the bike tells arrives cut at 20 bytes. */
+    @Test fun messagesCutShort() {
+        link.hold(this)
+        upTo(ByteArray(0), mtu = 23)
+        val long = BikeMessage.of(speedKmh = 21.4, cadence = 74, power = 164) + BikeMessage.number(9, 48_000) + BikeMessage.number(11, 1_798_000_000) + BikeMessage.of(battery = 81, odometerM = 4_213_777)
+        assertThat(long.size).isGreaterThan(20)
+        // Cut right between two numbers: nothing about the message itself shows it.
+        assertThat(BikeLiveData.merge(BikeData(), long.copyOf(20))!!.whole).isTrue()
+        answers.onCharacteristicChanged(gatt, liveData, long.copyOf(20))
+        assertThat(link.state.value.data).isEqualTo(BikeData(21.4, 74, 164, 81))
+        // So the rest is asked for: a read brings all of it.
+        val before = asked.count { it == "read" }
+        repeat(6) { pass(500); answers.onCharacteristicChanged(gatt, liveData, long.copyOf(20)) }
+        assertThat(asked.count { it == "read" }).isGreaterThan(before)
+        answers.onCharacteristicRead(gatt, liveData, long, 0)
+        assertThat(link.state.value.data.odometerM).isEqualTo(4_213_777)
+    }
+
+    @Test fun readsThatFail() {
+        link.hold(this)
+        upTo()
+        repeat(4) { answers.onCharacteristicRead(gatt, liveData, ByteArray(0), 133) }
+        assertThat(link.state.value.link).isEqualTo(Link.SEARCHING)
+        pass(1_100)
+        assertThat(gatts()).hasSize(2)
     }
 
     @Test fun fromThePairingToTheNumbers() {
@@ -117,7 +225,7 @@ class BikeLinkTest {
         assertThat(asked).containsExactly("mtu 247", "services", "notify true", "subscribe").inOrder()
         answers.onDescriptorWrite(gatt, liveData.descriptors[0], 0)
         assertThat(asked.last()).isEqualTo("read")
-        // A single change that comes before the whole picture isn't shown yet, but isn't lost either.
+        // A single change may come before the whole picture.
         answers.onCharacteristicChanged(gatt, liveData, BikeMessage.of(battery = 82))
         assertThat(found).containsExactly(bike.address to "smart system eBike")
         answers.onCharacteristicRead(gatt, liveData, BikeMessage.of(speedKmh = 0.0, battery = 81, odometerM = 100), 0)
@@ -130,7 +238,7 @@ class BikeLinkTest {
         // Nothing was ever paired by us.
         assertThat(found).hasSize(1)
         assertThat(bike.bondState).isEqualTo(BluetoothDevice.BOND_BONDED)
-        pass(60_000)
+        answering(60_000) { BikeMessage.of(speedKmh = 21.4) }
         assertThat(gatts()).hasSize(1)
     }
 
@@ -256,7 +364,7 @@ class BikeLinkTest {
         link.release("home")
         pass(500)
         link.hold("workout")
-        pass(60_000)
+        answering(60_000) { BikeMessage.of(battery = 81) }
         assertThat(link.state.value.live).isTrue()
         assertThat(gatts()).hasSize(1)
         link.release("workout")

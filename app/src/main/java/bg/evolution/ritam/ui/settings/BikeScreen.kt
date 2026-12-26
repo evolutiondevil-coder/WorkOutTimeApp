@@ -1,6 +1,7 @@
 package bg.evolution.ritam.ui.settings
 
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -32,13 +33,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,6 +52,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import bg.evolution.ritam.AppGraph
+import bg.evolution.ritam.BuildConfig
 import bg.evolution.ritam.core.Fmt
 import bg.evolution.ritam.core.tr
 import bg.evolution.ritam.sensors.BikeState
@@ -78,6 +84,7 @@ fun BikeScreen(graph: AppGraph, onClose: () -> Unit) {
     val link = graph.bike
     val context = LocalContext.current
     val state by link.state.collectAsStateWithLifecycle()
+    val notes by link.notes.collectAsStateWithLifecycle()
     val s by graph.settings.flow.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val activity = LocalActivity.current
@@ -109,13 +116,14 @@ fun BikeScreen(graph: AppGraph, onClose: () -> Unit) {
             },
             forget = { scope.launch { graph.settings.setBike(null, null); onClose() } },
         ),
+        notes,
     )
 }
 
 @Composable
-internal fun BikeContent(state: BikeState, chosen: String?, paired: List<PairedDevice>, onClose: () -> Unit, actions: BikeActions = BikeActions()) {
+internal fun BikeContent(state: BikeState, chosen: String?, paired: List<PairedDevice>, onClose: () -> Unit, actions: BikeActions = BikeActions(), notes: List<String> = emptyList()) {
     val c = LocalRitam.current
-    val looking = state.link == Link.SEARCHING || state.link == Link.CONNECTING
+    val looking = state.link == Link.SEARCHING || state.link == Link.CONNECTING || state.link == Link.QUIET
     Box(Modifier.fillMaxSize()) {
         AuroraBackground(BikeAccent, intensity = 0.7f)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp)) {
@@ -144,8 +152,13 @@ internal fun BikeContent(state: BikeState, chosen: String?, paired: List<PairedD
             }
             if (!state.live) {
                 Spacer(Modifier.height(18.dp))
-                SectionTitle(tr("Как се свързва", "How to connect"))
-                Steps()
+                if (state.link == Link.QUIET) {
+                    SectionTitle(tr("Ако не тръгне само", "If it doesn’t start by itself"))
+                    Steps(quietSteps())
+                } else {
+                    SectionTitle(tr("Как се свързва", "How to connect"))
+                    Steps(connectSteps(), tr("Не добавяй телефона като „аксесоар“ във Flow. Не е нужно, а велосипедът може после да не се свързва с него.", "Don’t add the phone as an “accessory” in Flow. There is no need, and the bike may fail to connect to it afterwards."))
+                }
                 if (paired.isNotEmpty()) {
                     Spacer(Modifier.height(18.dp))
                     SectionTitle(tr("Сдвоени с телефона", "Paired with this phone"))
@@ -155,6 +168,10 @@ internal fun BikeContent(state: BikeState, chosen: String?, paired: List<PairedD
             if (chosen != null) {
                 Spacer(Modifier.height(18.dp))
                 PillButton(tr("Забрави велосипеда", "Forget this bike"), null, actions.forget)
+            }
+            if (notes.isNotEmpty()) {
+                Spacer(Modifier.height(18.dp))
+                Details(notes)
             }
             Spacer(Modifier.height(30.dp))
         }
@@ -205,6 +222,7 @@ private fun Problem(state: BikeState, actions: BikeActions) {
         Link.BLUETOOTH_OFF -> tr("Bluetooth е изключен", "Bluetooth is off") to tr("Включи го, за да се свърже велосипедът.", "Turn it on so that the bike can connect.")
         Link.NOT_PAIRED -> tr("Няма сдвоен велосипед", "No bike paired") to tr("Сдвои го първо в приложението eBike Flow на този телефон.", "Pair it first in the eBike Flow app on this phone.")
         Link.CONNECTING -> tr("Намерен е", "Found it") to tr("Чета данните…", "Reading the numbers…")
+        Link.QUIET -> tr("Свързан, но още без данни", "Connected, but no numbers yet") to tr("Велосипедът отговаря, но не подава числа. Ритъм го пита отново на всеки две секунди.", "The bike answers but gives no numbers. Ritam asks it again every two seconds.")
         Link.NO_LIVE_DATA -> tr("Нужно е обновяване", "Update needed") to tr("Велосипедът отговаря, но софтуерът му още не дава данните си на други приложения. Обнови го от Flow до версия 19 или по-нова.", "The bike answers, but its software doesn’t share its numbers with other apps yet. Update it from Flow to version 19 or newer.")
         else -> tr("Търся велосипеда…", "Looking for the bike…") to tr("Включи го и застани до него. Първият път може да отнеме до половин минута.", "Turn it on and stand next to it. The first time can take up to half a minute.")
     }
@@ -224,18 +242,26 @@ private fun Problem(state: BikeState, actions: BikeActions) {
     }
 }
 
+private fun connectSteps() = listOf(
+    tr(
+        "Обнови велосипеда през eBike Flow: нужна е версия 19 или по-нова. Виж я в Настройки → Моят eBike → Компоненти.",
+        "Update the bike with eBike Flow: it needs version 19 or newer. See it under Settings → My eBike → Components.",
+    ),
+    tr("Сдвои го с Flow на този телефон, ако още не е.", "Pair it with Flow on this phone, if it isn’t yet."),
+    tr("Включи велосипеда и застани до него. Ритъм го намира сам и само чете данните.", "Turn on the bike and stand next to it. Ritam finds it by itself and only reads its numbers."),
+)
+
+/** For a bike that answers without telling anything. */
+private fun quietSteps() = listOf(
+    tr("Провери дали велосипедът е включен и дисплеят му свети.", "Check that the bike is on and its display is lit."),
+    tr("Изключи го от бутона, изчакай десет секунди и го включи отново. Остави този екран отворен.", "Turn it off with its button, wait ten seconds and turn it on again. Leave this screen open."),
+    tr("Завърти педалите или го бутни няколко метра.", "Turn the pedals or push it a few metres."),
+)
+
 @Composable
-private fun Steps() {
+private fun Steps(steps: List<String>, warning: String? = null) {
     val c = LocalRitam.current
     GlassCard(Modifier.fillMaxWidth()) {
-        val steps = listOf(
-            tr(
-                "Обнови велосипеда през eBike Flow: нужна е версия 19 или по-нова. Виж я в Настройки → Моят eBike → Компоненти.",
-                "Update the bike with eBike Flow: it needs version 19 or newer. See it under Settings → My eBike → Components.",
-            ),
-            tr("Сдвои го с Flow на този телефон, ако още не е.", "Pair it with Flow on this phone, if it isn’t yet."),
-            tr("Включи велосипеда и застани до него. Ритъм го намира сам и само чете данните.", "Turn on the bike and stand next to it. Ritam finds it by itself and only reads its numbers."),
-        )
         steps.forEachIndexed { i, text ->
             if (i > 0) Spacer(Modifier.height(12.dp))
             Row {
@@ -244,11 +270,32 @@ private fun Steps() {
                 Text(text, style = MaterialTheme.typography.bodyMedium, color = c.text, modifier = Modifier.weight(1f))
             }
         }
+        if (warning != null) {
+            Spacer(Modifier.height(12.dp))
+            Text(warning, style = MaterialTheme.typography.bodySmall, color = c.muted)
+        }
+    }
+}
+
+/** What passed between the phone and the bike, to be sent along when something doesn't work. */
+@Composable
+internal fun Details(notes: List<String>, opened: Boolean = false) {
+    val c = LocalRitam.current
+    val context = LocalContext.current
+    var open by rememberSaveable { mutableStateOf(opened) }
+    if (!open) return PillButton(tr("Технически подробности", "Technical details"), null) { open = true }
+    val head = "Ritam ${BuildConfig.VERSION_NAME} · Android ${Build.VERSION.RELEASE} · ${Build.MANUFACTURER} ${Build.MODEL}"
+    SectionTitle(tr("Технически подробности", "Technical details"))
+    GlassCard(Modifier.fillMaxWidth()) {
+        Text(head, style = MaterialTheme.typography.bodySmall, color = c.text)
+        Spacer(Modifier.height(8.dp))
+        // As the bike says it, for whoever is going to look into it.
+        Text(notes.joinToString("\n"), style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 16.sp), color = c.muted)
         Spacer(Modifier.height(12.dp))
-        Text(
-            tr("Не добавяй телефона като „аксесоар“ във Flow. Не е нужно, а велосипедът може после да не се свързва с него.", "Don’t add the phone as an “accessory” in Flow. There is no need, and the bike may fail to connect to it afterwards."),
-            style = MaterialTheme.typography.bodySmall, color = c.muted,
-        )
+        PillButton(tr("Изпрати", "Send"), BikeAccent) {
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, head + "\n" + notes.joinToString("\n"))
+            runCatching { context.startActivity(Intent.createChooser(send, null)) }
+        }
     }
 }
 

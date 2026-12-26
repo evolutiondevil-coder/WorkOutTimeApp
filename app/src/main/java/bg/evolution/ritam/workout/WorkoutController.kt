@@ -166,6 +166,7 @@ class WorkoutController(private val graph: AppGraph) {
     /** What the bike says right now, null while it isn't connected. */
     private var bike: BikeData? = null
     private var bikeLostAt = 0L
+    private var bikeSince = 0L
     /** Whether the voice has said that the bike is connected; no longer after it said that it isn't. */
     private var bikeGreeted = false
     /** A ride that hasn't begun to move isn't paused for standing still. */
@@ -689,6 +690,7 @@ class WorkoutController(private val graph: AppGraph) {
         val e = engine ?: return
         val t = now()
         if (b.live) {
+            if (bike == null) bikeSince = t
             bike = b.data
             bikeLostAt = 0
             countOdometer(t)
@@ -727,7 +729,8 @@ class WorkoutController(private val graph: AppGraph) {
         if (e.status == WorkoutStatus.RUNNING) {
             meter.tick(e.activeMs(t), speedAt(t), bike)
             val battery = bike?.battery
-            if (bike != null && !bikeGreeted) {
+            // The battery may come a little after the rest.
+            if (bike != null && !bikeGreeted && (battery != null || t - bikeSince > 10_000)) {
                 bikeGreeted = true
                 say(Phrases.bikeConnected(battery))
             }

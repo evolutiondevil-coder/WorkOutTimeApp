@@ -470,7 +470,7 @@ private fun GpsDot(live: LiveWorkout, gps: GpsStatus) {
 private fun BikeDot(link: BikeState.Link) {
     val color = when (link) {
         BikeState.Link.LIVE -> Color(0xFF34D399)
-        BikeState.Link.SEARCHING, BikeState.Link.CONNECTING -> Color(0xFFFBBF24)
+        BikeState.Link.SEARCHING, BikeState.Link.CONNECTING, BikeState.Link.QUIET -> Color(0xFFFBBF24)
         else -> Color(0xFFF87171)
     }
     Icon(Icons.Rounded.ElectricBike, if (link == BikeState.Link.LIVE) tr("Велосипедът е свързан", "Bike connected") else tr("Няма връзка с велосипеда", "No link with the bike"), tint = color, modifier = Modifier.size(22.dp))

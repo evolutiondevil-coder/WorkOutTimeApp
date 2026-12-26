@@ -518,6 +518,7 @@ internal fun BikePill(bike: BikeState, known: Boolean, onClick: () -> Unit) {
         !known -> tr("Свържи Bosch велосипед", "Connect a Bosch bike") to BikeAccent.ink(LocalRitam.current.dark)
         bike.live && battery != null -> tr("Батерия $battery%", "Battery $battery%") to if (battery > RideMeter.LOW.first()) Color(0xFF34D399) else Color(0xFFFBBF24)
         bike.live -> tr("Свързан", "Connected") to Color(0xFF34D399)
+        bike.link == BikeState.Link.QUIET -> tr("Свързан, още без данни", "Connected, no numbers yet") to Color(0xFFFBBF24)
         bike.link == BikeState.Link.CONNECTING -> tr("Свързване…", "Connecting…") to Color(0xFFFBBF24)
         bike.link == BikeState.Link.SEARCHING -> tr("Включи велосипеда", "Turn on the bike") to Color(0xFFFBBF24)
         bike.link == BikeState.Link.IDLE -> tr("Велосипедът се търси…", "Looking for the bike…") to muted

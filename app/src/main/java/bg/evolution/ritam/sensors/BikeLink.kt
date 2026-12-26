@@ -40,6 +40,8 @@ data class BikeState(val link: Link = Link.IDLE, val data: BikeData = BikeData()
         SEARCHING,
         /** The bike answers; its numbers aren't here yet. */
         CONNECTING,
+        /** Connected, but the bike has nothing to tell, or has stopped telling. It is asked again and again. */
+        QUIET,
         /** The bike answers, but its software is too old to tell its numbers. */
         NO_LIVE_DATA,
         LIVE,
@@ -76,6 +78,23 @@ class BikeLink(
     private val users = LinkedHashSet<Any>()
     private val sessions = ArrayList<Session>()
     private var receiver: BroadcastReceiver? = null
+
+    /** What has passed between the phone and the bike lately, line by line, for when something goes wrong. */
+    private val _notes = MutableStateFlow<List<String>>(emptyList())
+    val notes: StateFlow<List<String>> = _notes.asStateFlow()
+    private var notesFrom = 0L
+    private var lastNote = ""
+    private var sameNotes = 0
+
+    private fun note(text: String) {
+        val now = SystemClock.elapsedRealtime()
+        if (_notes.value.isEmpty()) notesFrom = now
+        val old = if (text == lastNote) { sameNotes++; _notes.value.dropLast(1) } else { sameNotes = 1; lastNote = text; _notes.value }
+        val sec = (now - notesFrom) / 100
+        // The first lines tell how it began, the last ones how it is now.
+        val kept = if (old.size < MAX_NOTES) old else old.take(MAX_NOTES / 2) + old.takeLast(MAX_NOTES / 2 - 1)
+        _notes.value = kept + ("${sec / 10}.${sec % 10}  $text" + if (sameNotes > 1) "  ×$sameNotes" else "")
+    }
 
     val supported: Boolean get() = manager?.adapter != null && context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)
     val enabled: Boolean get() = runCatching { manager?.adapter?.isEnabled }.getOrNull() == true
@@ -175,6 +194,18 @@ class BikeLink(
         private var refusals = 0
         private var data = BikeData()
 
+        /** When the bike was last heard to tell a number, and when it last told a whole message. */
+        private var heardAt = 0L
+        private var wholeAt = 0L
+        /** Since when it hasn't told anything, 0 while it does; and what was done about it. */
+        private var quietAt = 0L
+        private var renewed = false
+        private var readFailures = 0
+        /** How much fits in one message; what the bike tells by itself is cut there without a word. */
+        private var mtu = SMALLEST_MTU
+        private var patience = RECONNECT_MS
+        private val seen = HashSet<String>()
+
         private fun later(ms: Long, what: () -> Unit) { main.postAtTime(what, token, SystemClock.uptimeMillis() + ms) }
 
         @SuppressLint("MissingPermission")
@@ -186,9 +217,15 @@ class BikeLink(
                 return
             }
             data = BikeData()
+            quietAt = 0
+            renewed = false
+            readFailures = 0
+            mtu = SMALLEST_MTU
+            seen.clear()
             step = Step.OPENING
             // Once straight away; then the phone waits by itself for the bike to be turned on.
             val wait = misses > 0
+            note(if (wait) "connect, waiting" else "connect")
             gatt = runCatching {
                 device.connectGatt(context, wait, callback, BluetoothDevice.TRANSPORT_LE, BluetoothDevice.PHY_LE_1M_MASK, main)
             }.getOrNull()
@@ -224,6 +261,7 @@ class BikeLink(
             @SuppressLint("MissingPermission")
             override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
                 if (g != gatt) return
+                note((if (newState == BluetoothProfile.STATE_CONNECTED) "connected" else "disconnected") + " ($status)")
                 if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
                     if (step != Step.OPENING) return
                     if (_state.value.link == BikeState.Link.SEARCHING) show(BikeState.Link.CONNECTING, nameOf(device))
@@ -245,13 +283,17 @@ class BikeLink(
 
             @SuppressLint("MissingPermission")
             override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
-                if (g != gatt || step != Step.SIZING) return
+                if (g != gatt) return
+                note("mtu $mtu ($status)")
+                if (status == BluetoothGatt.GATT_SUCCESS) this@Session.mtu = mtu
+                if (step != Step.SIZING) return
                 expect(Step.DISCOVERING, g.discoverServices())
             }
 
             @SuppressLint("MissingPermission")
             override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
                 if (g != gatt || step != Step.DISCOVERING) return
+                note("services ($status) " + runCatching { g.services }.getOrNull().orEmpty().joinToString(" ") { shortOf(it.uuid) })
                 if (status != BluetoothGatt.GATT_SUCCESS) return again()
                 val ch = g.getService(SERVICE)?.getCharacteristic(LIVE_DATA)
                 val ccc = ch?.getDescriptor(HeartRateMonitor.CCC)
@@ -262,20 +304,18 @@ class BikeLink(
             @SuppressLint("MissingPermission")
             private fun subscribe(g: BluetoothGatt, ch: BluetoothGattCharacteristic, ccc: BluetoothGattDescriptor) {
                 g.setCharacteristicNotification(ch, true)
-                val asked = if (Build.VERSION.SDK_INT >= 33) {
-                    g.writeDescriptor(ccc, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == BluetoothStatusCodes.SUCCESS
-                } else {
-                    @Suppress("DEPRECATION")
-                    ccc.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                    @Suppress("DEPRECATION")
-                    g.writeDescriptor(ccc)
-                }
-                expect(Step.SUBSCRIBING, asked)
+                expect(Step.SUBSCRIBING, write(g, ccc, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE))
             }
 
             @SuppressLint("MissingPermission")
             override fun onDescriptorWrite(g: BluetoothGatt, ccc: BluetoothGattDescriptor, status: Int) {
-                if (g != gatt || step != Step.SUBSCRIBING) return
+                if (g != gatt) return
+                if (step == Step.RENEWING) {
+                    note("unsubscribed ($status)")
+                    return subscribe(g, ccc.characteristic, ccc)
+                }
+                if (step != Step.SUBSCRIBING) return
+                note("subscribed ($status)")
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     // Refused until the link is encrypted, which the phone sees to meanwhile.
                     if (refusals++ >= MAX_REFUSALS) { refusals = 0; return again() }
@@ -285,13 +325,23 @@ class BikeLink(
                     return
                 }
                 refusals = 0
-                // From now on it tells what changes; how things are now it has to be asked once.
-                expect(Step.READING, g.readCharacteristic(ccc.characteristic))
+                // From now on it tells what changes; how things are now it has to be asked.
+                step = Step.LISTENING
+                wholeAt = 0
+                main.removeCallbacksAndMessages(token)
+                ask(g, ccc.characteristic)
             }
 
             override fun onCharacteristicRead(g: BluetoothGatt, ch: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
                 if (g != gatt || ch.uuid != LIVE_DATA) return
-                if (status == BluetoothGatt.GATT_SUCCESS) told(value) else if (step == Step.READING) again()
+                if (step != Step.LISTENING && step != Step.LIVE) return
+                if (status == BluetoothGatt.GATT_SUCCESS) {
+                    readFailures = 0
+                    told("read", value, full = false)
+                } else {
+                    note("read ($status)")
+                    if (++readFailures >= MAX_REFUSALS) again()
+                }
             }
 
             @Deprecated("Deprecated in Java")
@@ -301,7 +351,7 @@ class BikeLink(
             }
 
             override fun onCharacteristicChanged(g: BluetoothGatt, ch: BluetoothGattCharacteristic, value: ByteArray) {
-                if (g == gatt && ch.uuid == LIVE_DATA) told(value)
+                if (g == gatt && ch.uuid == LIVE_DATA) told("told", value, full = value.size >= mtu - 3)
             }
 
             @Deprecated("Deprecated in Java")
@@ -319,14 +369,71 @@ class BikeLink(
             later(60_000, ::open)
         }
 
-        private fun told(message: ByteArray) {
-            data = BikeLiveData.merge(data, message) ?: return
+        @SuppressLint("MissingPermission")
+        private fun write(g: BluetoothGatt, ccc: BluetoothGattDescriptor, value: ByteArray): Boolean = if (Build.VERSION.SDK_INT >= 33) {
+            g.writeDescriptor(ccc, value) == BluetoothStatusCodes.SUCCESS
+        } else {
+            @Suppress("DEPRECATION")
+            ccc.value = value
+            @Suppress("DEPRECATION")
+            g.writeDescriptor(ccc)
+        }
+
+        /**
+         * Asks the bike for everything it knows, over and over, unless it has just told it by
+         * itself. Once isn't enough: the first answer has been seen to come back empty, and a
+         * silent bike looks the same as one with nothing new to say.
+         */
+        @SuppressLint("MissingPermission")
+        private fun ask(g: BluetoothGatt, ch: BluetoothGattCharacteristic) {
+            val now = SystemClock.uptimeMillis()
+            if (step == Step.LIVE && now - heardAt > STALE_MS) {
+                // Old numbers are worse than none: the GPS takes over.
+                note("silent")
+                step = Step.LISTENING
+                data = BikeData()
+                show(BikeState.Link.QUIET, nameOf(device))
+            }
+            if (step == Step.LISTENING) {
+                if (quietAt == 0L) quietAt = now
+                val quiet = now - quietAt
+                if (quiet >= QUIET_MS && sessions.none { it !== this && it.step == Step.LIVE }) show(BikeState.Link.QUIET, nameOf(device))
+                if (quiet >= RENEW_MS && !renewed) {
+                    val ccc = ch.getDescriptor(HeartRateMonitor.CCC)
+                    // Refused while another question is still open; then it is done the next time.
+                    renewed = ccc == null || write(g, ccc, BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE)
+                    if (renewed && ccc != null) return expect(Step.RENEWING, true)
+                }
+                if (quiet >= patience) {
+                    // Nothing helps but to start over, less and less often: the bike may just be asleep.
+                    patience = (patience * 2).coerceAtMost(MAX_PATIENCE_MS)
+                    forget()
+                    misses = 0
+                    return later(1_500, ::open)
+                }
+            }
+            if (now - wholeAt >= ASK_MS || data.battery == null || data.speedKmh == null) g.readCharacteristic(ch)
+            later(ASK_MS) { ask(g, ch) }
+        }
+
+        /** [full]: there was no room for more, so there may have been more. */
+        private fun told(how: String, message: ByteArray, full: Boolean) {
+            if (step != Step.LISTENING && step != Step.LIVE) return
+            val what = BikeLiveData.describe(message)
+            // Once a second would fill the notes: only what is new about a message is written down.
+            if (seen.add(how + what.replace(Regex("=[^ ]*"), "")) || step == Step.LISTENING) note("$how ${message.size} B  $what".trim())
+            val t = BikeLiveData.merge(data, message) ?: return
+            val now = SystemClock.uptimeMillis()
+            if (t.numbers == 0) return
+            data = t.data
+            heardAt = now
+            if (t.whole && !full) wholeAt = now
             if (step != Step.LIVE) {
-                // What comes before the bike was asked for everything may hold a single number.
-                if (step != Step.READING) return
                 step = Step.LIVE
-                main.removeCallbacksAndMessages(token)
                 misses = 0
+                quietAt = 0
+                renewed = false
+                patience = RECONNECT_MS
                 sessions.filter { it !== this }.forEach(Session::close)
                 sessions.retainAll { it === this }
                 if (chosen() != device.address) onFound(device.address, nameOf(device))
@@ -335,19 +442,31 @@ class BikeLink(
         }
     }
 
-    private enum class Step { CLOSED, OPENING, SETTLING, SIZING, DISCOVERING, SUBSCRIBING, READING, LIVE }
+    private enum class Step { CLOSED, OPENING, SETTLING, SIZING, DISCOVERING, SUBSCRIBING, RENEWING, LISTENING, LIVE }
 
     companion object {
         val SERVICE: UUID = UUID.fromString("0000eb20-eaa2-11e9-81b4-2a2ae2dbcce4")
         val LIVE_DATA: UUID = UUID.fromString("0000eb21-eaa2-11e9-81b4-2a2ae2dbcce4")
         const val MTU = 247
+        private const val SMALLEST_MTU = 23
         internal const val SETTLE_MS = 2_500L
         internal const val ANSWER_MS = 12_000L
         internal const val LINGER_MS = 10_000L
+        /** How often the bike is asked when it doesn't tell by itself, and what is done when it stays silent. */
+        internal const val ASK_MS = 2_000L
+        internal const val QUIET_MS = 4_000L
+        internal const val RENEW_MS = 12_000L
+        internal const val RECONNECT_MS = 30_000L
+        private const val MAX_PATIENCE_MS = 240_000L
+        internal const val STALE_MS = 10_000L
+        private const val MAX_NOTES = 40
         private const val MAX_REFUSALS = 4
         private const val MAX_AT_ONCE = 3
         private val LINGER = Any()
         private val NAMES = listOf("smart system", "ebike", "e-bike", "bosch", "purion", "kiox", "brc3")
+
+        /** "eb20" for the long number of Bosch's own service, "180a" for a standard one. */
+        private fun shortOf(id: UUID) = id.toString().substring(4, 8)
 
         internal fun isBike(name: String): Boolean = name.lowercase().let { n -> NAMES.any { it in n } }
     }

@@ -27,6 +27,7 @@ import bg.evolution.ritam.sensors.BikeData
 import bg.evolution.ritam.sensors.BikeState
 import bg.evolution.ritam.sensors.PairedDevice
 import bg.evolution.ritam.ui.settings.BikeContent
+import bg.evolution.ritam.ui.settings.Details
 import bg.evolution.ritam.ui.workout.TellsList
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -399,6 +400,13 @@ class ScreenshotTest {
 
     @Test @Config(qualifiers = "bg-w411dp-h1100dp-xxhdpi") fun bikeNotPaired() = bikeShot("115-bike-not-paired", BikeState(BikeState.Link.NOT_PAIRED), paired = listOf(PairedDevice("AA:CC", "JBL Flip 5", false)))
     @Test @Config(qualifiers = "bg-w411dp-h1100dp-xxhdpi") fun bikeSearching() = bikeShot("116-bike-searching", BikeState(BikeState.Link.SEARCHING, name = ebike), "AA:BB", listOf(PairedDevice("AA:BB", ebike, true)))
+    private val bikeNotes = listOf("0.0  connect", "1.1  connected (0)", "3.7  mtu 517 (0)", "4.4  services (0) 1800 1801 180a eb20 fe02", "4.5  subscribed (0)", "4.6  read 0 B", "16.7  read 0 B  ×7", "16.8  unsubscribed (0)", "16.9  subscribed (0)", "29.1  read 0 B  ×6")
+
+    @Test @Config(qualifiers = "bg-w411dp-h1250dp-xxhdpi") fun bikeQuiet() =
+        shot("120-bike-quiet", ThemeMode.DARK) { BikeContent(BikeState(BikeState.Link.QUIET, name = ebike), "AA:BB", listOf(PairedDevice("AA:BB", ebike, true)), onClose = {}, notes = bikeNotes) }
+    @Test fun bikeDetails() = shot("121-bike-details", ThemeMode.LIGHT) { Column(Modifier.padding(20.dp)) { Details(bikeNotes, opened = true) } }
+    @Test @Config(qualifiers = NARROW) fun homeBikeQuiet() = homeBike("122-home-bike-quiet", bike = BikeState(BikeState.Link.QUIET, name = ebike))
+
     @Test fun bikeLive() = bikeShot("117-bike-live", BikeState(BikeState.Link.LIVE, riding, ebike), "AA:BB")
     @Test fun bikeLiveLight() = bikeShot("118-bike-live-light", BikeState(BikeState.Link.LIVE, riding, ebike), "AA:BB", theme = ThemeMode.LIGHT)
     @Test @Config(qualifiers = NARROW) fun bikeOldSoftware() = bikeShot("119-bike-old-software", BikeState(BikeState.Link.NO_LIVE_DATA, name = ebike), theme = ThemeMode.LIGHT)
