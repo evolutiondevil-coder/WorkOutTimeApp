@@ -27,7 +27,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
 
 /** How the link with the bike is doing, and what the bike last told over it. */
-data class BikeState(val link: Link = Link.IDLE, val data: BikeData = BikeData(), val name: String? = null) {
+data class BikeState(
+    val link: Link = Link.IDLE,
+    val data: BikeData = BikeData(),
+    val name: String? = null,
+    /** The version of the bike's software, e.g. "21.11.0". Only asked for when the numbers don't come. */
+    val software: String? = null,
+) {
     enum class Link {
         /** Nobody needs the bike right now. */
         IDLE,
@@ -42,7 +48,7 @@ data class BikeState(val link: Link = Link.IDLE, val data: BikeData = BikeData()
         CONNECTING,
         /** Connected, but the bike has nothing to tell, or has stopped telling. It is asked again and again. */
         QUIET,
-        /** The bike answers, but its software is too old to tell its numbers. */
+        /** The bike answers, but its software is too old to tell its numbers ([BikeState.software], when known). */
         NO_LIVE_DATA,
         LIVE,
     }
@@ -137,7 +143,7 @@ class BikeLink(
         sessions.clear()
     }
 
-    private fun show(link: BikeState.Link, name: String? = null) { _state.value = BikeState(link, name = name) }
+    private fun show(link: BikeState.Link, name: String? = null, software: String? = null) { _state.value = BikeState(link, name = name, software = software) }
 
     private fun begin() {
         listen()
@@ -205,6 +211,9 @@ class BikeLink(
         private var mtu = SMALLEST_MTU
         private var patience = RECONNECT_MS
         private val seen = HashSet<String>()
+        /** What is still to be asked about the bike itself, and the version of its software once known. */
+        private val about = ArrayDeque<BluetoothGattCharacteristic>()
+        private var software: String? = null
 
         private fun later(ms: Long, what: () -> Unit) { main.postAtTime(what, token, SystemClock.uptimeMillis() + ms) }
 
@@ -222,10 +231,13 @@ class BikeLink(
             readFailures = 0
             mtu = SMALLEST_MTU
             seen.clear()
+            about.clear()
             step = Step.OPENING
             // Once straight away; then the phone waits by itself for the bike to be turned on.
             val wait = misses > 0
-            note(if (wait) "connect, waiting" else "connect")
+            // With the link already up, held by eBike Flow, closing ours doesn't make the bike start afresh.
+            val up = runCatching { manager?.getConnectionState(device, BluetoothProfile.GATT) }.getOrNull() == BluetoothProfile.STATE_CONNECTED
+            note("connect" + (if (up) ", link already up" else "") + if (wait) ", waiting" else "")
             gatt = runCatching {
                 device.connectGatt(context, wait, callback, BluetoothDevice.TRANSPORT_LE, BluetoothDevice.PHY_LE_1M_MASK, main)
             }.getOrNull()
@@ -298,6 +310,8 @@ class BikeLink(
                 val ch = g.getService(SERVICE)?.getCharacteristic(LIVE_DATA)
                 val ccc = ch?.getDescriptor(HeartRateMonitor.CCC)
                 if (ch == null || ccc == null) return noLiveData()
+                g.getService(ABOUT)?.let { s -> about += ABOUT_WHAT.keys.mapNotNull(s::getCharacteristic) }
+                if (about.none { it.uuid == SOFTWARE }) note("no software version")
                 subscribe(g, ch, ccc)
             }
 
@@ -333,11 +347,19 @@ class BikeLink(
             }
 
             override fun onCharacteristicRead(g: BluetoothGatt, ch: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
-                if (g != gatt || ch.uuid != LIVE_DATA) return
+                if (g != gatt) return
+                ABOUT_WHAT[ch.uuid]?.let { what ->
+                    val text = if (status == BluetoothGatt.GATT_SUCCESS) clean(value) else "($status)"
+                    note("$what $text")
+                    if (ch.uuid == SOFTWARE && status == BluetoothGatt.GATT_SUCCESS) software = text.ifEmpty { null }
+                    return askAbout(g)
+                }
+                if (ch.uuid != LIVE_DATA) return
                 if (step != Step.LISTENING && step != Step.LIVE) return
                 if (status == BluetoothGatt.GATT_SUCCESS) {
                     readFailures = 0
                     told("read", value, full = false)
+                    if (step == Step.LISTENING) askAbout(g)
                 } else {
                     note("read ($status)")
                     if (++readFailures >= MAX_REFUSALS) again()
@@ -360,6 +382,19 @@ class BikeLink(
                 if (Build.VERSION.SDK_INT < 33) onCharacteristicChanged(g, ch, ch.value ?: return)
             }
         }
+
+        /**
+         * No numbers in the answer: is the bike's software too old for them? The next question about
+         * the bike itself goes out right after an answer, when nothing else is being asked.
+         */
+        @SuppressLint("MissingPermission")
+        private fun askAbout(g: BluetoothGatt) {
+            val ch = about.firstOrNull() ?: return
+            if (g.readCharacteristic(ch)) about.removeFirst()
+        }
+
+        /** Why no numbers come. The service for them is there long before the software fills it. */
+        private fun showQuiet() = show(if (tooOld(software)) BikeState.Link.NO_LIVE_DATA else BikeState.Link.QUIET, nameOf(device), software)
 
         private fun noLiveData() {
             forget()
@@ -392,12 +427,12 @@ class BikeLink(
                 note("silent")
                 step = Step.LISTENING
                 data = BikeData()
-                show(BikeState.Link.QUIET, nameOf(device))
+                showQuiet()
             }
             if (step == Step.LISTENING) {
                 if (quietAt == 0L) quietAt = now
                 val quiet = now - quietAt
-                if (quiet >= QUIET_MS && sessions.none { it !== this && it.step == Step.LIVE }) show(BikeState.Link.QUIET, nameOf(device))
+                if (quiet >= QUIET_MS && sessions.none { it !== this && it.step == Step.LIVE }) showQuiet()
                 if (quiet >= RENEW_MS && !renewed) {
                     val ccc = ch.getDescriptor(HeartRateMonitor.CCC)
                     // Refused while another question is still open; then it is done the next time.
@@ -448,6 +483,17 @@ class BikeLink(
         val SERVICE: UUID = UUID.fromString("0000eb20-eaa2-11e9-81b4-2a2ae2dbcce4")
         val LIVE_DATA: UUID = UUID.fromString("0000eb21-eaa2-11e9-81b4-2a2ae2dbcce4")
         const val MTU = 247
+
+        /** The standard service in which a device tells what it is. Its serial number is left alone. */
+        val ABOUT: UUID = UUID.fromString("0000180a-0000-1000-8000-00805f9b34fb")
+        val SOFTWARE: UUID = UUID.fromString("00002a28-0000-1000-8000-00805f9b34fb")
+        private val ABOUT_WHAT = linkedMapOf(
+            SOFTWARE to "software",
+            UUID.fromString("00002a26-0000-1000-8000-00805f9b34fb") to "firmware",
+            UUID.fromString("00002a24-0000-1000-8000-00805f9b34fb") to "model",
+        )
+        /** The first software with the Live Data Interface, May 2026. */
+        private const val FIRST_WITH_LIVE_DATA = 19
         private const val SMALLEST_MTU = 23
         internal const val SETTLE_MS = 2_500L
         internal const val ANSWER_MS = 12_000L
@@ -467,6 +513,12 @@ class BikeLink(
 
         /** "eb20" for the long number of Bosch's own service, "180a" for a standard one. */
         private fun shortOf(id: UUID) = id.toString().substring(4, 8)
+
+        private fun clean(text: ByteArray) = text.toString(Charsets.UTF_8).filter { it in ' '..'~' }.trim().take(24)
+
+        /** Only when the version is sure to be an older one: "18.4.0", but not "" or "BRC3800". */
+        internal fun tooOld(software: String?): Boolean =
+            software != null && Regex("""(\d{1,2})(\.\d+)+""").matchEntire(software)?.groupValues?.get(1)?.toInt()?.let { it in 1 until FIRST_WITH_LIVE_DATA } == true
 
         internal fun isBike(name: String): Boolean = name.lowercase().let { n -> NAMES.any { it in n } }
     }

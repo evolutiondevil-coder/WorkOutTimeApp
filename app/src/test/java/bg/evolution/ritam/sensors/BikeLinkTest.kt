@@ -38,13 +38,14 @@ import java.util.concurrent.TimeUnit
 class ShadowBikeGatt : ShadowBluetoothGatt() {
     val asked = ArrayList<String>()
     var service: BluetoothGattService? = null
+    var about: BluetoothGattService? = null
 
     @Implementation override fun requestMtu(mtu: Int): Boolean { asked += "mtu $mtu"; return true }
     @Implementation override fun discoverServices(): Boolean { asked += "services"; return true }
-    @Implementation override fun getService(uuid: UUID): BluetoothGattService? = service?.takeIf { it.uuid == uuid }
+    @Implementation override fun getService(uuid: UUID): BluetoothGattService? = listOfNotNull(service, about).firstOrNull { it.uuid == uuid }
     @Implementation override fun setCharacteristicNotification(c: BluetoothGattCharacteristic, on: Boolean): Boolean { asked += "notify $on"; return true }
     @Implementation(minSdk = 33) override fun writeDescriptor(d: BluetoothGattDescriptor, value: ByteArray): Int { asked += if (value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) "subscribe" else "unsubscribe"; return BluetoothStatusCodes.SUCCESS }
-    @Implementation fun readCharacteristic(c: BluetoothGattCharacteristic): Boolean { asked += "read"; return true }
+    @Implementation fun readCharacteristic(c: BluetoothGattCharacteristic): Boolean { asked += if (c.uuid == BikeLink.LIVE_DATA) "read" else "about " + c.uuid.toString().substring(4, 8); return true }
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -59,6 +60,15 @@ class BikeLinkTest {
     private val liveData = BluetoothGattCharacteristic(BikeLink.LIVE_DATA, BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_READ, BluetoothGattCharacteristic.PERMISSION_READ)
         .apply { addDescriptor(BluetoothGattDescriptor(HeartRateMonitor.CCC, BluetoothGattDescriptor.PERMISSION_WRITE)) }
     private val service = BluetoothGattService(BikeLink.SERVICE, BluetoothGattService.SERVICE_TYPE_PRIMARY).apply { addCharacteristic(liveData) }
+
+    /** What a bike tells about itself, its serial number included. */
+    private fun about(vararg ids: String = arrayOf("2a24", "2a25", "2a26", "2a28")) = BluetoothGattService(BikeLink.ABOUT, BluetoothGattService.SERVICE_TYPE_PRIMARY).apply {
+        ids.forEach { addCharacteristic(BluetoothGattCharacteristic(UUID.fromString("0000$it-0000-1000-8000-00805f9b34fb"), BluetoothGattCharacteristic.PROPERTY_READ, BluetoothGattCharacteristic.PERMISSION_READ)) }
+    }
+    private fun aboutIs(id: String, text: String, status: Int = 0) {
+        assertThat(asked.last()).isEqualTo("about $id")
+        answers.onCharacteristicRead(gatt, gatt.end().about!!.characteristics.first { it.uuid.toString().startsWith("0000$id") }, text.toByteArray(), status)
+    }
 
     private fun device(address: String, name: String, bond: Int = BluetoothDevice.BOND_BONDED, type: Int = BluetoothDevice.DEVICE_TYPE_LE): BluetoothDevice =
         ShadowBluetoothDevice.newInstance(address).also { shadowOf(it).apply { setName(name); setBondState(bond); setType(type) } }
@@ -90,11 +100,12 @@ class BikeLinkTest {
     private fun drop(status: Int = 8) = answers.onConnectionStateChange(gatt, status, BluetoothProfile.STATE_DISCONNECTED)
 
     /** From the connection to the first numbers, step by step as the bike answers. */
-    private fun upTo(message: ByteArray = BikeMessage.of(speedKmh = 0.0, cadence = 0, power = 0, battery = 81, odometerM = 4_213_777, standing = true), mtu: Int = 247) {
+    private fun upTo(message: ByteArray = BikeMessage.of(speedKmh = 0.0, cadence = 0, power = 0, battery = 81, odometerM = 4_213_777, standing = true), mtu: Int = 247, about: BluetoothGattService? = null) {
         connect()
         pass(BikeLink.SETTLE_MS)
         answers.onMtuChanged(gatt, mtu, 0)
         gatt.end().service = service
+        gatt.end().about = about
         answers.onServicesDiscovered(gatt, 0)
         answers.onDescriptorWrite(gatt, liveData.descriptors[0], 0)
         answers.onCharacteristicRead(gatt, liveData, message, 0)
@@ -132,6 +143,48 @@ class BikeLinkTest {
         assertThat(gatts()).hasSize(1)
         assertThat(link.notes.value.joinToString("\n")).containsMatch("read 0 B  ×[34]")
         assertThat(link.notes.value.last()).endsWith("read 4 B  1=0 10=81")
+    }
+
+    /** The service for the numbers was there a year before the software that fills it. */
+    @Test fun silentBecauseOfOlderSoftware() {
+        link.hold(this)
+        upTo(ByteArray(0), about = about())
+        aboutIs("2a28", "18.4.0\u0000")
+        aboutIs("2a26", "", status = 2)
+        aboutIs("2a24", "BRC3800")
+        // Its serial number is nobody's business.
+        assertThat(asked).doesNotContain("about 2a25")
+        assertThat(link.notes.value.joinToString("\n")).containsMatch("software 18\\.4\\.0\n.*firmware \\(2\\)\n.*model BRC3800")
+        answering(5_000) { ByteArray(0) }
+        assertThat(link.state.value).isEqualTo(BikeState(Link.NO_LIVE_DATA, name = "smart system eBike", software = "18.4.0"))
+        // Each question about the bike is asked once, the one for its numbers again and again.
+        assertThat(asked.count { it.startsWith("about") }).isEqualTo(3)
+        assertThat(asked.count { it == "read" }).isAtLeast(3)
+        // Updated meanwhile: after a new connection it has its numbers.
+        drop()
+        assertThat(link.state.value.link).isEqualTo(Link.NO_LIVE_DATA)
+        pass(1_100)
+        upTo(ByteArray(0), about = about())
+        aboutIs("2a28", "21.11.0")
+        answering(5_000) { ByteArray(0) }
+        assertThat(link.state.value).isEqualTo(BikeState(Link.QUIET, name = "smart system eBike", software = "21.11.0"))
+        answering(2_000) { BikeMessage.of(battery = 81) }
+        assertThat(link.state.value).isEqualTo(BikeState(Link.LIVE, BikeData(battery = 81), "smart system eBike"))
+    }
+
+    /** Whatever its version says, a bike that tells its numbers is believed, and isn't asked anything else. */
+    @Test fun numbersComeFirst() {
+        link.hold(this)
+        upTo(about = about())
+        assertThat(link.state.value.live).isTrue()
+        assertThat(asked.none { it.startsWith("about") }).isTrue()
+        answering(10_000) { BikeMessage.of(battery = 80) }
+        assertThat(asked.none { it.startsWith("about") }).isTrue()
+    }
+
+    @Test fun whichVersionsAreTooOld() {
+        for (v in listOf("18.4.0", "18.99", "9.1.2", "1.23.2")) assertThat(BikeLink.tooOld(v)).isTrue()
+        for (v in listOf(null, "", "19.0.0", "19.14.4", "21.11.0", "0.0.0", "18", "BRC3800", "v18.4", "118.4.0", "18.4.0-b")) assertThat(BikeLink.tooOld(v)).isFalse()
     }
 
     @Test fun aBikeThatStaysSilent() {

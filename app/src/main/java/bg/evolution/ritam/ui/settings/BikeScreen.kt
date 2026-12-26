@@ -154,7 +154,10 @@ internal fun BikeContent(state: BikeState, chosen: String?, paired: List<PairedD
                 Spacer(Modifier.height(18.dp))
                 if (state.link == Link.QUIET) {
                     SectionTitle(tr("Ако не тръгне само", "If it doesn’t start by itself"))
-                    Steps(quietSteps())
+                    Steps(quietSteps(state.software))
+                } else if (state.link == Link.NO_LIVE_DATA) {
+                    SectionTitle(tr("Как се обновява", "How to update"))
+                    Steps(updateSteps())
                 } else {
                     SectionTitle(tr("Как се свързва", "How to connect"))
                     Steps(connectSteps(), tr("Не добавяй телефона като „аксесоар“ във Flow. Не е нужно, а велосипедът може после да не се свързва с него.", "Don’t add the phone as an “accessory” in Flow. There is no need, and the bike may fail to connect to it afterwards."))
@@ -222,8 +225,10 @@ private fun Problem(state: BikeState, actions: BikeActions) {
         Link.BLUETOOTH_OFF -> tr("Bluetooth е изключен", "Bluetooth is off") to tr("Включи го, за да се свърже велосипедът.", "Turn it on so that the bike can connect.")
         Link.NOT_PAIRED -> tr("Няма сдвоен велосипед", "No bike paired") to tr("Сдвои го първо в приложението eBike Flow на този телефон.", "Pair it first in the eBike Flow app on this phone.")
         Link.CONNECTING -> tr("Намерен е", "Found it") to tr("Чета данните…", "Reading the numbers…")
-        Link.QUIET -> tr("Свързан, но още без данни", "Connected, but no numbers yet") to tr("Велосипедът отговаря, но не подава числа. Ритъм го пита отново на всеки две секунди.", "The bike answers but gives no numbers. Ritam asks it again every two seconds.")
-        Link.NO_LIVE_DATA -> tr("Нужно е обновяване", "Update needed") to tr("Велосипедът отговаря, но софтуерът му още не дава данните си на други приложения. Обнови го от Flow до версия 19 или по-нова.", "The bike answers, but its software doesn’t share its numbers with other apps yet. Update it from Flow to version 19 or newer.")
+        Link.QUIET -> tr("Свързан, но още без данни", "Connected, but no numbers yet") to (state.software?.let { tr("Велосипедът отговаря (софтуер $it), но не подава числа. ", "The bike answers (software $it) but gives no numbers. ") } ?: tr("Велосипедът отговаря, но не подава числа. ", "The bike answers but gives no numbers. ")) +
+            tr("Ритъм го пита отново на всеки две секунди.", "Ritam asks it again every two seconds.")
+        Link.NO_LIVE_DATA -> tr("Нужно е обновяване", "Update needed") to (state.software?.let { tr("Софтуерът на велосипеда е версия $it. ", "The bike’s software is version $it. ") } ?: tr("Велосипедът отговаря, но софтуерът му е стар. ", "The bike answers, but its software is old. ")) +
+            tr("Скоростта и батерията се дават на други приложения от версия 19 нагоре.", "Speed and battery are shared with other apps from version 19 on.")
         else -> tr("Търся велосипеда…", "Looking for the bike…") to tr("Включи го и застани до него. Първият път може да отнеме до половин минута.", "Turn it on and stand next to it. The first time can take up to half a minute.")
     }
     GlassCard(Modifier.fillMaxWidth()) {
@@ -251,9 +256,19 @@ private fun connectSteps() = listOf(
     tr("Включи велосипеда и застани до него. Ритъм го намира сам и само чете данните.", "Turn on the bike and stand next to it. Ritam finds it by itself and only reads its numbers."),
 )
 
-/** For a bike that answers without telling anything. */
-private fun quietSteps() = listOf(
+private fun updateSteps() = listOf(
+    tr("Включи велосипеда и отвори eBike Flow до него.", "Turn on the bike and open eBike Flow next to it."),
+    tr("В настройките на велосипеда във Flow потърси обновяване и го инсталирай.", "In Flow, look for an update in the settings of the bike and install it."),
+    tr("Върни се на този екран. Ритъм проверява отново сам.", "Come back to this screen. Ritam checks again by itself."),
+)
+
+/** For a bike that answers without telling anything; [software] is its version, when it tells that at least. */
+private fun quietSteps(software: String?) = listOfNotNull(
     tr("Провери дали велосипедът е включен и дисплеят му свети.", "Check that the bike is on and its display is lit."),
+    if (software != null) null else tr(
+        "Виж версията на софтуера: Настройки → Моят eBike → Компоненти. Нужна е 19 или по-нова.",
+        "See the software version under Settings → My eBike → Components. It has to be 19 or newer.",
+    ),
     tr("Изключи го от бутона, изчакай десет секунди и го включи отново. Остави този екран отворен.", "Turn it off with its button, wait ten seconds and turn it on again. Leave this screen open."),
     tr("Завърти педалите или го бутни няколко метра.", "Turn the pedals or push it a few metres."),
 )

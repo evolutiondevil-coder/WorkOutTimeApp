@@ -245,7 +245,10 @@ class TextFitTest : TextFit() {
         for (l in BikeState.Link.entries) check("bike $l", whole = true, journal = false) {
             BikeContent(BikeState(l, if (l == BikeState.Link.LIVE) full else BikeData(), name), "AA:BB", paired, onClose = {})
         }
-        val notes = listOf("0.0  connect", "4.4  services (0) 1800 1801 180a eb20 fe02 0010 0020 0030 1812 180f", "4.6  read 0 B  ×128", "61.2  told 38 B  1=2437 2=78 3=[4 B] 5=164 9=48000 10=81 11=1798000000 12=4213777 25=0")
+        for (l in listOf(BikeState.Link.QUIET, BikeState.Link.NO_LIVE_DATA)) check("bike $l with a version", whole = true, journal = false) {
+            BikeContent(BikeState(l, name = name, software = "18.14.12"), "AA:BB", paired, onClose = {})
+        }
+        val notes = listOf("0.0  connect, link already up, waiting", "4.4  services (0) 1800 1801 180a eb20 fe02 0010 0020 0030 1812 180f", "4.6  read 0 B  ×128", "61.2  told 38 B  1=2437 2=78 3=[4 B] 5=164 9=48000 10=81 11=1798000000 12=4213777 25=0")
         check("bike details", whole = true, journal = false) { Column { Details(notes, opened = true) } }
         check("bike details closed", whole = true, journal = false) { Column { Details(notes) } }
         check("bike never found", whole = true, journal = false) { BikeContent(BikeState(BikeState.Link.NOT_PAIRED), null, emptyList(), onClose = {}) }
