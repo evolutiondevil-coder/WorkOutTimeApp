@@ -263,8 +263,8 @@ private fun OtherWay(onClick: () -> Unit) {
     GlassCard(Modifier.fillMaxWidth()) {
         Text(
             tr(
-                "Ритъм може да пита велосипеда и по канала, който ползва eBike Flow. Пита само за скорост, батерия и километраж и не променя настройките му.",
-                "Ritam can also ask the bike over the channel eBike Flow uses. It only asks for speed, battery and distance and changes none of its settings.",
+                "Ритъм може да пита велосипеда и по канала, който ползва eBike Flow. Пита само за скорост, батерия, километраж, каданс и мощност и не променя настройките му.",
+                "Ritam can also ask the bike over the channel eBike Flow uses. It only asks for speed, battery, distance, cadence and power and changes none of its settings.",
             ),
             style = MaterialTheme.typography.bodyMedium, color = c.text,
         )

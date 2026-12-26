@@ -66,8 +66,8 @@ data class PairedDevice(val address: String, val name: String, val likely: Boole
  * Bluetooth, by the Live Data Interface Bosch has published.
  *
  * Some bikes leave that interface empty. Then Ritam listens in on what the bike sends to the phone for
- * eBike Flow ([BikeBus]), which takes nothing but listening. Only when the rider has agreed
- * ([mayAsk]) does it also ask the bike there itself.
+ * eBike Flow ([BikeBus]), which takes nothing but listening. That is only as much as Flow has asked
+ * for. When the rider has agreed ([mayAsk]), Ritam also asks the bike there itself and needs no Flow.
  *
  * The phone must already be paired with the bike by Bosch's own app, eBike Flow: Ritam connects
  * over that pairing and only reads. It never pairs with the bike itself and never offers itself as
@@ -230,9 +230,21 @@ class BikeLink(
         private var busOut: BluetoothGattCharacteristic? = null
         private var busIn: BluetoothGattCharacteristic? = null
         private var busListening = false
-        private var busSubscribed = false
         private var busAt = 0L
-        private var questions = 0
+        /** How often the channel was turned on because it was silent, and whether it is off just now for that. */
+        private var busTurns = 0
+        private var busOff = false
+        /** Which numbers the bike has agreed to tell, and how often and when it was last asked to. */
+        private val taken = HashSet<Int>()
+        private var orders = 0
+        private var orderedAt = 0L
+        /** What is still to be sent there, one after the other. */
+        private val outbox = ArrayDeque<ByteArray>()
+        private var turn = 0
+        /** When each number was last told and last asked for, and how often it was since then. */
+        private val toldAt = HashMap<Int, Long>()
+        private val askedAt = HashMap<Int, Long>()
+        private val unanswered = HashMap<Int, Int>()
         /** The numbers come over that channel; and when the bike was last seen to roll. */
         private var byBus = false
         private var rolledAt = 0L
@@ -255,15 +267,10 @@ class BikeLink(
             mtu = SMALLEST_MTU
             seen.clear()
             about.clear()
-            bus = BikeBus()
             busOut = null
             busIn = null
             busListening = false
-            busSubscribed = false
-            busAt = 0
-            questions = 0
-            byBus = false
-            speedTold = null
+            startBusOver()
             step = Step.OPENING
             // Once straight away; then the phone waits by itself for the bike to be turned on.
             val wait = misses > 0
@@ -274,6 +281,21 @@ class BikeLink(
                 device.connectGatt(context, wait, callback, BluetoothDevice.TRANSPORT_LE, BluetoothDevice.PHY_LE_1M_MASK, main)
             }.getOrNull()
             if (gatt == null) again()
+        }
+
+        private fun startBusOver() {
+            bus = BikeBus()
+            busAt = 0
+            busTurns = 0
+            busOff = false
+            taken.clear()
+            orders = 0
+            outbox.clear()
+            toldAt.clear()
+            askedAt.clear()
+            unanswered.clear()
+            byBus = false
+            speedTold = null
         }
 
         @SuppressLint("MissingPermission")
@@ -357,7 +379,20 @@ class BikeLink(
             @SuppressLint("MissingPermission")
             override fun onDescriptorWrite(g: BluetoothGatt, ccc: BluetoothGattDescriptor, status: Int) {
                 if (g != gatt) return
-                if (ccc.characteristic.uuid == BUS_OUT) return note("bus subscribed ($status)")
+                if (ccc.characteristic.uuid == BUS_OUT) {
+                    note((if (busOff) "bus unsubscribed" else "bus subscribed") + " ($status)")
+                    if (busOff) {
+                        turnBusOn(g)
+                    } else {
+                        // It can answer now: whatever was asked before is asked again.
+                        askedAt.clear()
+                        unanswered.clear()
+                        seen.remove("ask")
+                        askBus(g)
+                        post(g)
+                    }
+                    return
+                }
                 if (step == Step.RENEWING) {
                     note("unsubscribed ($status)")
                     return subscribe(g, ccc.characteristic, ccc)
@@ -386,7 +421,8 @@ class BikeLink(
                     val text = if (status == BluetoothGatt.GATT_SUCCESS) clean(value) else "($status)"
                     note("$what $text")
                     if (ch.uuid == SOFTWARE && status == BluetoothGatt.GATT_SUCCESS) software = text.ifEmpty { null }
-                    return askAbout(g)
+                    if (!askAbout(g)) post(g)
+                    return
                 }
                 if (ch.uuid != LIVE_DATA) return
                 if (step != Step.LISTENING && step != Step.LIVE) return
@@ -395,7 +431,8 @@ class BikeLink(
                     told("read", value, full = false)
                     if (step == Step.LISTENING) {
                         listenIn(g)
-                        askAbout(g)
+                        askBus(g)
+                        if (!askAbout(g)) post(g)
                     }
                 } else {
                     note("read ($status)")
@@ -407,6 +444,10 @@ class BikeLink(
             @Suppress("DEPRECATION")
             override fun onCharacteristicRead(g: BluetoothGatt, ch: BluetoothGattCharacteristic, status: Int) {
                 if (Build.VERSION.SDK_INT < 33) onCharacteristicRead(g, ch, ch.value ?: ByteArray(0), status)
+            }
+
+            override fun onCharacteristicWrite(g: BluetoothGatt, ch: BluetoothGattCharacteristic, status: Int) {
+                if (g == gatt && outbox.isNotEmpty()) later(BETWEEN_MS) { post(g) }
             }
 
             override fun onCharacteristicChanged(g: BluetoothGatt, ch: BluetoothGattCharacteristic, value: ByteArray) {
@@ -427,9 +468,9 @@ class BikeLink(
          * the bike itself goes out right after an answer, when nothing else is being asked.
          */
         @SuppressLint("MissingPermission")
-        private fun askAbout(g: BluetoothGatt) {
-            val ch = about.firstOrNull() ?: return
-            if (g.readCharacteristic(ch)) about.removeFirst()
+        private fun askAbout(g: BluetoothGatt): Boolean {
+            val ch = about.firstOrNull() ?: return false
+            return g.readCharacteristic(ch).also { if (it) about.removeFirst() }
         }
 
         /** Why no numbers come. The service for them is there long before the software fills it. */
@@ -450,62 +491,106 @@ class BikeLink(
         private fun overheard(packet: ByteArray) {
             if (step != Step.LISTENING && !(step == Step.LIVE && byBus)) return
             val t = bus.merge(data, packet)
-            if (t.messages == 0) return
+            if (t.messages == 0 && t.refused.isEmpty()) return
             val now = SystemClock.uptimeMillis()
             if (busAt == 0L) note("bus ${packet.size} B")
             busAt = now
+            for ((id, why) in t.refused) if (seen.add("no $id")) note("bus ${id.toString(16)} refused ($why)")
+            taken += t.taken
+            if (t.messages == 0) return
             if (t.numbers.isEmpty()) {
                 // The bike never stops talking there while it is on, even with nothing new for the rider.
                 if (step == Step.LIVE) heardAt = now
                 return
             }
-            for (id in t.numbers) if (seen.add("bus $id")) note("bus " + id.toString(16) + " " + valueOf(id, t.data))
+            for ((id, value) in t.numbers) {
+                toldAt[id] = now
+                unanswered.remove(id)
+                // The two charges are written down each time they change, to compare them with the bike.
+                val what = "bus ${id.toString(16)}" + if (id == BikeBus.BATTERY || id == BikeBus.BATTERY_SHOWN) " $value" else ""
+                if (seen.add(what)) note("bus ${id.toString(16)} $value")
+            }
             // There the last speed may stay on after the bike has stopped, and may even be repeated.
-            if (t.data.odometerM != data.odometerM || BikeBus.SPEED in t.numbers && t.data.speedKmh != speedTold) rolledAt = now
-            if (BikeBus.SPEED in t.numbers) speedTold = t.data.speedKmh
+            if (t.data.odometerM != data.odometerM || t.speed && t.data.speedKmh != speedTold) rolledAt = now
+            if (t.speed) speedTold = t.data.speedKmh
             data = rolling(t.data, now)
             heardAt = now
             live(overBus = true)
+            // Now that it is heard, the rest needn't wait for the next round.
+            gatt?.takeIf { orders == 0 }?.let { askBus(it); post(it) }
         }
 
         private fun rolling(d: BikeData, now: Long): BikeData =
             if ((d.speedKmh ?: 0.0) == 0.0 || now - rolledAt <= ROLL_MS) d
             else d.copy(speedKmh = 0.0, cadence = d.cadence?.let { 0 }, riderPower = d.riderPower?.let { 0 }, standing = true)
 
-        private fun valueOf(id: Int, d: BikeData): Any? = when (id) {
-            BikeBus.CADENCE -> d.cadence
-            BikeBus.RIDER_POWER -> d.riderPower
-            BikeBus.ODOMETER -> d.odometerM
-            BikeBus.SPEED -> d.speedKmh
-            BikeBus.BATTERY -> d.battery
-            else -> ""
-        }
-
-        /** With the rider's consent: gets the channel going when it is silent, and asks for what hasn't been told. */
+        /**
+         * With the rider's consent: asks for the numbers and orders them, so that they come without
+         * eBike Flow, too. Without an answer, the channel itself is turned on.
+         */
         @SuppressLint("MissingPermission")
-        private fun askBus(g: BluetoothGatt, quiet: Long) {
-            val out = busOut ?: return
-            if (!mayAsk()) return
-            if (busAt == 0L) {
-                // Too early, while the bike is starting, this would silence the channel for eBike Flow as well.
-                // With eBike Flow connected it isn't needed at all: then the bike is heard already.
-                if (quiet < BUS_MS || busSubscribed) return
-                listenIn(g)
-                val ccc = out.getDescriptor(HeartRateMonitor.CCC) ?: return
-                busSubscribed = write(g, ccc, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+        private fun askBus(g: BluetoothGatt) {
+            if (busOut == null || !busListening || !mayAsk()) return
+            if (busOff) {
+                turnBusOn(g)
                 return
             }
-            val missing = listOfNotNull(
-                BikeBus.BATTERY.takeIf { data.battery == null },
-                BikeBus.ODOMETER.takeIf { data.odometerM == null },
-                BikeBus.SPEED.takeIf { data.speedKmh == null },
-            )
-            if (missing.isEmpty() || questions >= MAX_QUESTIONS) return
-            val id = missing[questions % missing.size]
-            if (send(g, busIn ?: return, BikeBus.question(id, questions))) {
-                questions++
-                note("bus ask " + id.toString(16))
+            if (busAt == 0L) {
+                val quiet = if (quietAt == 0L) 0 else SystemClock.uptimeMillis() - quietAt
+                // Too early, while the bike is starting, this would silence the channel for eBike Flow as well.
+                // Later on nobody hears anything there anyway, so it can be turned off and on again.
+                if (quiet >= BUS_MS * (1 + 2 * busTurns)) {
+                    val ccc = busOut?.getDescriptor(HeartRateMonitor.CCC) ?: return
+                    if (busTurns == 0) { if (turnBusOn(g)) busTurns++ }
+                    else if (write(g, ccc, BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE)) { busOff = true; busTurns++ }
+                    return
+                }
+                // It is mostly on already, since the last time or thanks to eBike Flow: then this is answered at once.
+                return ask(BikeBus.BATTERY_SHOWN, ASK_MS)
             }
+            val now = SystemClock.uptimeMillis()
+            val open = ORDERS.filter { it !in taken }
+            // A bike that is just starting may refuse, or not hear it at all.
+            if (open.isNotEmpty() && outbox.isEmpty() && (orders == 0 || orders < MAX_QUESTIONS && now - orderedAt >= SLOW_MS)) {
+                orders++
+                orderedAt = now
+                note("bus order " + open.joinToString(" ") { it.toString(16) })
+                open.forEach {
+                    outbox += BikeBus.order(it, turn++)
+                    // The answer to an order is the number as it is now.
+                    askedAt[it] = now
+                }
+            }
+            // What changes is told by itself. A bike that stands has nothing to tell, though: this shows it is still there.
+            ask(BikeBus.SPEED, ASK_MS / 2)
+            ask(BikeBus.BATTERY_SHOWN, if (data.battery == null) ASK_MS else REFRESH_MS)
+            ask(BikeBus.ODOMETER, if (data.odometerM == null) ASK_MS else REFRESH_MS)
+            if (data.battery == null && (unanswered[BikeBus.BATTERY_SHOWN] ?: 0) >= 2) ask(BikeBus.BATTERY, ASK_MS)
+        }
+
+        /** Asks for a number that was neither told nor asked for within [every]; less often when it never comes. */
+        private fun ask(id: Int, every: Long) {
+            val now = SystemClock.uptimeMillis()
+            val times = unanswered[id] ?: 0
+            val last = maxOf(toldAt[id] ?: -SLOW_MS, askedAt[id] ?: -SLOW_MS)
+            if (outbox.size >= ORDERS.size || now - last < if (times < MAX_QUESTIONS) every else maxOf(every, SLOW_MS)) return
+            askedAt[id] = now
+            unanswered[id] = times + 1
+            outbox += BikeBus.question(id, turn++)
+            if (seen.add(if (busAt == 0L) "ask" else "ask $id")) note("bus ask " + id.toString(16))
+        }
+
+        /** Sends the next request; while something else is under way, it has to wait. */
+        private fun post(g: BluetoothGatt) {
+            val next = outbox.firstOrNull() ?: return
+            if (send(g, busIn ?: return, next)) outbox.removeFirst()
+        }
+
+        @SuppressLint("MissingPermission")
+        private fun turnBusOn(g: BluetoothGatt): Boolean {
+            listenIn(g)
+            val ccc = busOut?.getDescriptor(HeartRateMonitor.CCC) ?: return false
+            return write(g, ccc, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE).also { if (it) busOff = false }
         }
 
         @SuppressLint("MissingPermission")
@@ -549,16 +634,15 @@ class BikeLink(
                 // Old numbers are worse than none: the GPS takes over.
                 note("silent")
                 step = Step.LISTENING
-                byBus = false
-                busAt = 0
-                questions = 0
+                startBusOver()
                 data = BikeData()
                 showQuiet()
             }
             if (step == Step.LIVE && byBus) {
                 data = rolling(data, now)
                 _state.value = BikeState(BikeState.Link.LIVE, data, nameOf(device))
-                askBus(g, 0)
+                askBus(g)
+                post(g)
                 return later(ASK_MS) { ask(g, ch) }
             }
             if (step == Step.LISTENING) {
@@ -571,7 +655,6 @@ class BikeLink(
                     renewed = ccc == null || write(g, ccc, BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE)
                     if (renewed && ccc != null) return expect(Step.RENEWING, true)
                 }
-                askBus(g, quiet)
                 // While it is heard to talk to eBike Flow, starting over wouldn't bring anything.
                 if (quiet >= patience && now - busAt > STALE_MS) {
                     // Nothing helps but to start over, less and less often: the bike may just be asleep.
@@ -581,7 +664,8 @@ class BikeLink(
                     return later(1_500, ::open)
                 }
             }
-            if (now - wholeAt >= ASK_MS || data.battery == null || data.speedKmh == null) g.readCharacteristic(ch)
+            // What is to be sent goes out after the answer, or now when nothing is asked here.
+            if (!((now - wholeAt >= ASK_MS || data.battery == null || data.speedKmh == null) && g.readCharacteristic(ch))) post(g)
             later(ASK_MS) { ask(g, ch) }
         }
 
@@ -632,7 +716,14 @@ class BikeLink(
         internal const val BUS_MS = 8_000L
         /** A bike that rolls counts a metre at least this often. */
         internal const val ROLL_MS = 8_000L
-        private const val MAX_QUESTIONS = 12
+        /** The numbers that Ritam shows, the most important one first. */
+        private val ORDERS = listOf(BikeBus.BATTERY_SHOWN, BikeBus.SPEED, BikeBus.ODOMETER, BikeBus.CADENCE, BikeBus.RIDER_POWER)
+        private const val MAX_QUESTIONS = 6
+        /** How often a number is asked for that doesn't come, and one that is known but may have been missed. */
+        internal const val SLOW_MS = 10_000L
+        internal const val REFRESH_MS = 20_000L
+        /** The bike answers within this time; it isn't asked faster than that. */
+        internal const val BETWEEN_MS = 150L
 
         /** The standard service in which a device tells what it is. Its serial number is left alone. */
         val ABOUT: UUID = UUID.fromString("0000180a-0000-1000-8000-00805f9b34fb")

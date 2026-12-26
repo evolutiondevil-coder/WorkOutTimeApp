@@ -41,6 +41,9 @@ class ShadowBikeGatt : ShadowBluetoothGatt() {
     var about: BluetoothGattService? = null
     var bus: BluetoothGattService? = null
     val questions = ArrayList<String>()
+    /** The phone does one thing at a time; and what the bike does with a message for it. */
+    var busy = false
+    var reached: (ByteArray) -> Unit = {}
 
     @Implementation override fun requestMtu(mtu: Int): Boolean { asked += "mtu $mtu"; return true }
     @Implementation override fun discoverServices(): Boolean { asked += "services"; return true }
@@ -49,7 +52,9 @@ class ShadowBikeGatt : ShadowBluetoothGatt() {
     @Implementation(minSdk = 33) override fun writeDescriptor(d: BluetoothGattDescriptor, value: ByteArray): Int { asked += (if (d.characteristic.uuid == BikeLink.BUS_OUT) "bus " else "") + if (value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) "subscribe" else "unsubscribe"; return BluetoothStatusCodes.SUCCESS }
     @Implementation(minSdk = 33) override fun writeCharacteristic(c: BluetoothGattCharacteristic, value: ByteArray, type: Int): Int {
         check(c.uuid == BikeLink.BUS_IN && type == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
+        if (busy) return BluetoothStatusCodes.ERROR_GATT_WRITE_REQUEST_BUSY
         questions += value.joinToString(" ") { "%02x".format(it) }
+        android.os.Handler(Looper.getMainLooper()).post { reached(value) }
         return BluetoothStatusCodes.SUCCESS
     }
     @Implementation fun readCharacteristic(c: BluetoothGattCharacteristic): Boolean { asked += if (c.uuid == BikeLink.LIVE_DATA) "read" else "about " + c.uuid.toString().substring(4, 8); return true }
@@ -115,6 +120,8 @@ class BikeLinkTest {
         gatt.end().service = service
         gatt.end().about = about
         gatt.end().bus = bus
+        val g = gatt
+        gatt.end().reached = { m -> g.end().gattCallback.onCharacteristicWrite(g, bus!!.getCharacteristic(BikeLink.BUS_IN), 0); reached(m) }
         answers.onServicesDiscovered(gatt, 0)
         answers.onDescriptorWrite(gatt, liveData.descriptors[0], 0)
         answers.onCharacteristicRead(gatt, liveData, message, 0)
@@ -128,6 +135,31 @@ class BikeLinkTest {
     }
     private fun forFlow(vararg messages: ByteArray) = answers.onCharacteristicChanged(gatt, busOut, messages.reduce(ByteArray::plus))
     private val assistMode = BusMessage.of(0x9809, 3)
+    private var reached: (ByteArray) -> Unit = {}
+
+    /** What a bike does on that channel: it answers questions, and tells a number that was ordered as soon as it changes. */
+    private inner class Bus(var on: Boolean = true) {
+        val numbers = sortedMapOf(BikeBus.BATTERY to 32L, BikeBus.BATTERY_SHOWN to 29L, BikeBus.ODOMETER to 2_570_056L, BikeBus.CADENCE to 0L, BikeBus.RIDER_POWER to 0L)
+        var speed = 0.0
+        val ordered = HashSet<Int>()
+        /** While it is starting it refuses orders. */
+        var ready = true
+        init {
+            reached = { m ->
+                val id = (m[4].toInt() and 0xFF shl 8) or (m[5].toInt() and 0xFF)
+                if (on) when (m[6].toInt() shr 4) {
+                    0 -> if (id == BikeBus.SPEED) forFlow(BusMessage.speedAnswer(speed)) else forFlow(BusMessage.answer(id, numbers.getValue(id)))
+                    6 -> if (!ready) forFlow(BusMessage.frame(byteArrayOf((id shr 8 and 0x7F).toByte(), id.toByte()) + BusMessage.bytes(0x40, 0x80, 0x70, 0x03))) else { ordered += id; forFlow(BusMessage.frame(byteArrayOf((id shr 8 and 0x7F).toByte(), id.toByte()) + BusMessage.bytes(0xC0, 0x80, 0x70))); tell(id) }
+                    else -> error("only questions and orders")
+                }
+            }
+        }
+        fun tell(id: Int) { if (id in ordered) forFlow(if (id == BikeBus.SPEED) BusMessage.speed(speed) else BusMessage.of(id, numbers.getValue(id))) }
+        fun change(id: Int, value: Long) { numbers[id] = value; tell(id) }
+    }
+    private val questions get() = gatt.end().questions
+    private fun question(id: Int) = "30 05 40 80 %02x %02x 0".format(id shr 8, id and 0xFF)
+    private fun order(id: Int) = "30 05 40 80 %02x %02x 6".format(id shr 8, id and 0xFF)
 
     /** Time passes for a bike that answers every question for its numbers at once, with [answer]. */
     private fun answering(ms: Long, renews: Boolean = false, answer: () -> ByteArray?) {
@@ -246,23 +278,116 @@ class BikeLinkTest {
         assertThat(asked.count { it == "bus subscribe" }).isEqualTo(1)
         answers.onDescriptorWrite(gatt, busOut.descriptors[0], 0)
         assertThat(link.state.value.offersMore).isFalse()
-        // Nobody is asked before the channel is seen to work.
-        assertThat(gatt.end().questions).isEmpty()
-        forFlow(assistMode)
-        answering(6_500, renews = true) { ByteArray(0) }
-        assertThat(gatt.end().questions.take(3)).containsExactly("30 05 40 80 80 88 00", "30 05 40 80 98 18 01", "30 05 40 80 98 2d 02").inOrder()
-        forFlow(BusMessage.answer(BikeBus.BATTERY, 81))
+        assertThat(questions.single()).isEqualTo("30 05 40 80 80 bc 00")
+        forFlow(BusMessage.answer(BikeBus.BATTERY_SHOWN, 81))
         assertThat(link.state.value).isEqualTo(BikeState(Link.LIVE, BikeData(battery = 81), "smart system eBike"))
-        forFlow(BusMessage.answer(BikeBus.ODOMETER, 4_213_777), BusMessage.speed(0.0))
-        val asked = gatt.end().questions.size
-        repeat(5) { pass(2_000); forFlow(assistMode) }
-        // Everything is known now.
-        assertThat(gatt.end().questions).hasSize(asked)
-        assertThat(link.state.value.data).isEqualTo(BikeData(speedKmh = 0.0, battery = 81, odometerM = 4_213_777, standing = true))
-        assertThat(this.asked.count { it == "bus subscribe" }).isEqualTo(1)
     }
 
-    /** A bike that doesn't know the answers isn't asked for ever. */
+    /** Nothing where the numbers should be, and eBike Flow isn't there either: the bike tells them to whoever asks. */
+    @Test fun withoutFlow() {
+        mayAsk = true
+        val bike = Bus()
+        link.hold(this)
+        upTo(ByteArray(0), about = about(), bus = bus)
+        aboutIs("2a28", "21.11.0"); aboutIs("2a26", "6.1"); aboutIs("2a24", "BRC3800")
+        pass(1_500)
+        // The bike shows 29 %, although 32 % are left in the battery as a whole.
+        val standing = BikeData(0.0, 0, 0, 29, 2_570_056, true)
+        assertThat(link.state.value).isEqualTo(BikeState(Link.LIVE, standing, "smart system eBike"))
+        assertThat(asked.none { it.startsWith("bus sub") }).isTrue()
+        assertThat(bike.ordered).containsExactly(BikeBus.BATTERY_SHOWN, BikeBus.SPEED, BikeBus.ODOMETER, BikeBus.CADENCE, BikeBus.RIDER_POWER)
+        assertThat(questions.map { it.dropLast(1) }).containsExactly(question(BikeBus.BATTERY_SHOWN), order(BikeBus.BATTERY_SHOWN), order(BikeBus.SPEED), order(BikeBus.ODOMETER), order(BikeBus.CADENCE), order(BikeBus.RIDER_POWER)).inOrder()
+        // It stands for a long time and has nothing new to tell, and is still there.
+        repeat(120) { pass(1_000); assertThat(link.state.value.data).isEqualTo(standing) }
+        assertThat(questions.size).isLessThan(90)
+        // Off it goes; what changes is told at once, without a question.
+        bike.speed = 21.4; bike.tell(BikeBus.SPEED); bike.change(BikeBus.CADENCE, 148); bike.change(BikeBus.RIDER_POWER, 118); bike.change(BikeBus.ODOMETER, 2_570_061)
+        assertThat(link.state.value.data).isEqualTo(BikeData(21.4, 74, 118, 29, 2_570_061, false))
+        bike.change(BikeBus.BATTERY_SHOWN, 28)
+        assertThat(link.state.value.data.battery).isEqualTo(28)
+        // Turned off: old numbers aren't kept…
+        bike.on = false; bike.ordered.clear()
+        pass(BikeLink.STALE_MS + 2_500)
+        assertThat(link.state.value.link).isEqualTo(Link.QUIET)
+        // …and turned on again: they are back, all of them ordered anew.
+        answering(20_000, renews = true) { ByteArray(0) }
+        bike.on = true; bike.speed = 0.0
+        numbersWithin(BikeLink.SLOW_MS + 2_000)
+        pass(1_500)
+        assertThat(link.state.value.data).isEqualTo(BikeData(0.0, 74, 118, 28, 2_570_061, true))
+        assertThat(bike.ordered).hasSize(5)
+    }
+
+    /** Answers the channel being turned on and off, too, until there are numbers. */
+    private fun numbersWithin(ms: Long, turned: (String) -> Unit = {}) {
+        var done = asked.size
+        val from = gatt
+        repeat((ms / 500).toInt()) {
+            if (link.state.value.live) return
+            answering(500, renews = true) { ByteArray(0) }
+            assertThat(gatt).isSameInstanceAs(from)
+            while (done < asked.size) asked[done++].takeIf { it == "bus subscribe" || it == "bus unsubscribe" }?.let { turned(it); answers.onDescriptorWrite(gatt, busOut.descriptors[0], 0) }
+        }
+        assertThat(link.state.value.live).isTrue()
+    }
+
+    @Test fun theBikeIsJustStarting() {
+        mayAsk = true
+        val bike = Bus().apply { ready = false }
+        link.hold(this)
+        upTo(ByteArray(0), bus = bus)
+        pass(5_000)
+        // What is only told to order is still missing.
+        assertThat(link.state.value.data).isEqualTo(BikeData(speedKmh = 0.0, battery = 29, odometerM = 2_570_056, standing = true))
+        assertThat(link.notes.value.joinToString("\n")).contains("bus 985a refused (3)")
+        bike.ready = true
+        pass(BikeLink.SLOW_MS)
+        assertThat(link.state.value.data).isEqualTo(BikeData(0.0, 0, 0, 29, 2_570_056, true))
+        val orders = questions.count { it.takeLast(2).startsWith("6") }
+        assertThat(orders).isEqualTo(10)
+        pass(60_000)
+        assertThat(questions.count { it.takeLast(2).startsWith("6") }).isEqualTo(orders)
+    }
+
+    @Test fun theChannelIsOff() {
+        mayAsk = true
+        val bike = Bus(on = false)
+        link.hold(this)
+        upTo(ByteArray(0), bus = bus)
+        numbersWithin(BikeLink.BUS_MS + 2_000) { bike.on = it == "bus subscribe" }
+        assertThat(link.state.value.data.battery).isEqualTo(29)
+        assertThat(asked.none { it == "bus unsubscribe" }).isTrue()
+    }
+
+    /** On since the last time, but nothing comes over it: it helps to turn it off and on. */
+    @Test fun theChannelIsStuck() {
+        mayAsk = true
+        val bike = Bus(on = false)
+        link.hold(this)
+        upTo(ByteArray(0), bus = bus)
+        var off = false
+        numbersWithin(3 * BikeLink.BUS_MS + 2_000) { if (it == "bus unsubscribe") off = true else bike.on = off }
+        assertThat(link.state.value.data.battery).isEqualTo(29)
+        assertThat(asked.filter { it.startsWith("bus ") && it.endsWith("subscribe") }).containsExactly("bus subscribe", "bus unsubscribe", "bus subscribe").inOrder()
+    }
+
+    /** What can't be sent right away is sent later, and nothing gets lost. */
+    @Test fun thePhoneIsBusy() {
+        mayAsk = true
+        val bike = Bus()
+        link.hold(this)
+        upTo(BikeMessage.of(), bus = bus)
+        pass(400)
+        gatt.end().busy = true
+        pass(5_000)
+        assertThat(bike.ordered.size).isLessThan(5)
+        gatt.end().busy = false
+        pass(4_000)
+        assertThat(bike.ordered).hasSize(5)
+        assertThat(link.state.value.data).isEqualTo(BikeData(0.0, 0, 0, 29, 2_570_056, true))
+    }
+
+    /** A bike that doesn't know the answers isn't asked all the time. */
     @Test fun questionsWithoutAnswers() {
         mayAsk = true
         link.hold(this)
@@ -271,7 +396,9 @@ class BikeLinkTest {
         // Heard already, thanks to eBike Flow: no need to touch the channel.
         repeat(60) { answering(1_000, renews = true) { ByteArray(0) }; forFlow(assistMode) }
         assertThat(asked.none { it == "bus subscribe" }).isTrue()
-        assertThat(gatt.end().questions).hasSize(12)
+        assertThat(questions.size).isLessThan(6 * 5 + 4 * (6 + 6))
+        // The other charge is better than none.
+        assertThat(questions.map { it.dropLast(1) }).contains(question(BikeBus.BATTERY))
         assertThat(link.state.value).isEqualTo(BikeState(Link.QUIET, name = "smart system eBike"))
         assertThat(gatts()).hasSize(1)
     }
