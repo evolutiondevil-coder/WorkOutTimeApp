@@ -307,8 +307,8 @@ class WorkoutController(private val graph: AppGraph) {
     private fun say(text: String, flush: Boolean = false) =
         graph.voice.speak(text, settings.voiceFor(_state.value.activity), flush)
 
-    /** Plays [sound] as loud as set for the signals. */
-    private fun signal(sound: Sound) = graph.chime.play(sound, settings.chimeVolume)
+    /** Plays [sound] in the melody and as loud as set for the signals. */
+    private fun signal(sound: Sound) = graph.chime.play(sound, settings.melody, settings.chimeVolume)
 
     /** Whether the voice speaks in this workout: always, unless the exercise is guided without words. */
     private fun talks(live: LiveWorkout = _state.value): Boolean =

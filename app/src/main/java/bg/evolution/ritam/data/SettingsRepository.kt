@@ -28,6 +28,7 @@ import bg.evolution.ritam.core.ThemeMode
 import bg.evolution.ritam.core.VoicePreset
 import bg.evolution.ritam.core.AppLanguage
 import bg.evolution.ritam.core.IntroStyle
+import bg.evolution.ritam.voice.Melody
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -54,6 +55,7 @@ data class AppSettings(
     val chimes: Boolean = true,
     /** How loud the chimes and the breathing tones are beside the voice, up to 1. */
     val chimeVolume: Float = 0.5f,
+    val melody: Melody = Melody.SOFT,
     val vibrate: Boolean = true,
     val autoPause: Boolean = false,
     /** The same on the bike, where one stops at every traffic light. */
@@ -172,6 +174,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         val countdown = intPreferencesKey("countdown")
         val chimes = booleanPreferencesKey("chimes")
         val chimeVolume = floatPreferencesKey("chime_volume")
+        val melody = stringPreferencesKey("melody")
         val vibrate = booleanPreferencesKey("vibrate")
         val autoPause = booleanPreferencesKey("auto_pause")
         val autoPauseBike = booleanPreferencesKey("auto_pause_bike")
@@ -261,6 +264,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
             countdownSec = p[K.countdown] ?: d.countdownSec,
             chimes = p[K.chimes] ?: d.chimes,
             chimeVolume = p[K.chimeVolume] ?: d.chimeVolume,
+            melody = p[K.melody]?.let { runCatching { Melody.valueOf(it) }.getOrNull() } ?: d.melody,
             vibrate = p[K.vibrate] ?: d.vibrate,
             autoPause = p[K.autoPause] ?: d.autoPause,
             autoPauseBike = p[K.autoPauseBike] ?: d.autoPauseBike,
@@ -359,6 +363,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     suspend fun setCountdown(v: Int) = edit { it[K.countdown] = v }
     suspend fun setChimes(v: Boolean) = edit { it[K.chimes] = v }
     suspend fun setChimeVolume(v: Float) = edit { it[K.chimeVolume] = v }
+    suspend fun setMelody(v: Melody) = edit { it[K.melody] = v.name }
     suspend fun setVibrate(v: Boolean) = edit { it[K.vibrate] = v }
     suspend fun setAutoPause(v: Boolean) = edit { it[K.autoPause] = v }
     suspend fun setAutoPauseBike(v: Boolean) = edit { it[K.autoPauseBike] = v }

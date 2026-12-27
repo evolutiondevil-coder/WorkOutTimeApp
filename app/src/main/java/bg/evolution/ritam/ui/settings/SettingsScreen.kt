@@ -82,6 +82,7 @@ import bg.evolution.ritam.core.IntroStyle
 import bg.evolution.ritam.core.Fmt
 import bg.evolution.ritam.core.VoicePreset
 import bg.evolution.ritam.core.isEnglish
+import bg.evolution.ritam.ui.components.ChoiceFlow
 import bg.evolution.ritam.ui.components.ChoiceRow
 import bg.evolution.ritam.ui.components.FitText
 import bg.evolution.ritam.ui.components.VoicePicker
@@ -98,8 +99,9 @@ import bg.evolution.ritam.ui.theme.LocalRitam
 import bg.evolution.ritam.ui.theme.NumberStyle
 import bg.evolution.ritam.ui.theme.RunAccent
 import bg.evolution.ritam.update.UpdateState
-import bg.evolution.ritam.voice.Sound
+import bg.evolution.ritam.voice.Melody
 import bg.evolution.ritam.voice.VoiceState
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -120,6 +122,12 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onBike: () -> Unit = {},
     var pickEngine by remember { mutableStateOf(false) }
     /** Whose voice the voice cards are about: an activity's, or everyone's. */
     var voiceOf by rememberSaveable { mutableStateOf<ActivityType?>(null) }
+    var heard by remember { mutableStateOf<Job?>(null) }
+    /** Plays the signals as they will sound; a new choice stops the one before. */
+    fun hear(melody: Melody, volume: Float) {
+        heard?.cancel()
+        heard = scope.launch { graph.chime.preview(melody, volume) }
+    }
     val preview = LocalInspectionMode.current
     val watch by graph.wear.watch.collectAsStateWithLifecycle()
     val hc = graph.healthConnect
@@ -221,13 +229,19 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onBike: () -> Unit = {},
                 ChoiceRow(listOf(0, 3, 5, 10), s.countdownSec, { if (it == 0) tr("Без", "None") else tr("$it с", "$it s") }, { v -> scope.launch { repo.setCountdown(v) } }, accent)
                 Spacer(Modifier.height(10.dp))
                 SwitchRow(tr("Звукови сигнали", "Sound signals"), tr("Мелодия при старт, смяна на интервал и 3-2-1", "A tune at the start, at interval changes and 3-2-1"), s.chimes) { v -> scope.launch { repo.setChimes(v) } }
-                // Shown with the switch off too: exercises guided by tones use it. Letting go plays the start tune.
+                // Shown with the switch off too: exercises guided by tones use them. Every change is heard.
+                Text(tr("Мелодия", "Melody"), style = MaterialTheme.typography.bodyLarge, color = c.text, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
+                ChoiceFlow(Melody.entries, s.melody, { it.title }, { v ->
+                    scope.launch { repo.setMelody(v) }
+                    hear(v, s.chimeVolume)
+                }, accent)
+                Spacer(Modifier.height(12.dp))
                 SliderRow(tr("Сила на сигналите", "Signal volume"), s.chimeVolume, 0.1f..1f, { "${(it * 100).roundToInt()}%" }) { v ->
                     scope.launch { repo.setChimeVolume(v) }
-                    graph.chime.play(Sound.GO, v)
+                    hear(s.melody, v)
                 }
                 Text(
-                    tr("Важи и за тоновете при дишане и биоенергетика.", "Also for the tones in breathing and bioenergetics."),
+                    tr("Мелодията и силата важат и за тоновете при дишане и биоенергетика.", "The melody and volume are also used for the tones in breathing and bioenergetics."),
                     style = MaterialTheme.typography.bodySmall, color = c.muted, modifier = Modifier.padding(bottom = 8.dp),
                 )
                 SwitchRow(tr("Вибрация", "Vibration"), tr("При смяна на интервал и обратно броене", "At interval changes and in the countdown"), s.vibrate) { v -> scope.launch { repo.setVibrate(v) } }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -185,25 +186,35 @@ fun HoldButton(
 /** A row of pill choices, scrollable when it doesn't fit; the selected pill glows in [accent]. */
 @Composable
 fun <T> ChoiceRow(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, accent: Accent, modifier: Modifier = Modifier) {
+    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { o -> ChoicePill(label(o), o == selected, { onSelect(o) }, accent) }
+    }
+}
+
+/** The same choices on as many lines as they need, so that all of them are seen. */
+@Composable
+fun <T> ChoiceFlow(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, accent: Accent, modifier: Modifier = Modifier) {
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { o -> ChoicePill(label(o), o == selected, { onSelect(o) }, accent) }
+    }
+}
+
+@Composable
+private fun ChoicePill(label: String, on: Boolean, onClick: () -> Unit, accent: Accent) {
     val c = LocalRitam.current
     val haptic = LocalHapticFeedback.current
-    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { o ->
-            val on = o == selected
-            val bg by animateColorAsState(if (on) accent.main else c.text.copy(alpha = if (c.dark) 0.07f else 0.05f), tween(250), label = "chipBg")
-            val fg by animateColorAsState(if (on) accent.on else c.text, tween(250), label = "chipFg")
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(bg)
-                    .clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                        onSelect(o)
-                    }
-                    .padding(horizontal = 15.dp, vertical = 9.dp),
-            ) { Text(label(o), color = fg, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
-        }
-    }
+    val bg by animateColorAsState(if (on) accent.main else c.text.copy(alpha = if (c.dark) 0.07f else 0.05f), tween(250), label = "chipBg")
+    val fg by animateColorAsState(if (on) accent.on else c.text, tween(250), label = "chipFg")
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(bg)
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                onClick()
+            }
+            .padding(horizontal = 15.dp, vertical = 9.dp),
+    ) { Text(label, color = fg, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
 }
 
 /** A segmented switch with a sliding highlight. */

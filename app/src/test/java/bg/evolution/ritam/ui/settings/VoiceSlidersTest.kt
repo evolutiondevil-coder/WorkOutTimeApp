@@ -4,8 +4,10 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -17,6 +19,7 @@ import bg.evolution.ritam.core.Lang
 import bg.evolution.ritam.core.VoicePreset
 import bg.evolution.ritam.ui.theme.RitamTheme
 import bg.evolution.ritam.voice.Chime
+import bg.evolution.ritam.voice.Melody
 import bg.evolution.ritam.voice.Sound
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -97,6 +100,19 @@ class VoiceSlidersTest {
         assertEquals(pitch, graph.settings.current.pitchAdjust, 0.001f)
     }
 
+    @Test @Config(qualifiers = "bg-w411dp-h2600dp-xhdpi")
+    fun aMelodyIsKeptAndHeard() {
+        assertEquals(Melody.SOFT, graph.settings.current.melody)
+        show()
+        // All of them are seen, without scrolling sideways.
+        for (m in Melody.entries) compose.onNodeWithText(m.title).assertIsDisplayed()
+        compose.onNodeWithText("Арфа").performClick()
+        settled { graph.settings.current.melody == Melody.HARP }
+        assertEquals(Melody.HARP, graph.settings.current.melody)
+        assertEquals(Melody.HARP, ReflectionHelpers.getField<Melody>(graph.chime, "melody"))
+        assertEquals(0.5f, graph.settings.current.chimeVolume, 0.001f)
+    }
+
     /** Even with the signals switched off, and the signal is played as it will sound. */
     @Test @Config(qualifiers = "bg-w411dp-h2600dp-xhdpi")
     fun theSignalsCanBeMadeQuieter() {
@@ -108,7 +124,7 @@ class VoiceSlidersTest {
         val volume = graph.settings.current.chimeVolume
         assertTrue("volume $volume", volume in 0.1f..0.4f)
         compose.onAllNodesWithText("${(volume * 100).roundToInt()}%").onFirst().assertExists()
-        assertEquals(Chime.gain(volume), ReflectionHelpers.getField<Float>(graph.chime.track(Sound.GO), "mLeftVolume"), 0.001f)
+        assertEquals(Chime.gain(volume), ReflectionHelpers.getField<Float>(graph.chime.track(Sound.TICK, graph.settings.current.melody), "mLeftVolume"), 0.001f)
         assertEquals(false, graph.settings.current.chimes)
     }
 

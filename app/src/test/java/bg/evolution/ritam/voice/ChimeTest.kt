@@ -3,6 +3,7 @@ package bg.evolution.ritam.voice
 import android.app.Application
 import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.AudioTrack
 import com.google.common.collect.Range
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
@@ -33,11 +34,22 @@ class ChimeTest {
     @Test fun everySignalPlaysAtTheGivenVolumeOnTheMediaStream() {
         val chime = Chime()
         for (sound in Sound.entries) for (volume in listOf(1f, 0.3f, 0.6f)) {
-            chime.play(sound, volume)
-            val track = chime.track(sound)
+            chime.play(sound, Melody.SOFT, volume)
+            val track = chime.track(sound, Melody.SOFT)
             assertWithMessage("$sound").that(ReflectionHelpers.getField<AudioAttributes>(track, "mAttributes").volumeControlStream).isEqualTo(AudioManager.STREAM_MUSIC)
             assertWithMessage("$sound $volume").that(ReflectionHelpers.getField<Float>(track, "mLeftVolume")).isEqualTo(Chime.gain(volume))
             assertThat(ReflectionHelpers.getField<AudioAttributes>(track, "mAttributes").contentType).isEqualTo(AudioAttributes.CONTENT_TYPE_SONIFICATION)
         }
+    }
+
+    /** Players are scarce on a phone: another melody lets go of those before it. */
+    @Test fun anotherMelodyReplacesTheOneBefore() {
+        val chime = Chime()
+        val soft = Sound.entries.map { chime.track(it, Melody.SOFT) }
+        assertThat(chime.track(Sound.TICK, Melody.SOFT)).isSameInstanceAs(soft.first())
+        val harp = chime.track(Sound.TICK, Melody.HARP)
+        assertThat(harp).isNotSameInstanceAs(soft.first())
+        assertThat(harp.state).isNotEqualTo(AudioTrack.STATE_UNINITIALIZED)
+        for (t in soft) assertThat(t.state).isEqualTo(AudioTrack.STATE_UNINITIALIZED)
     }
 }
