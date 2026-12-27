@@ -98,9 +98,11 @@ import bg.evolution.ritam.ui.theme.LocalRitam
 import bg.evolution.ritam.ui.theme.NumberStyle
 import bg.evolution.ritam.ui.theme.RunAccent
 import bg.evolution.ritam.update.UpdateState
+import bg.evolution.ritam.voice.Sound
 import bg.evolution.ritam.voice.VoiceState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import bg.evolution.ritam.core.tr
 
 @Composable
@@ -219,6 +221,15 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onBike: () -> Unit = {},
                 ChoiceRow(listOf(0, 3, 5, 10), s.countdownSec, { if (it == 0) tr("Без", "None") else tr("$it с", "$it s") }, { v -> scope.launch { repo.setCountdown(v) } }, accent)
                 Spacer(Modifier.height(10.dp))
                 SwitchRow(tr("Звукови сигнали", "Sound signals"), tr("Мелодия при старт, смяна на интервал и 3-2-1", "A tune at the start, at interval changes and 3-2-1"), s.chimes) { v -> scope.launch { repo.setChimes(v) } }
+                // Shown with the switch off too: exercises guided by tones use it. Letting go plays the start tune.
+                SliderRow(tr("Сила на сигналите", "Signal volume"), s.chimeVolume, 0.1f..1f, { "${(it * 100).roundToInt()}%" }) { v ->
+                    scope.launch { repo.setChimeVolume(v) }
+                    graph.chime.play(Sound.GO, v)
+                }
+                Text(
+                    tr("Важи и за тоновете при дишане и биоенергетика.", "Also for the tones in breathing and bioenergetics."),
+                    style = MaterialTheme.typography.bodySmall, color = c.muted, modifier = Modifier.padding(bottom = 8.dp),
+                )
                 SwitchRow(tr("Вибрация", "Vibration"), tr("При смяна на интервал и обратно броене", "At interval changes and in the countdown"), s.vibrate) { v -> scope.launch { repo.setVibrate(v) } }
                 SwitchRow(tr("Автоматична пауза", "Auto pause"), tr("При бягане и ходене: спира часовника, когато спреш (светофар)", "When running and walking: stops the clock while you stand still (traffic lights)"), s.autoPause) { v -> scope.launch { repo.setAutoPause(v) } }
                 SwitchRow(tr("Автоматична пауза с велосипед", "Auto pause on the bike"), tr("Спира часовника, докато велосипедът стои на място", "Stops the clock while the bike stands still"), s.autoPauseBike) { v -> scope.launch { repo.setAutoPauseBike(v) } }

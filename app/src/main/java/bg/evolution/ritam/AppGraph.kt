@@ -12,6 +12,7 @@ import bg.evolution.ritam.sensors.GpsTracker
 import bg.evolution.ritam.sensors.HeartRateMonitor
 import bg.evolution.ritam.ui.Shortcuts
 import bg.evolution.ritam.update.UpdateManager
+import bg.evolution.ritam.voice.Chime
 import bg.evolution.ritam.voice.VoiceCoach
 import bg.evolution.ritam.watch.WatchApp
 import bg.evolution.ritam.wear.WearBridge
@@ -32,6 +33,7 @@ class AppGraph private constructor(val context: Context) {
     val settings = SettingsRepository(context, scope).also { I18n.lang = I18n.resolve(it.current.language) }
     val repository = WorkoutRepository(database.workouts(), scope)
     val voice = VoiceCoach(context, settings.flow, scope)
+    val chime by lazy { Chime() }
     val gps = GpsTracker(context)
     val heartRate = HeartRateMonitor(context)
     val bike = BikeLink(context, { settings.current.bikeAddress }, { settings.current.bikeMayAsk }) { address, name -> scope.launch { settings.setBike(address, name) } }

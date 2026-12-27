@@ -11,6 +11,7 @@ import android.os.VibratorManager
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sin
 
 /** Short, soft sounds synthesised on the phone (no audio files): bells instead of harsh beeps. */
@@ -41,12 +42,13 @@ enum class Sound(
     POSE_OFF(listOf(440.0 to 0, 293.7 to 420), 0.5f, ringMs = 1_600, fade = 2.6),
 }
 
-class Chime(private val context: Context) {
+class Chime {
     private val rate = 44_100
     private val tracks = HashMap<Sound, AudioTrack>()
 
+    /** As loud as the phone's media volume, like the voice, and not as its ringtone. */
     private val attributes = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
         .build()
 
@@ -69,7 +71,7 @@ class Chime(private val context: Context) {
         return ShortArray(length) { i -> (buf[i] / peak * sound.gain * Short.MAX_VALUE).toInt().toShort() }
     }
 
-    private fun track(sound: Sound): AudioTrack = tracks.getOrPut(sound) {
+    internal fun track(sound: Sound): AudioTrack = tracks.getOrPut(sound) {
         val pcm = render(sound)
         AudioTrack.Builder()
             .setAudioAttributes(attributes)
@@ -80,18 +82,20 @@ class Chime(private val context: Context) {
             .also { it.write(pcm, 0, pcm.size) }
     }
 
-    fun play(sound: Sound) {
+    /** Plays [sound] at [volume], from 0 to 1 as set in Settings. */
+    fun play(sound: Sound, volume: Float) {
         runCatching {
             val t = track(sound)
             if (t.playState == AudioTrack.PLAYSTATE_PLAYING) t.stop()
             t.reloadStaticData()
+            t.setVolume(gain(volume))
             t.play()
         }
     }
 
-    fun release() {
-        tracks.values.forEach { runCatching { it.release() } }
-        tracks.clear()
+    companion object {
+        /** Half of [volume] sounds half as loud, which is 10 dB less. */
+        fun gain(volume: Float): Float = volume.coerceIn(0f, 1f).pow(1.66f)
     }
 }
 

@@ -16,6 +16,8 @@ import bg.evolution.ritam.core.I18n
 import bg.evolution.ritam.core.Lang
 import bg.evolution.ritam.core.VoicePreset
 import bg.evolution.ritam.ui.theme.RitamTheme
+import bg.evolution.ritam.voice.Chime
+import bg.evolution.ritam.voice.Sound
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -26,8 +28,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
+import kotlin.math.roundToInt
 
-/** The voice sliders in Settings: what you set is what is kept. */
+/** The voice and signal sliders in Settings: what you set is what is kept. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "bg-w411dp-h891dp-xxhdpi")
 class VoiceSlidersTest {
@@ -51,10 +55,12 @@ class VoiceSlidersTest {
     private fun sliders() = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
 
     /** Drags the pitch slider most of the way to the right. */
-    private fun raisePitch() {
-        sliders()[1].performTouchInput {
+    private fun raisePitch() = drag(1, 0.85f)
+
+    private fun drag(slider: Int, to: Float) {
+        sliders()[slider].performTouchInput {
             down(center)
-            moveTo(centerRight.copy(x = width * 0.85f))
+            moveTo(centerRight.copy(x = width * to))
             up()
         }
         compose.mainClock.advanceTimeBy(500)
@@ -89,6 +95,21 @@ class VoiceSlidersTest {
         settled { graph.settings.current.voices.values.all { it == VoicePreset.RAYA } }
         assertEquals(setOf(VoicePreset.RAYA), graph.settings.current.voices.values.toSet())
         assertEquals(pitch, graph.settings.current.pitchAdjust, 0.001f)
+    }
+
+    /** Even with the signals switched off, and the signal is played as it will sound. */
+    @Test @Config(qualifiers = "bg-w411dp-h2600dp-xhdpi")
+    fun theSignalsCanBeMadeQuieter() {
+        runBlocking { graph.settings.setChimes(false) }
+        show()
+        assertEquals(0.5f, graph.settings.current.chimeVolume, 0.001f)
+        drag(2, 0.2f)
+        settled { graph.settings.current.chimeVolume < 0.4f }
+        val volume = graph.settings.current.chimeVolume
+        assertTrue("volume $volume", volume in 0.1f..0.4f)
+        compose.onAllNodesWithText("${(volume * 100).roundToInt()}%").onFirst().assertExists()
+        assertEquals(Chime.gain(volume), ReflectionHelpers.getField<Float>(graph.chime.track(Sound.GO), "mLeftVolume"), 0.001f)
+        assertEquals(false, graph.settings.current.chimes)
     }
 
     @Test
