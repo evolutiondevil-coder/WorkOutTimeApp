@@ -326,6 +326,17 @@ class ScreenshotTest {
         Column(Modifier.align(Alignment.Center).width(IntrinsicSize.Max).clip(RoundedCornerShape(22.dp)).background(sheetColor()).padding(vertical = 8.dp)) { TellsList(60, accentOf(ActivityType.FREE)) {} }
     }
     @Test fun stopwatchReset() = workoutShot("91-reset", reset(ActivityType.FREE).copy(kcal = 0))
+    private val kept = listOf(278_500L, 95_000L)
+    private val twoLaps = listOf(Split(SplitKind.LAP, 1, 100_000, 100_000, 0.0, 0.0), Split(SplitKind.LAP, 2, 210_000, 110_000, 0.0, 0.0))
+    @Test fun stopwatchResetKept() = workoutShot("kept-reset", reset(ActivityType.FREE).copy(earlier = kept, laps = twoLaps, kcal = 52))
+    @Test fun stopwatchPausedKept() = workoutShot("kept-paused", reset(ActivityType.FREE).copy(ready = false, accumulatedMs = 41_300, earlier = kept, laps = twoLaps, kcal = 57), theme = ThemeMode.LIGHT)
+    @Test @Config(qualifiers = NARROW) fun stopwatchResetKeptNarrowLarge() = workoutShot("kept-reset-narrow-large", reset(ActivityType.FREE).copy(earlier = kept, laps = twoLaps, kcal = 52), letters = 1.3f)
+    @Test fun stopwatchSummaryKept() = shot("kept-summary", advanceMs = 4_000) {
+        val now = System.currentTimeMillis()
+        val w = WorkoutEntity(id = 1, activity = ActivityType.FREE, startedAt = now - 520_000, endedAt = now, activeMs = 414_800, kcal = 57, finished = true)
+        val counts = (kept + 41_300L).mapIndexed { i, ms -> Split(SplitKind.COUNT, i + 1, 0, ms, 0.0, 0.0) }
+        WorkoutDetailContent(WorkoutDetail(w, emptyList(), twoLaps, emptyList(), emptyList(), counts = counts), fresh = true, onClose = {}, onDelete = {})
+    }
     @Test fun runReset() = workoutShot("92-reset-run-light", reset(ActivityType.RUN).copy(timeEveryMs = 0), theme = ThemeMode.LIGHT)
     @Test fun breathReset() = workoutShot("93-reset-breath", BreathPattern.relax().let { reset(ActivityType.BREATH).copy(breath = it, phases = it.phases()) })
     @Test fun bioReset() = workoutShot("94-reset-bio", BioSession(BioSeries.SHORT, BioSeries.SHORT.poses.map { PoseStep(it, it.defaultSec) }).let { reset(ActivityType.BIO).copy(bio = it, phases = it.phases()) })

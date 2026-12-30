@@ -26,15 +26,16 @@ class WearLinkTest {
     /** The phone may still have a version that sends no name. */
     @Test fun aMessageWithoutANameIsUnderstood() {
         val s = Snapshot(activity = "RUN", status = LinkStatus.RUNNING, activeMs = 5_000, speaking = "Старт!")
-        val old = s.encode().let { it.copyOf(it.size - 5) }
+        val old = s.encode().let { it.copyOf(it.size - 13) }
         assertEquals(s, Snapshot.decode(old))
     }
 
     @Test fun aRideHasItsSpeedAndBattery() {
-        val s = Snapshot(activity = "BIKE", status = LinkStatus.RUNNING, activeMs = 5_000, distanceM = 12_400.0, speed10 = 254, battery = 81)
+        val s = Snapshot(activity = "BIKE", status = LinkStatus.RUNNING, activeMs = 5_000, distanceM = 12_400.0, speed10 = 254, battery = 81, earlierMs = 92_000)
         assertEquals(s, Snapshot.decode(s.encode()))
-        // From a phone that knows of names, but not of bikes.
-        assertEquals(s.copy(speed10 = -1, battery = -1), Snapshot.decode(s.encode().let { it.copyOf(it.size - 3) }))
+        // From a phone that knows of bikes, but keeps nothing after a reset, and from one that knows only of names.
+        assertEquals(s.copy(earlierMs = 0), Snapshot.decode(s.encode().let { it.copyOf(it.size - 8) }))
+        assertEquals(s.copy(speed10 = -1, battery = -1, earlierMs = 0), Snapshot.decode(s.encode().let { it.copyOf(it.size - 11) }))
     }
 
     @Test fun unknownVersionIsIgnored() {

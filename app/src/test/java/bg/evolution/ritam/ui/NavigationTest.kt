@@ -131,14 +131,23 @@ class NavigationTest {
             pass(450)
             for (i in 1..4) { compose.mainClock.advanceTimeBy(100); picture("97-reset-$i") }
             assertThat(graph.workout.state.value.ready).isTrue()
-            // The finger is still down where "Leave" is now, and lifting it doesn't leave.
-            compose.onNodeWithContentDescription("Изход", useUnmergedTree = true).performTouchInput { up() }
+            // The finger is still down where "Start" is now, and lifting it doesn't start.
+            compose.onNodeWithText("Старт").performTouchInput { up() }
             pass(1_000)
-            assertThat(graph.workout.inProgress).isTrue()
+            assertThat(graph.workout.state.value.ready).isTrue()
+            // The time so far is there, and there is no way out that loses it.
+            compose.onNodeWithText("Общо време").assertIsDisplayed()
+            compose.onNodeWithText(Fmt.clock(graph.workout.state.value.earlierMs)).assertIsDisplayed()
+            compose.onNodeWithContentDescription("Изход", useUnmergedTree = true).assertDoesNotExist()
             picture("97-reset-done")
             compose.onNodeWithText("Старт").performClick()
             pass(100)
             assertThat(graph.workout.state.value.ready).isFalse()
+            // Called off in the countdown, it waits again.
+            compose.onNodeWithContentDescription("Отказ", useUnmergedTree = true).performClick()
+            pass(600)
+            assertThat(graph.workout.state.value.ready).isTrue()
+            assertThat(graph.workout.state.value.earlierMs).isGreaterThan(0)
         } finally {
             graph.workout.leaveForGood()
         }

@@ -28,6 +28,8 @@ data class WorkoutDetail(
     val route: List<RoutePoint>,
     val heartRate: List<Pair<Int, Int>>,
     val ride: List<RideSample> = emptyList(),
+    /** How long each count of the stopwatch was, when it was set back to zero on the way; otherwise empty. */
+    val counts: List<Split> = emptyList(),
 )
 
 /** A moment of a ride: [sec] of the workout clock; what nothing measured is null. */
@@ -102,7 +104,7 @@ class WorkoutRepository(private val dao: WorkoutDao, scope: CoroutineScope) {
     suspend fun clear(id: Long) = withContext(Dispatchers.IO) { dao.clear(id) }
 
     suspend fun addSplit(workoutId: Long, s: Split) = withContext(Dispatchers.IO) {
-        dao.insertSplit(SplitEntity(0, workoutId, if (s.kind == SplitKind.KILOMETER) 0 else 1, s.index, s.atMs, s.durationMs, s.distanceM, s.segmentM))
+        dao.insertSplit(SplitEntity(0, workoutId, s.kind.ordinal, s.index, s.atMs, s.durationMs, s.distanceM, s.segmentM))
     }
 
     suspend fun addPoints(workoutId: Long, points: List<RoutePoint>) = withContext(Dispatchers.IO) {
@@ -112,7 +114,7 @@ class WorkoutRepository(private val dao: WorkoutDao, scope: CoroutineScope) {
     suspend fun detail(id: Long): WorkoutDetail? = withContext(Dispatchers.IO) {
         val w = dao.get(id) ?: return@withContext null
         val splits = dao.splits(id).map {
-            Split(if (it.kind == 0) SplitKind.KILOMETER else SplitKind.LAP, it.idx, it.atMs, it.durationMs, it.distanceM, it.segmentM)
+            Split(SplitKind.entries[it.kind], it.idx, it.atMs, it.durationMs, it.distanceM, it.segmentM)
         }
         WorkoutDetail(
             workout = w,
@@ -121,6 +123,7 @@ class WorkoutRepository(private val dao: WorkoutDao, scope: CoroutineScope) {
             route = dao.points(id).map { RoutePoint(it.activeMs, it.lat, it.lon, it.altitude, it.segment, it.wallMs) },
             heartRate = parseHr(w.hrSeries),
             ride = RideSample.parse(w.rideSeries),
+            counts = counts(splits.filter { it.kind == SplitKind.COUNT }, w.activeMs),
         )
     }
 
@@ -132,6 +135,13 @@ class WorkoutRepository(private val dao: WorkoutDao, scope: CoroutineScope) {
     }
 
     companion object {
+        /** The counts that ended with a reset, and the last one, which is what is left of the [totalMs]. */
+        fun counts(reset: List<Split>, totalMs: Long): List<Split> {
+            if (reset.isEmpty()) return emptyList()
+            val last = totalMs - reset.sumOf { it.durationMs }
+            return if (last < 1_000) reset else reset + Split(SplitKind.COUNT, reset.size + 1, totalMs, last, 0.0, 0.0)
+        }
+
         fun parseHr(s: String?): List<Pair<Int, Int>> =
             s.orEmpty().split(',').mapNotNull { p ->
                 val i = p.indexOf(':')

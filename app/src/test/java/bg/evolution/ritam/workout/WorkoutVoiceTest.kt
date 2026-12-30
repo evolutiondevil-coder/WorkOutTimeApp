@@ -171,9 +171,13 @@ class WorkoutVoiceTest {
         assertThat(live.status).isEqualTo(WorkoutStatus.PAUSED)
         assertThat(live.ready).isTrue()
         assertThat(live.accumulatedMs).isEqualTo(0)
-        assertThat(live.laps).isEmpty()
+        val first = live.earlierMs
+        assertThat(first).isAtLeast(20_000)
+        // The laps belong to all of it.
+        assertThat(live.laps).hasSize(1)
         val id = live.workoutId
-        assertThat(until { runBlocking { graph.repository.detail(id)!! }.let { it.laps.isEmpty() && it.workout.activeMs == 0L } }).isTrue()
+        // If the phone went off now, it would be there.
+        assertThat(until { runBlocking { graph.repository.detail(id)!! }.let { it.laps.size == 1 && it.workout.activeMs == first && it.counts.map { c -> c.durationMs } == listOf(first) } }).isTrue()
         // It waits for as long as it takes.
         shadowOf(Looper.getMainLooper()).idleFor(30, TimeUnit.SECONDS)
         assertThat(live.activeMs(SystemClock.elapsedRealtime())).isEqualTo(0)
@@ -188,9 +192,64 @@ class WorkoutVoiceTest {
         graph.workout.finish()
         assertThat(until { live.savedId != null }).isTrue()
         val saved = runBlocking { graph.repository.detail(id)!! }
-        assertThat(saved.workout.activeMs).isIn(8_000L..19_000L)
-        assertThat(saved.laps).isEmpty()
+        val second = live.accumulatedMs
+        assertThat(second).isIn(8_000L..19_000L)
+        assertThat(saved.workout.activeMs).isEqualTo(first + second)
+        assertThat(saved.counts.map { it.durationMs }).containsExactly(first, second).inOrder()
+        assertThat(saved.laps).hasSize(1)
+        assertThat(until { "Общо време: " + Phrases.duration(first + second) in heardNow().last().first }).isTrue()
         graph.workout.clearFinished()
+    }
+
+    /** Ended while it runs, without a pause before, the voice tells all of the time. */
+    @Test fun theEndTellsTheWholeTime() {
+        graph.workout.start(ActivityType.FREE)
+        assertThat(until { live.status == WorkoutStatus.RUNNING && live.activeMs(SystemClock.elapsedRealtime()) > 12_000 }).isTrue()
+        synchronized(heard) { heard.clear() }
+        graph.workout.finish()
+        assertThat(until { live.savedId != null && "приключи" in heardNow().lastOrNull()?.first.orEmpty() }).isTrue()
+        val saved = runBlocking { graph.repository.detail(live.savedId!!)!! }.workout.activeMs
+        assertThat(heardNow().last().first).contains("Общо време: " + Phrases.duration(saved))
+        graph.workout.clearFinished()
+    }
+
+    /** What the stopwatch had counted before a reset isn't lost by ending or calling off the next count. */
+    @Test fun theTotalOutlivesTheNextCount() {
+        graph.workout.start(ActivityType.FREE)
+        assertThat(until { live.workoutId > 0 && live.activeMs(SystemClock.elapsedRealtime()) > 15_000 }).isTrue()
+        val id = live.workoutId
+        val began = live.startedAtWall
+        graph.workout.pause()
+        graph.workout.reset()
+        val first = live.earlierMs
+        // Called off in the countdown: it waits again.
+        graph.workout.resume()
+        assertThat(live.status).isEqualTo(WorkoutStatus.COUNTDOWN)
+        graph.workout.cancelStart()
+        assertThat(live.ready).isTrue()
+        assertThat(live.earlierMs).isEqualTo(first)
+        // Begun and reset at once: nothing to add.
+        graph.workout.resume()
+        graph.workout.skipCountdown()
+        graph.workout.pause()
+        graph.workout.reset()
+        assertThat(live.earlier).containsExactly(first)
+
+        synchronized(heard) { heard.clear() }
+        graph.workout.finish()
+        assertThat(until { live.savedId != null }).isTrue()
+        val saved = runBlocking { graph.repository.detail(id)!! }
+        assertThat(saved.workout.finished).isTrue()
+        assertThat(saved.workout.startedAt).isEqualTo(began)
+        assertThat(saved.workout.activeMs).isEqualTo(first)
+        assertThat(saved.counts.map { it.durationMs }).containsExactly(first)
+        assertThat(until { heardNow().any { "Общо време: " + Phrases.duration(first) in it.first } }).isTrue()
+        graph.workout.clearFinished()
+        // The next workout has nothing of it.
+        graph.workout.start(ActivityType.FREE)
+        assertThat(live.earlier).isEmpty()
+        graph.workout.cancelStart()
+        assertThat(until { !graph.workout.inProgress }).isTrue()
     }
 
     /** Leaving after a reset saves nothing, from the notification or the watch too. */

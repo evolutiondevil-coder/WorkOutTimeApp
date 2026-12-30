@@ -427,4 +427,8 @@ data class Split(
     val segmentM: Double,
 )
 
-enum class SplitKind { KILOMETER, LAP }
+enum class SplitKind {
+    KILOMETER, LAP,
+    /** What the stopwatch had counted when it was set back to zero. */
+    COUNT,
+}

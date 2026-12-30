@@ -107,7 +107,9 @@ class WearTextFitTest {
     private fun everything() {
         val long = 15_161_000L
         for (a in listOf("RUN", "BIKE", "ROPE", "BREATH", "BIO")) live("reset $a", Snapshot(activity = a, status = LinkStatus.PAUSED, activeMs = 0, rounds = 4, heartRate = 188))
+        live("reset, with a total", Snapshot(activity = "FREE", status = LinkStatus.PAUSED, activeMs = 0, heartRate = 188, laps = 24, lastLapMs = 3_912_000, earlierMs = long))
         for (st in listOf(LinkStatus.RUNNING, LinkStatus.PAUSED)) {
+            live("stopwatch with a total $st", Snapshot(activity = "FREE", status = st, activeMs = long, laps = 24, lastLapMs = 3_912_000, heartRate = 188, earlierMs = long))
             live("run $st", Snapshot(activity = "RUN", status = st, activeMs = long, distanceM = 42_195.0, paceNow = 1434, targetPace = 300, paceZone = LinkPaceZone.SLOW, heartRate = 188))
             live("rope $st", Snapshot(activity = "ROPE", status = st, activeMs = long, jumps = 12_345))
             live("stopwatch $st", Snapshot(activity = "FREE", status = st, activeMs = long, laps = 24, lastLapMs = 3_912_000))

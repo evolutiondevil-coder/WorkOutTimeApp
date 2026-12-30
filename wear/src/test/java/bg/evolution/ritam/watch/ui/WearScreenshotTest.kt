@@ -125,6 +125,10 @@ class WearScreenshotTest {
         LiveScreen(received(Snapshot(activity = "FREE", status = LinkStatus.PAUSED, activeMs = 0)), 84, false, 0)
     }
 
+    @Test fun resetKept() = shot("w5-reset-kept") {
+        LiveScreen(received(Snapshot(activity = "FREE", status = LinkStatus.PAUSED, activeMs = 0, laps = 2, lastLapMs = 110_000, earlierMs = 373_500)), 84, false, 0)
+    }
+
     @Test fun ambient() = shot("w6-ambient") {
         LiveScreen(received(Snapshot(activity = "RUN", status = LinkStatus.RUNNING, activeMs = 1_267_000, distanceM = 4182.0, paceNow = 296)), 156, true, 0)
     }

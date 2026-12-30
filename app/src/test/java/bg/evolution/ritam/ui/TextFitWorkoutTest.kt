@@ -85,6 +85,11 @@ class TextFitWorkoutTest : TextFit() {
         workout("ride paused", { riding(it, 0, BikeState.Link.LIVE).paused() })
         workout("rope", { running(it, ActivityType.ROPE, 4_022_300) })
         workout("free", { running(it, ActivityType.FREE, 4_022_300) })
+        for (kept in listOf(listOf(754_300L), listOf(14_022_300L, 22_754_300L))) {
+            workout("free after a reset $kept", { running(it, ActivityType.FREE, 4_022_300).copy(earlier = kept) })
+            workout("free after a reset, paused $kept", { running(it, ActivityType.FREE, 4_022_300).paused().copy(earlier = kept) })
+            workout("free reset $kept", { LiveWorkout(workoutId = 1, activity = ActivityType.FREE, status = WorkoutStatus.PAUSED, ready = true, timeEveryMs = 90_000, earlier = kept, kcal = 410) })
+        }
         workout("free short", { running(it, ActivityType.FREE, 12_300).copy(laps = emptyList(), kcal = null) })
         workout("locked", { running(it, ActivityType.RUN, 754_300) }, covered = true, then = {
             compose.onNodeWithContentDescription(if (I18n.lang == Lang.EN) "Lock the screen" else "Заключи екрана", useUnmergedTree = true).performClick()

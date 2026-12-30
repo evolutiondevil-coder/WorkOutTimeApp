@@ -211,8 +211,8 @@ internal fun WorkoutTip(onDismiss: () -> Unit) {
         Spacer(Modifier.height(4.dp))
         Text(
             tr(
-                "Големият бутон е пауза. За да приключиш и да запазиш, задръж бутона вдясно. На пауза задръж левия, за да нулираш всичко и да започнеш отначало. Катинарът горе заключва екрана, за да не натиснеш нещо случайно. Можеш да заключиш и телефона — гласът продължава.",
-                "The big button pauses. To finish and save, hold the button on the right. While paused, hold the left one to set everything back to zero and start over. The padlock at the top locks the screen so nothing gets pressed by accident. You can lock the phone too — the voice keeps going.",
+                "Големият бутон е пауза. За да приключиш и да запазиш, задръж бутона вдясно. На пауза задръж левия, за да върнеш часовника на 0:00 и да започнеш отначало. Катинарът горе заключва екрана, за да не натиснеш нещо случайно. Можеш да заключиш и телефона — гласът продължава.",
+                "The big button pauses. To finish and save, hold the button on the right. While paused, hold the left one to set the clock back to 0:00 and start over. The padlock at the top locks the screen so nothing gets pressed by accident. You can lock the phone too — the voice keeps going.",
             ),
             style = MaterialTheme.typography.bodySmall, color = c.muted,
         )
@@ -236,12 +236,14 @@ class WorkoutActions(
     val reset: () -> Unit = {},
     /** Tell the time so far every so many seconds from now on, 0 for never. */
     val tellEvery: (Int) -> Unit = {},
+    /** Out of the countdown. */
+    val cancelStart: () -> Unit = discard,
 )
 
 @Composable
 private fun LocalController(graph: AppGraph) = remember(graph) {
     val w = graph.workout
-    WorkoutActions(w::pause, w::resume, w::lap, { w.finish() }, w::discard, w::skipCountdown, w::next, { w.extend() }, w::reset, w::tellTimeEvery)
+    WorkoutActions(w::pause, w::resume, w::lap, { w.finish() }, w::discard, w::skipCountdown, w::next, { w.extend() }, w::reset, w::tellTimeEvery, w::cancelStart)
 }
 
 @Composable
@@ -284,7 +286,7 @@ fun WorkoutContent(
             Spacer(Modifier.height(10.dp))
         }
         val rest: @Composable (tall: Boolean) -> Unit = { tall ->
-            StatsPanel(live, tall)
+            StatsPanel(live, ticker, tall)
             Spacer(Modifier.height(14.dp))
             Controls(live, accent, actions)
             Spacer(Modifier.height(10.dp))
@@ -588,7 +590,7 @@ private fun PhaseClock(live: LiveWorkout, phase: Phase, ticker: State<Long>, acc
         if (phase.round > 0) {
             Text(tr("кръг ${phase.round} от ${live.rounds}", "round ${phase.round} of ${live.rounds}"), style = MaterialTheme.typography.labelLarge, color = c.muted)
         }
-        val total by remember { derivedStateOf { Fmt.clock(now.activeMs(ticker.value)) } }
+        val total by remember { derivedStateOf { Fmt.clock(now.wholeMs(ticker.value)) } }
         Text(tr("общо $total", "total $total"), style = MaterialTheme.typography.labelSmall, color = c.faint)
     }
 }
@@ -753,7 +755,7 @@ private val HeartRed = Color(0xFFFF4D6D)
 private fun kmh(v: Double?) = v?.let { Fmt.decimal(it) } ?: "–"
 
 /** The numbers under the clock, the most important first. */
-private fun tiles(live: LiveWorkout): List<Tile> = buildList {
+private fun tiles(live: LiveWorkout, total: String?): List<Tile> = buildList {
     val hr = live.heartRate?.takeIf { live.hrConnection == HeartRateState.Connection.CONNECTED }
         ?.let { Tile(tr("Пулс", "Heart rate"), "$it", tr("уд/мин", "bpm"), HeartRed) }
     val kcal = live.kcal?.let { Tile(tr("Калории", "Calories"), "$it", tr("ккал", "kcal")) }
@@ -799,6 +801,8 @@ private fun tiles(live: LiveWorkout): List<Tile> = buildList {
         // The pulse is in the top bar; nothing else to look at while breathing or in a pose.
         ActivityType.BREATH, ActivityType.BIO -> Unit
         ActivityType.FREE -> {
+            // Set back to zero on the way: the clock shows the count, and here is all of it.
+            total?.let { add(Tile(tr("Общо време", "Total time"), it)) }
             add(Tile(tr("Обиколки", "Laps"), "${live.laps.size}"))
             add(Tile(tr("Последна", "Last"), live.laps.lastOrNull()?.let { Fmt.clock(it.durationMs) } ?: "–:––"))
             hr?.let(::add)
@@ -812,9 +816,10 @@ private fun tiles(live: LiveWorkout): List<Tile> = buildList {
  * the rest in a row under them, or in two on a [tall] screen.
  */
 @Composable
-private fun StatsPanel(live: LiveWorkout, tall: Boolean) = LimitedLetters(1.15f) {
+private fun StatsPanel(live: LiveWorkout, ticker: State<Long>, tall: Boolean) = LimitedLetters(1.15f) {
     val c = LocalRitam.current
-    val all = tiles(live)
+    val total by remember(live) { derivedStateOf { if (live.earlier.isEmpty()) null else Fmt.clock(live.wholeMs(ticker.value)) } }
+    val all = tiles(live, total)
     if (all.isEmpty()) return@LimitedLetters
     val main = all.take(2)
     // Only a bike has that much to tell.
@@ -873,9 +878,12 @@ private fun Controls(live: LiveWorkout, accent: Accent, actions: WorkoutActions)
     val paused = live.status == WorkoutStatus.PAUSED
     // Nothing done yet: nothing to save, and nothing to lose by leaving.
     val begins = counting || live.ready
+    val kept = live.earlier.isNotEmpty()
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
         when {
-            counting -> Side(tr("Отказ", "Cancel")) { RoundButton(actions.discard, size = SIDE, background = sideBg, shape = SideShape) { Icon(Icons.Rounded.Close, tr("Отказ", "Cancel"), tint = c.text) } }
+            counting -> Side(tr("Отказ", "Cancel")) { RoundButton(actions.cancelStart, size = SIDE, background = sideBg, shape = SideShape) { Icon(Icons.Rounded.Close, tr("Отказ", "Cancel"), tint = c.text) } }
+            // What was counted before the reset is only left by saving it.
+            live.ready && kept -> Unit
             live.ready -> Side(tr("Изход", "Leave")) { RoundButton(actions.discard, size = SIDE, background = sideBg, shape = SideShape) { Icon(Icons.Rounded.Close, tr("Изход", "Leave"), tint = c.text) } }
             paused -> Side(tr("Задръж за нулиране", "Hold to reset")) { HoldButton(actions.reset, accent, size = SIDE, background = sideBg, shape = SideShape) { Icon(Icons.Rounded.RestartAlt, tr("Нулирай", "Reset"), tint = c.text) } }
             live.currentPhase?.kind == PhaseKind.POSE_READY -> Side(tr("Започни", "Begin")) { RoundButton(actions.next, size = SIDE, background = sideBg, shape = SideShape) { Icon(Icons.Rounded.SkipNext, tr("Започни", "Begin"), tint = c.text) } }
@@ -891,7 +899,7 @@ private fun Controls(live: LiveWorkout, accent: Accent, actions: WorkoutActions)
             onClick = if (counting) actions.skipCountdown else if (paused) actions.resume else actions.pause,
             modifier = Modifier.weight(1f),
         )
-        if (!begins) Side(tr("Задръж за край", "Hold to finish")) { HoldButton(actions.finish, accent, size = SIDE, background = sideBg, shape = SideShape) { Icon(Icons.Rounded.Stop, tr("Край", "Finish"), tint = c.text) } }
+        if (!begins || (live.ready && kept)) Side(tr("Задръж за край", "Hold to finish")) { HoldButton(actions.finish, accent, size = SIDE, background = sideBg, shape = SideShape) { Icon(Icons.Rounded.Stop, tr("Край", "Finish"), tint = c.text) } }
     }
 }
 

@@ -72,6 +72,8 @@ data class Snapshot(
     /** On the bike: the speed in tenths of km/h and the battery in percent; -1 when unknown. */
     val speed10: Int = -1,
     val battery: Int = -1,
+    /** What the stopwatch had counted before it was set back to zero, on top of [activeMs]. */
+    val earlierMs: Long = 0,
 ) {
     val isLive: Boolean get() = status == LinkStatus.COUNTDOWN || status == LinkStatus.RUNNING || status == LinkStatus.PAUSED
 
@@ -106,6 +108,7 @@ data class Snapshot(
             o.writeUTF(label.take(60))
             o.writeShort(speed10)
             o.writeByte(battery)
+            o.writeLong(earlierMs)
         }
         return bytes.toByteArray()
     }
@@ -144,6 +147,8 @@ data class Snapshot(
                     // Not there in messages from before 2.5.
                     speed10 = if (i.available() > 0) i.readShort().toInt() else -1,
                     battery = if (i.available() > 0) i.readByte().toInt() else -1,
+                    // Not there in messages from before 2.7.
+                    earlierMs = if (i.available() > 0) i.readLong() else 0,
                 )
             }
         }.getOrNull()

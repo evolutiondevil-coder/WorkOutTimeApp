@@ -155,6 +155,8 @@ class WorkoutService : Service() {
         )
         val now = SystemClock.elapsedRealtime()
         val active = s.activeMs(now)
+        val total = Fmt.clock(s.wholeMs(now))
+        val kept = s.earlier.isNotEmpty()
         val wallNow = System.currentTimeMillis()
         val phase = s.currentPhase?.takeIf { !s.programComplete }
         val title = buildString {
@@ -163,8 +165,9 @@ class WorkoutService : Service() {
         }
         val text = when {
             s.status == WorkoutStatus.COUNTDOWN -> tr("Започваме…", "Starting…")
+            s.ready && kept -> tr("Нулирано · общо $total", "Reset · total $total")
             s.ready -> tr("Нулирано · готово за старт", "Reset · ready to start")
-            s.status == WorkoutStatus.PAUSED -> (if (s.autoPaused) tr("Автоматична пауза · ", "Auto pause · ") else tr("Пауза · ", "Paused · ")) + Fmt.clock(active)
+            s.status == WorkoutStatus.PAUSED -> (if (s.autoPaused) tr("Автоматична пауза · ", "Auto pause · ") else tr("Пауза · ", "Paused · ")) + Fmt.clock(active) + if (kept) tr(" · общо $total", " · total $total") else ""
             phase != null -> {
                 val label = when (phase.kind) {
                     PhaseKind.WORK -> s.activity.workLabel + tr(" · кръг ${phase.round} от ${s.program?.rounds}", " · round ${phase.round} of ${s.program?.rounds}")
@@ -177,10 +180,11 @@ class WorkoutService : Service() {
                     PhaseKind.POSE_REST -> tr("Усети тялото", "Feel your body")
                     else -> phase.kind.breathTitle + tr(" · цикъл ${phase.round} от ${s.rounds}", " · cycle ${phase.round} of ${s.rounds}")
                 }
-                tr("$label · общо ${Fmt.clock(active)}", "$label · total ${Fmt.clock(active)}")
+                tr("$label · общо $total", "$label · total $total")
             }
             s.activity.bySpeed && s.speedAvg != null -> tr("Средна скорост ${Fmt.decimal(s.speedAvg ?: 0.0)} ${Fmt.unitKmh}", "Avg speed ${Fmt.decimal(s.speedAvg ?: 0.0)} ${Fmt.unitKmh}")
             s.usesGps && s.paceAvg != null -> tr("Средно темпо ${Fmt.pace(s.paceAvg)} /км", "Avg pace ${Fmt.pace(s.paceAvg)} /km")
+            kept -> Fmt.clock(s.earlierMs).let { tr("Преди нулирането: $it", "Before the reset: $it") }
             else -> tr("Тренировката върви", "Workout in progress")
         }
         val b = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -211,7 +215,7 @@ class WorkoutService : Service() {
             WorkoutStatus.PAUSED -> {
                 b.setShowWhen(false)
                 b.addAction(0, if (s.ready) tr("Старт", "Start") else tr("Продължи", "Resume"), action(ACTION_RESUME))
-                b.addAction(0, if (s.ready) tr("Изход", "Leave") else tr("Край", "Finish"), action(ACTION_FINISH))
+                b.addAction(0, if (s.ready && !kept) tr("Изход", "Leave") else tr("Край", "Finish"), action(ACTION_FINISH))
             }
             else -> b.setShowWhen(false)
         }

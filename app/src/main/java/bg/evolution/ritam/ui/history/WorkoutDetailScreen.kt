@@ -232,6 +232,11 @@ fun WorkoutDetailContent(d: WorkoutDetail, fresh: Boolean, onClose: () -> Unit, 
                 SectionTitle(if (step > 1) tr("По $step километра", "Every $step kilometres") else tr("По километри", "Kilometre splits"))
                 SplitsCard(d.kilometres.inSteps(step), accent, perKm = true, speed = w.activity.bySpeed)
             }
+            if (d.counts.isNotEmpty()) {
+                Spacer(Modifier.height(22.dp))
+                SectionTitle(tr("Засичания", "Counts"))
+                SplitsCard(d.counts, accent, perKm = false, race = false)
+            }
             if (d.laps.isNotEmpty()) {
                 Spacer(Modifier.height(22.dp))
                 SectionTitle(tr("Обиколки", "Laps"))
@@ -343,7 +348,7 @@ private fun Hero(d: WorkoutDetail, accent: Accent) = LimitedLetters(1.15f) {
     val big = NumberStyle.copy(fontSize = 64.sp, lineHeight = 64.sp)
     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Column(Modifier.weight(1f)) {
-            Text(tr("ВРЕМЕ", "TIME"), style = MaterialTheme.typography.labelSmall, color = c.muted)
+            Text(if (d.counts.isEmpty()) tr("ВРЕМЕ", "TIME") else tr("ОБЩО ВРЕМЕ", "TOTAL TIME"), style = MaterialTheme.typography.labelSmall, color = c.muted)
             FitText(Fmt.clock(time.toLong()), big, c.text, widest = Fmt.clock(w.activeMs))
         }
         val (label, value, unit) = when {
@@ -432,7 +437,7 @@ internal fun List<Split>.inSteps(n: Int): List<Split> =
 private val Split.secPerKm: Double get() = durationMs / 1000.0 / (segmentM.coerceAtLeast(1.0) / 1000.0)
 
 @Composable
-private fun SplitsCard(splits: List<Split>, accent: Accent, perKm: Boolean, speed: Boolean = false) {
+private fun SplitsCard(splits: List<Split>, accent: Accent, perKm: Boolean, speed: Boolean = false, race: Boolean = true) {
     val c = LocalRitam.current
     fun cost(s: Split) = if (perKm) s.secPerKm else s.durationMs.toDouble()
     val fastest = splits.filter { !perKm || it.segmentM >= 990 }.minByOrNull(::cost)
@@ -444,7 +449,7 @@ private fun SplitsCard(splits: List<Split>, accent: Accent, perKm: Boolean, spee
     val times = (if (!perKm && slowest >= 3_600_000) 78.dp else 58.dp) * letters
     GlassCard(Modifier.fillMaxWidth()) {
         splits.forEachIndexed { i, s ->
-            val best = s == fastest && splits.size > 1
+            val best = race && s == fastest && splits.size > 1
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 FitText(if (perKm) tr("${s.index} км", "km ${s.index}") else "${s.index}.", MaterialTheme.typography.labelLarge, c.muted, Modifier.width(50.dp * letters).padding(end = 6.dp))
                 val f by animateFloatAsState((if (speed) shortest / cost(s).coerceAtLeast(0.001) else cost(s) / longest).toFloat(), tween(800 + i * 60), label = "split")
@@ -467,6 +472,7 @@ private fun SplitsCard(splits: List<Split>, accent: Accent, perKm: Boolean, spee
             }
         }
         if (speed) Text(tr("средна скорост (км/ч)", "average speed (km/h)"), style = MaterialTheme.typography.labelSmall, color = c.faint)
+        else if (!race) Text(tr("колко е отчел хронометърът до всяко нулиране и накрая", "what the stopwatch counted up to each reset and at the end"), style = MaterialTheme.typography.labelSmall, color = c.faint)
         else if (perKm) Text(tr("темпо за всеки километър (мин/км)", "pace for each kilometre (min/km)"), style = MaterialTheme.typography.labelSmall, color = c.faint)
     }
 }

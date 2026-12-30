@@ -62,7 +62,7 @@ data class WorkoutEntity(
 data class SplitEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val workoutId: Long,
-    /** 0 = kilometre, 1 = lap. */
+    /** 0 = kilometre, 1 = lap, 2 = what the stopwatch had counted before a reset. */
     val kind: Int,
     val idx: Int,
     val atMs: Long,

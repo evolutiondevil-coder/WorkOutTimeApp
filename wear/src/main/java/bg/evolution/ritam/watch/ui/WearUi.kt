@@ -395,10 +395,10 @@ internal fun LiveScreen(r: Received, ownHr: Int?, ambient: Boolean, ambientTick:
                 FitLine(line, TextStyle(fontFamily = Numbers, fontSize = 18.sp, color = if (gps && !ambient) paceColor(s.paceZone) else Color.White))
             }
             // Side by side: one under the other they would push the buttons off the round screen.
-            val total = s.phase != LinkPhase.NONE && !ambient
+            val total = (s.phase != LinkPhase.NONE || s.earlierMs > 0) && !ambient
             Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (total && s.phase in POSES && s.round > 0) FitLine(tr("${s.round} от ${s.rounds}", "${s.round} of ${s.rounds}"), TextStyle(fontFamily = Sofia, color = Muted, fontSize = 11.sp), Modifier.weight(1f, fill = false))
-                else if (total) FitLine(tr("общо ${clock(active)}", "total ${clock(active)}"), TextStyle(fontFamily = Sofia, color = Muted, fontSize = 11.sp), Modifier.weight(1f, fill = false))
+                else if (total) FitLine(tr("общо ${clock(s.earlierMs + active)}", "total ${clock(s.earlierMs + active)}"), TextStyle(fontFamily = Sofia, color = Muted, fontSize = 11.sp), Modifier.weight(1f, fill = false))
                 if (hr != null) {
                     if (total) Spacer(Modifier.width(4.dp))
                     Icon(Icons.Rounded.Favorite, null, tint = if (ambient) Muted else Heart, modifier = Modifier.size(13.dp))
@@ -444,8 +444,11 @@ private fun Controls(s: Snapshot, color: Color, onFinish: () -> Unit, onReset: (
         when (s.status) {
             LinkStatus.COUNTDOWN -> FilledIconButton(onClick = { PhoneLink.command(Command.SkipCountdown) }, colors = main) { Icon(Icons.Rounded.PlayArrow, tr("Старт", "Start")) }
             LinkStatus.PAUSED -> if (s.ready) {
-                FilledIconButton(onClick = { PhoneLink.command(Command.Finish) }, colors = side, modifier = Modifier.size(42.dp)) { Icon(Icons.Rounded.Close, tr("Изход", "Leave")) }
+                // Only what was counted before the reset is worth asking about.
+                val kept = s.earlierMs > 0
+                if (!kept) FilledIconButton(onClick = { PhoneLink.command(Command.Finish) }, colors = side, modifier = Modifier.size(42.dp)) { Icon(Icons.Rounded.Close, tr("Изход", "Leave")) }
                 FilledIconButton(onClick = { PhoneLink.command(Command.Resume) }, colors = main) { Icon(Icons.Rounded.PlayArrow, tr("Старт", "Start")) }
+                if (kept) FilledIconButton(onClick = onFinish, colors = side, modifier = Modifier.size(42.dp)) { Icon(Icons.Rounded.Stop, tr("Край", "Finish")) }
             } else {
                 FilledIconButton(onClick = onReset, colors = side, modifier = Modifier.size(42.dp)) { Icon(Icons.Rounded.RestartAlt, tr("Нулирай", "Reset")) }
                 FilledIconButton(onClick = { PhoneLink.command(Command.Resume) }, colors = main) { Icon(Icons.Rounded.PlayArrow, tr("Продължи", "Resume")) }
@@ -482,7 +485,7 @@ internal fun DoneScreen(s: Snapshot, onDone: () -> Unit = {}) = OnePage {
         ) { Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(22.dp)) }
         Spacer(Modifier.height(6.dp))
         Text(tr("Браво!", "Well done!"), fontFamily = Sofia, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-        Text(clock(s.activeMs), style = TextStyle(fontFamily = Numbers, fontSize = 36.sp, color = Color.White))
+        Text(clock(s.earlierMs + s.activeMs), style = TextStyle(fontFamily = Numbers, fontSize = 36.sp, color = Color.White))
         val extra = when {
             s.distanceM >= 10 && s.activity == "BIKE" -> speed(if (s.paceAvg > 0) 36_000 / s.paceAvg else -1).let { tr("${km(s.distanceM)} км · $it км/ч", "${km(s.distanceM)} km · $it km/h") }
             s.distanceM >= 10 -> tr("${km(s.distanceM)} км · ${pace(s.paceAvg)} /км", "${km(s.distanceM)} km · ${pace(s.paceAvg)} /km")
