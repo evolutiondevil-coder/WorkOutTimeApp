@@ -2,6 +2,7 @@ package bg.evolution.ritam.workout
 
 import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.Calories
+import bg.evolution.ritam.data.RideMode
 import bg.evolution.ritam.data.RideSample
 import bg.evolution.ritam.sensors.BikeData
 import com.google.common.truth.Truth.assertThat
@@ -66,6 +67,37 @@ class RideMeterTest {
         val gone = RideMeter().apply { lowBattery(30) }
         assertThat(gone.lowBattery(8)).isTrue()
         assertThat(gone.lowBattery(7)).isFalse()
+    }
+
+    @Test fun theMotorAndTheModes() {
+        val m = RideMeter()
+        val names = listOf("OFF", "ECO", "TOUR+", "eMTB", "TURBO")
+        // Ten minutes in the second mode, five in the last one; the names come a little later.
+        for (s in 0..600) m.tick(s * 1000L, 18.0, BikeData(18.0, 70, 100, 80, 1_000_000L + 5 * s, mode = 2, motorPower = 100, modeNames = if (s < 30) emptyList() else names), 5.0 * s)
+        for (s in 601..900) m.tick(s * 1000L, 18.0, BikeData(18.0, 70, 100, 78, 1_000_000L + 5 * s, mode = 4, motorPower = 400, modeNames = names), 5.0 * s)
+        assertThat(m.modes.map { it.name to it.metres }).containsExactly("TOUR+" to 3_000.0, "TURBO" to 1_500.0).inOrder()
+        assertThat(m.modes.map { it.ms }).containsExactly(600_000L, 300_000L).inOrder()
+        // 90 kJ of the rider's, 180 kJ of the motor's.
+        assertThat(m.riderShare).isEqualTo(33)
+        assertThat(m.avgMotorPower).isEqualTo(200)
+        assertThat(m.odometerM).isEqualTo(1_004_500)
+        assertThat(RideMode.parse(RideMode.write(m.modes))).isEqualTo(m.modes)
+        // Without any of that nothing is claimed.
+        val plain = RideMeter()
+        for (s in 0..60) plain.tick(s * 1000L, 18.0, BikeData(18.0, 70, 100, 80), 5.0 * s)
+        assertThat(listOf(plain.riderShare, plain.avgMotorPower, plain.odometerM, RideMode.write(plain.modes))).containsExactly(null, null, null, null)
+        assertThat(RideMode.parse("rubbish,A|b|3,|40|5000,#3|7|8")).containsExactly(RideMode("", 40.0, 5_000), RideMode("#3", 7.0, 8)).inOrder()
+    }
+
+    @Test fun whatTheModesAreCalled() {
+        fun name(mode: Int, vararg names: String) = BikeData(mode = mode, modeNames = names.toList()).modeName
+        assertThat(name(0, "OFF", "ECO")).isEmpty()
+        assertThat(name(2, "OFF", "ECO", "TOUR", "SPORT", "TURBO")).isEqualTo("TOUR")
+        assertThat(name(2, "ECO", "TOUR", "SPORT", "TURBO")).isEqualTo("TOUR")
+        assertThat(name(4, "ECO", "TOUR", "SPORT", "TURBO")).isEqualTo("TURBO")
+        assertThat(name(3)).isEqualTo("#3")
+        assertThat(name(7, "OFF", "ECO")).isEqualTo("#7")
+        assertThat(BikeData().modeName).isNull()
     }
 
     @Test fun caloriesFromTheWorkDone() {

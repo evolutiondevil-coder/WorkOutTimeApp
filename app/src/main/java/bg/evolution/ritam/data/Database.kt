@@ -52,6 +52,15 @@ data class WorkoutEntity(
     val batteryEnd: Int? = null,
     /** The ride every 5 s, as "activeSec:km/h:watts:rpm" separated by commas (see [bg.evolution.ritam.data.RideSample]). */
     val rideSeries: String? = null,
+    /** Metres climbed on a ride. */
+    val ascent: Int? = null,
+    /** From an e-bike that tells it: the motor's power in watts, and how many percent of the work was the rider's. */
+    val avgMotor: Int? = null,
+    val riderShare: Int? = null,
+    /** How far it went in each mode (see [bg.evolution.ritam.data.RideMode]). */
+    val rideModes: String? = null,
+    /** All that the bike had ever ridden by the end, in metres. */
+    val odometerM: Long? = null,
 )
 
 @Entity(
@@ -90,7 +99,8 @@ data class PointEntity(
 
 private const val LIST_COLUMNS = "id, activity, startedAt, endedAt, activeMs, distanceM, steps, jumps, avgHr, maxHr, kcal, " +
     "program, roundsDone, rounds, finished, NULL AS hrSeries, note, " +
-    "maxSpeed, avgPower, maxPower, avgCadence, batteryStart, batteryEnd, NULL AS rideSeries"
+    "maxSpeed, avgPower, maxPower, avgCadence, batteryStart, batteryEnd, NULL AS rideSeries, " +
+    "ascent, avgMotor, riderShare, rideModes, odometerM"
 
 @Dao
 interface WorkoutDao {
@@ -149,9 +159,9 @@ interface WorkoutDao {
 
 @Database(
     entities = [WorkoutEntity::class, SplitEntity::class, PointEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun workouts(): WorkoutDao

@@ -63,6 +63,7 @@ import bg.evolution.ritam.ui.components.FitText
 import bg.evolution.ritam.ui.components.GlassCard
 import bg.evolution.ritam.ui.components.SectionTitle
 import bg.evolution.ritam.ui.components.StatTile
+import bg.evolution.ritam.ui.components.modeTitle
 import bg.evolution.ritam.ui.theme.BikeAccent
 import bg.evolution.ritam.ui.theme.LocalRitam
 import bg.evolution.ritam.ui.theme.NumberStyle
@@ -141,8 +142,8 @@ internal fun BikeContent(state: BikeState, chosen: String?, paired: List<PairedD
             Spacer(Modifier.height(6.dp))
             Text(
                 tr(
-                    "Скоростта, мощността, каденсът и батерията идват на живо от велосипеда. Подходящи са велосипедите с Bosch smart system, например с Purion\u00A0200.",
-                    "Speed, power, cadence and battery come live from the bike. Bikes with the Bosch smart system work, for example with a Purion\u00A0200.",
+                    "Скоростта, мощността, каденсът, батерията и пробегът идват на живо от велосипеда. Подходящи са велосипедите с Bosch smart system, например с Purion\u00A0200.",
+                    "Speed, power, cadence, battery and mileage come live from the bike. Bikes with the Bosch smart system work, for example with a Purion\u00A0200.",
                 ),
                 style = MaterialTheme.typography.bodyMedium, color = c.muted,
             )
@@ -204,11 +205,15 @@ private fun Live(state: BikeState) {
         }
     }
     Spacer(Modifier.height(10.dp))
-    val tiles = listOf(
+    val tiles = listOfNotNull(
         Triple(tr("Батерия", "Battery"), d.battery?.toString(), "%"),
         Triple(tr("Скорост", "Speed"), d.speedKmh?.let { Fmt.decimal(it) }, Fmt.unitKmh),
-        Triple(tr("Мощност", "Power"), d.riderPower?.toString(), tr("вата", "W")),
+        Triple(if (d.motorPower == null) tr("Мощност", "Power") else tr("Твоята мощност", "Your power"), d.riderPower?.toString(), tr("вата", "W")),
         Triple(tr("Каденс", "Cadence"), d.cadence?.toString(), tr("об/мин", "rpm")),
+        // Not every bike tells these.
+        d.motorPower?.let { Triple(tr("Мотор", "Motor"), "$it", tr("вата", "W")) },
+        d.modeName?.let { Triple(tr("Режим", "Mode"), modeTitle(it), null) },
+        d.odometerM?.let { Triple(tr("Общ пробег", "Odometer"), Fmt.int((it / 1000).toInt()), Fmt.unitKm) },
     )
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         tiles.chunked(2).forEach { row ->
@@ -216,9 +221,8 @@ private fun Live(state: BikeState) {
         }
     }
     Spacer(Modifier.height(14.dp))
-    val km = d.odometerM?.let { tr("Досега велосипедът е изминал ${Fmt.int((it / 1000).toInt())} км. ", "The bike has ridden ${Fmt.int((it / 1000).toInt())} km so far. ") }.orEmpty()
     Text(
-        km + tr("Готово: избери „Велосипед“ на началния екран и натисни „Старт“.", "All set: choose “Bike” on the home screen and press “Start”."),
+        tr("Готово: избери „Велосипед“ на началния екран и натисни „Старт“.", "All set: choose “Bike” on the home screen and press “Start”."),
         style = MaterialTheme.typography.bodyMedium, color = c.muted,
     )
 }
@@ -263,8 +267,8 @@ private fun OtherWay(onClick: () -> Unit) {
     GlassCard(Modifier.fillMaxWidth()) {
         Text(
             tr(
-                "Ритъм може да пита велосипеда и по канала, който ползва eBike Flow. Пита само за скорост, батерия, километраж, каданс и мощност и не променя настройките му.",
-                "Ritam can also ask the bike over the channel eBike Flow uses. It only asks for speed, battery, distance, cadence and power and changes none of its settings.",
+                "Ритъм може да пита велосипеда и по канала, който ползва eBike Flow. Пита само за скорост, батерия, пробег, каданс, режим и мощност и не променя настройките му.",
+                "Ritam can also ask the bike over the channel eBike Flow uses. It only asks for speed, battery, mileage, cadence, mode and power and changes none of its settings.",
             ),
             style = MaterialTheme.typography.bodyMedium, color = c.text,
         )

@@ -18,6 +18,7 @@ import bg.evolution.ritam.core.SpeechStats
 import bg.evolution.ritam.sensors.BikeState
 import bg.evolution.ritam.sensors.GpsState
 import bg.evolution.ritam.sensors.GpsStatus
+import bg.evolution.ritam.data.RideMode
 import bg.evolution.ritam.sensors.HeartRateState
 import bg.evolution.ritam.ui.workout.WorkoutContent
 import bg.evolution.ritam.ui.workout.WorkoutTip
@@ -29,11 +30,11 @@ import org.junit.Test
 class TextFitWorkoutTest : TextFit() {
     // ---- workout ------------------------------------------------------------------------------
 
-    private fun workout(name: String, live: (now: Long) -> LiveWorkout, speaking: () -> String? = { null }, gps: GpsStatus = GpsStatus(GpsState.GOOD, 4f), covered: Boolean = false, then: () -> Unit = {}) {
+    private fun workout(name: String, live: (now: Long) -> LiveWorkout, speaking: () -> String? = { null }, gps: GpsStatus = GpsStatus(GpsState.GOOD, 4f), covered: Boolean = false, page: Int = 0, then: () -> Unit = {}) {
         val now = SystemClock.elapsedRealtime() + 1_500
         val w = live(now)
         val ticker = mutableLongStateOf(now)
-        check("workout $name", then = then, covered = covered, on = phones + sideways, journal = false) { WorkoutContent(w, speaking(), gps, noActions, ticker) }
+        check("workout $name", then = then, covered = covered, on = phones + sideways, journal = false) { WorkoutContent(w, speaking(), gps, noActions, ticker, page) }
     }
 
     private fun running(now: Long, type: ActivityType, ms: Long) = LiveWorkout(
@@ -56,7 +57,14 @@ class TextFitWorkoutTest : TextFit() {
     private fun riding(now: Long, ms: Long, link: BikeState.Link) = running(now, ActivityType.BIKE, ms).copy(
         steps = 0, distanceM = 112_195.0, speedNow = 28.4, speedMax = 61.4, paceAvg = 130.0, bikeLink = link, battery = 9.takeIf { link != BikeState.Link.IDLE },
         power = 1_012.takeIf { link == BikeState.Link.LIVE }, cadence = 104.takeIf { link == BikeState.Link.LIVE },
-    )
+        ascentM = 2_812, altitudeM = 2_925, gradient = -28,
+    ).let {
+        if (link == BikeState.Link.IDLE) it
+        else it.copy(
+            rangeKm = 128, odometerM = 104_213_777, motorPower = 1_250.takeIf { link == BikeState.Link.LIVE }, riderShare = 38, mode = "".takeIf { link == BikeState.Link.LIVE },
+            modes = listOf("", "ECO", "TOUR+", "eMTB", "TURBO").map { m -> RideMode(m, 22_439.0, 3_000_000) },
+        )
+    }
 
     private val rideWords = {
         Phrases.distanceMark(110_000, 10_000, 16_127_000L, 1_567_000L, SpeechStats(16_127_000L, distanceM = 110_000.0, avgPaceSecPerKm = 130.0, heartRate = 148), SpeechContent(), ActivityType.BIKE)
@@ -82,6 +90,8 @@ class TextFitWorkoutTest : TextFit() {
         for ((name, link) in listOf("ride" to BikeState.Link.LIVE, "ride lost" to BikeState.Link.SEARCHING, "ride by gps" to BikeState.Link.IDLE)) {
             workout(name, { riding(it, 15_161_000, link) }, if (link == BikeState.Link.LIVE) rideWords else ({ null }))
         }
+        for ((name, link) in listOf("bike page" to BikeState.Link.LIVE, "bike page lost" to BikeState.Link.SEARCHING, "bike page by gps" to BikeState.Link.IDLE))
+            workout(name, { riding(it, 15_161_000, link) }, page = 1)
         workout("ride paused", { riding(it, 0, BikeState.Link.LIVE).paused() })
         workout("rope", { running(it, ActivityType.ROPE, 4_022_300) })
         workout("free", { running(it, ActivityType.FREE, 4_022_300) })

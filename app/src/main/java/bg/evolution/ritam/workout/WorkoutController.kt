@@ -20,7 +20,9 @@ import bg.evolution.ritam.core.SpeechStats
 import bg.evolution.ritam.core.Split
 import bg.evolution.ritam.core.SplitKind
 import bg.evolution.ritam.data.AppSettings
+import bg.evolution.ritam.data.RideMode
 import bg.evolution.ritam.data.WorkoutEntity
+import bg.evolution.ritam.sensors.Barometer
 import bg.evolution.ritam.sensors.BikeData
 import bg.evolution.ritam.sensors.BikeState
 import bg.evolution.ritam.sensors.DistanceTracker
@@ -79,6 +81,18 @@ data class LiveWorkout(
     val bikeLink: BikeState.Link = BikeState.Link.IDLE,
     val power: Int? = null,
     val battery: Int? = null,
+    /** From bikes that tell it: the motor's power in watts, the rider's share of the work in percent, the mode and how far it went in each. */
+    val motorPower: Int? = null,
+    val riderShare: Int? = null,
+    val mode: String? = null,
+    val modes: List<RideMode> = emptyList(),
+    /** All that the bike has ever ridden, in metres; and how many kilometres more the battery will do. */
+    val odometerM: Long? = null,
+    val rangeKm: Int? = null,
+    /** Metres climbed, metres above the sea, and how steep it is in percent. */
+    val ascentM: Int? = null,
+    val altitudeM: Int? = null,
+    val gradient: Int? = null,
     val jumps: Int = 0,
     val jumpRate: Int? = null,
     val jumpCounter: Boolean = false,
@@ -143,6 +157,11 @@ class WorkoutController(private val graph: AppGraph) {
     private var ride: RideMeter? = null
     private val steps = StepTracker(context)
     private val jumpSensor = JumpSensor(context)
+    private val barometer = Barometer(context)
+    /** The height of a position that the ride hasn't seen yet. */
+    private var gpsHeight: Double? = null
+    /** What the battery lost per kilometre on earlier rides. */
+    private var usualUse: Double? = null
     private val haptics by lazy { Haptics(context) }
     private var loop: Job? = null
     private var hrJob: Job? = null
@@ -225,7 +244,12 @@ class WorkoutController(private val graph: AppGraph) {
         if (type == ActivityType.BIKE && s.bikeAddress != null) {
             graph.bike.hold(this)
             bikeJob = scope.launch { graph.bike.state.collect(::onBike) }
+            scope.launch {
+                usualUse = RangeMeter.usual(graph.repository.all())
+                ride?.range?.usual = usualUse
+            }
         }
+        if (type == ActivityType.BIKE && gps) barometer.start()
 
         scope.launch {
             val id = graph.repository.insert(entity(now()))
@@ -259,8 +283,9 @@ class WorkoutController(private val graph: AppGraph) {
             live.activity.usesGps -> DistanceTracker(live.distanceEveryM)
             else -> null
         }
-        ride = if (live.activity == ActivityType.BIKE) RideMeter() else null
+        ride = if (live.activity == ActivityType.BIKE) RideMeter(usualUse) else null
         rolled = false
+        gpsHeight = null
         paceCoach = if (live.targetPace > 0) PaceCoach(live.targetPace, s.paceToleranceSec) else null
         stepsExcluded = 0; stepsAtPause = 0; lastJumpMark = 0; slowSince = 0; fastFixes = 0
         sketch = RouteSketch(); pendingPoints.clear(); lapStartMs = 0; lapStartM = 0.0
@@ -373,6 +398,7 @@ class WorkoutController(private val graph: AppGraph) {
 
     private fun onPaused(stood: Boolean = false) {
         tracker?.newSegment(stood)
+        if (!stood) ride?.climb?.moved()
         stepsAtPause = steps.steps
     }
 
@@ -539,6 +565,7 @@ class WorkoutController(private val graph: AppGraph) {
         graph.gps.stop(this)
         steps.stop()
         jumpSensor.stop()
+        barometer.stop()
         graph.heartRate.disconnect()
     }
 
@@ -688,6 +715,8 @@ class WorkoutController(private val graph: AppGraph) {
         // A connected bike knows better than the GPS whether it stands.
         if (settings.autoPauseFor(live) && bike?.speedKmh == null) autoPause(loc, e, nowT)
         if (e.status != WorkoutStatus.RUNNING) return
+        val altitude = graph.gps.altitude(loc)
+        if (altitude != null && (!loc.hasVerticalAccuracy() || loc.verticalAccuracyMeters <= 25f)) gpsHeight = altitude
         val fixTime = (loc.elapsedRealtimeNanos / 1_000_000).takeIf { it in (nowT - 10_000)..nowT } ?: nowT
         val activeAtFix = e.activeMs(fixTime)
         val r = t.onFix(
@@ -696,7 +725,7 @@ class WorkoutController(private val graph: AppGraph) {
                 lat = loc.latitude,
                 lon = loc.longitude,
                 accuracyM = if (loc.hasAccuracy()) loc.accuracy else 50f,
-                altitude = if (loc.hasAltitude()) loc.altitude else null,
+                altitude = altitude,
                 speedMps = if (loc.hasSpeed()) loc.speed else null,
                 // On the same clock as the workout's start and end, which exports need.
                 wallMs = System.currentTimeMillis() - (nowT - fixTime),
@@ -762,7 +791,10 @@ class WorkoutController(private val graph: AppGraph) {
     private fun showRide(t: Long) {
         val b = bike
         _state.update {
-            it.copy(speedNow = speedAt(t), speedMax = ride?.maxSpeedKmh?.takeIf { v -> v > 0 }, power = b?.riderPower, cadence = b?.cadence, battery = b?.battery ?: it.battery)
+            it.copy(
+                speedNow = speedAt(t), speedMax = ride?.maxSpeedKmh?.takeIf { v -> v > 0 }, power = b?.riderPower, cadence = b?.cadence, battery = b?.battery ?: it.battery,
+                motorPower = b?.motorPower, mode = b?.modeName, odometerM = b?.odometerM ?: it.odometerM,
+            )
         }
     }
 
@@ -770,7 +802,18 @@ class WorkoutController(private val graph: AppGraph) {
     private fun refreshRide(e: WorkoutEngine, t: Long) {
         val meter = ride ?: return
         if (e.status == WorkoutStatus.RUNNING) {
-            meter.tick(e.activeMs(t), speedAt(t), bike)
+            val way = tracker?.distanceM ?: 0.0
+            meter.tick(e.activeMs(t), speedAt(t), bike, way)
+            meter.climb.tick(e.activeMs(t), way, gpsHeight, barometer.height())
+            gpsHeight = null
+            val climb = meter.climb
+            _state.update {
+                it.copy(
+                    rangeKm = meter.range.left(way)?.toInt(), riderShare = meter.riderShare, modes = meter.modes,
+                    ascentM = if (climb.measured) climb.ascent.roundToInt() else null,
+                    altitudeM = climb.altitude?.takeIf { graph.gps.overSea }?.roundToInt(), gradient = climb.gradient,
+                )
+            }
             val battery = bike?.battery
             // The battery may come a little after the rest.
             if (bike != null && !bikeGreeted && (battery != null || t - bikeSince > 10_000)) {
@@ -949,6 +992,11 @@ class WorkoutController(private val graph: AppGraph) {
             batteryStart = ride?.batteryStart,
             batteryEnd = ride?.batteryEnd,
             rideSeries = ride?.saved,
+            ascent = ride?.climb?.takeIf { it.measured }?.ascent?.roundToInt(),
+            avgMotor = ride?.avgMotorPower,
+            riderShare = ride?.riderShare,
+            rideModes = ride?.let { RideMode.write(it.modes) },
+            odometerM = ride?.odometerM,
         )
     }
 

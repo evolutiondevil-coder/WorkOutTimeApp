@@ -15,6 +15,7 @@ object BusMessage {
     fun speed(kmh: Double) = Math.round(kmh * 100).let { frame(address(BikeBus.SPEED) + (if (it == 0L) ByteArray(0) else BikeMessage.number(1, it)) + BikeMessage.number(2, 1)) }
     fun answer(id: Int, value: Long) = frame(address(id and 0x7FFF) + bytes(0xC0, 0x80, 0x10) + BikeMessage.number(1, value))
     fun speedAnswer(kmh: Double) = frame(address(BikeBus.SPEED and 0x7FFF) + bytes(0xC0, 0x80, 0x1A) + speed(kmh).drop(4).toByteArray())
+    fun namesAnswer(id: Int, vararg names: String) = frame(address(id and 0x7FFF) + bytes(0xC0, 0x80, 0x12) + names.fold(ByteArray(0)) { all, n -> all + byteArrayOf(0x0A, n.toByteArray().size.toByte()) + n.toByteArray() })
     fun bytes(vararg b: Int) = ByteArray(b.size) { b[it].toByte() }
 }
 
@@ -25,9 +26,9 @@ class BikeBusTest {
         val packet = BusMessage.of(0x9809, 3) + BusMessage.speed(9.23) + BusMessage.of(BikeBus.CADENCE, 90) + BusMessage.of(BikeBus.RIDER_POWER, 236) +
             BusMessage.of(BikeBus.BATTERY, 93) + BusMessage.of(BikeBus.ODOMETER, 3_156_363)
         val t = BikeBus().merge(BikeData(), packet)
-        assertThat(t.data).isEqualTo(BikeData(9.23, 45, 236, 93, 3_156_363, false))
+        assertThat(t.data).isEqualTo(BikeData(9.23, 45, 236, 93, 3_156_363, false, mode = 3))
         assertThat(t.messages).isEqualTo(6)
-        assertThat(t.numbers).containsExactly(BikeBus.SPEED, 923L, BikeBus.CADENCE, 90L, BikeBus.RIDER_POWER, 236L, BikeBus.BATTERY, 93L, BikeBus.ODOMETER, 3_156_363L).inOrder()
+        assertThat(t.numbers).containsExactly(BikeBus.MODE, 3L, BikeBus.SPEED, 923L, BikeBus.CADENCE, 90L, BikeBus.RIDER_POWER, 236L, BikeBus.BATTERY, 93L, BikeBus.ODOMETER, 3_156_363L).inOrder()
     }
 
     @Test fun zeroIsLeftOut() {
@@ -77,6 +78,41 @@ class BikeBusTest {
             assertThat(read(*first.toTypedArray(), BusMessage.of(BikeBus.BATTERY, 25)).battery).isEqualTo(22)
             assertThat(read(*first.toTypedArray(), BusMessage.of(BikeBus.BATTERY, 2)).battery).isEqualTo(0)
         }
+    }
+
+    /** The messages of the mode, the motor and the names as they were recorded from real bikes. */
+    @Test fun theModeAndTheMotor() {
+        assertThat(read(BusMessage.bytes(0x30, 4, 0x98, 0x09, 8, 4), BusMessage.bytes(0x30, 5, 0x98, 0x5D, 8, 0xF6, 1))).isEqualTo(BikeData(mode = 4, motorPower = 246))
+        assertThat(read(BusMessage.bytes(0x30, 2, 0x98, 0x09), BusMessage.bytes(0x30, 2, 0x98, 0x5D), from = BikeData(mode = 4, motorPower = 246))).isEqualTo(BikeData(mode = 0, motorPower = 0))
+        // Asked while it stands, a bike may have nothing to say about them: that is not the same as "off".
+        val nothing = arrayOf(BusMessage.bytes(0x30, 5, 0x18, 0x09, 0xC0, 0x80, 0x10), BusMessage.bytes(0x30, 5, 0x18, 0x5D, 0xC0, 0x80, 0x11))
+        assertThat(read(*nothing, from = BikeData(mode = 4, motorPower = 246))).isEqualTo(BikeData(mode = 4, motorPower = 246))
+        assertThat(read(BusMessage.of(BikeBus.MODE, 40), BusMessage.of(BikeBus.MOTOR_POWER, 6_000))).isEqualTo(BikeData())
+        assertThat(read(BusMessage.namesAnswer(BikeBus.MODE_NAMES, "OFF", "ECO", "TOUR+", "eMTB-shortcrank", "TURBO")).modeNames).containsExactly("OFF", "ECO", "TOUR+", "eMTB", "TURBO").inOrder()
+        assertThat(read(BusMessage.namesAnswer(BikeBus.MODE_SHORT_NAMES, "E:C|O", "Спорт")).modeNames).containsExactly("ECO", "Спорт").inOrder()
+        assertThat(read(BusMessage.namesAnswer(BikeBus.MODE_NAMES)).modeNames).isEmpty()
+        assertThat(read(BusMessage.frame(BusMessage.bytes(0x18, 0x0D, 0xC0, 0x80, 0x10, 0x0A, 9, 65)))).isEqualTo(BikeData())
+    }
+
+    @Test fun theChargeBehindTheDecimalPoint() {
+        val b = BikeBus()
+        var d = BikeData()
+        fun told(id: Int, value: Long): Double? { d = b.merge(d, BusMessage.of(id, value)).data; return d.charge }
+        assertThat(told(BikeBus.ENERGY, 5_792)).isNull()
+        // 80 % of the whole battery, of which the bike shows 78 %.
+        d = d.copy(charge = null)
+        assertThat(told(BikeBus.BATTERY, 80)).isWithin(1e-9).of(80.0)
+        val c = BikeBus()
+        d = BikeData()
+        for ((id, v) in listOf(BikeBus.BATTERY to 80L, BikeBus.BATTERY_SHOWN to 78L)) d = c.merge(d, BusMessage.of(id, v)).data
+        d = c.merge(d, BusMessage.of(BikeBus.ENERGY, 5_792)).data
+        assertThat(d.charge).isWithin(1e-9).of(78.0)
+        d = c.merge(d, BusMessage.of(BikeBus.ENERGY, 5_756)).data
+        assertThat(d.charge!!).isWithin(0.01).of(77.5)
+        // A percent less on the display doesn't make it jump.
+        d = c.merge(d, BusMessage.of(BikeBus.BATTERY_SHOWN, 77)).data
+        assertThat(d.charge!!).isWithin(0.01).of(77.5)
+        assertThat(d.battery).isEqualTo(77)
     }
 
     @Test fun nonsenseChangesNothing() {

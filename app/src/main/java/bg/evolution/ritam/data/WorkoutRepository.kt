@@ -30,7 +30,22 @@ data class WorkoutDetail(
     val ride: List<RideSample> = emptyList(),
     /** How long each count of the stopwatch was, when it was set back to zero on the way; otherwise empty. */
     val counts: List<Split> = emptyList(),
+    val modes: List<RideMode> = emptyList(),
 )
+
+/** How far and how long a ride went in one of the bike's modes, called [name] by the bike (see [bg.evolution.ritam.sensors.BikeData.modeName]). */
+data class RideMode(val name: String, val metres: Double, val ms: Long) {
+    companion object {
+        /** "ECO|12340|1800000", separated by commas. */
+        fun write(all: List<RideMode>): String? =
+            all.joinToString(",") { "${it.name}|${it.metres.roundToInt()}|${it.ms}" }.ifEmpty { null }
+
+        fun parse(s: String?): List<RideMode> = s.orEmpty().split(',').mapNotNull { one ->
+            val p = one.split('|')
+            if (p.size != 3) null else RideMode(p[0], p[1].toDoubleOrNull() ?: return@mapNotNull null, p[2].toLongOrNull() ?: return@mapNotNull null)
+        }
+    }
+}
 
 /** A moment of a ride: [sec] of the workout clock; what nothing measured is null. */
 data class RideSample(val sec: Int, val speedKmh: Double?, val power: Int? = null, val cadence: Int? = null) {
@@ -123,6 +138,7 @@ class WorkoutRepository(private val dao: WorkoutDao, scope: CoroutineScope) {
             route = dao.points(id).map { RoutePoint(it.activeMs, it.lat, it.lon, it.altitude, it.segment, it.wallMs) },
             heartRate = parseHr(w.hrSeries),
             ride = RideSample.parse(w.rideSeries),
+            modes = RideMode.parse(w.rideModes),
             counts = counts(splits.filter { it.kind == SplitKind.COUNT }, w.activeMs),
         )
     }

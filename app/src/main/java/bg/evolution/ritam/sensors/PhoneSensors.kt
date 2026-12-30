@@ -11,6 +11,9 @@ import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.location.OnNmeaMessageListener
+import android.os.Build
+import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
@@ -31,6 +34,45 @@ class GpsTracker(private val context: Context) {
     private var listener: LocationListener? = null
     private var lastFixAt = 0L
     private val users = LinkedHashMap<Any, (Location) -> Unit>()
+
+    /** How much higher the sea is here than the smooth globe the GPS measures from: about 40 m in Bulgaria. */
+    private var seaLevel: Double? = null
+    private var nmea: OnNmeaMessageListener? = null
+    private var fixesWithout = 0
+
+    /** Whether [altitude] is over the sea, as on a map; otherwise it is only good to compare heights. */
+    var overSea = false
+        private set
+
+    /** The height of a position. It is measured the same way for as long as the GPS runs, so it never jumps. */
+    fun altitude(loc: Location): Double? {
+        if (!loc.hasAltitude()) return null
+        if (Build.VERSION.SDK_INT >= 34 && loc.hasMslAltitude()) seaLevel = loc.altitude - loc.mslAltitudeMeters
+        val sea = seaLevel
+        if (sea != null && fixesWithout < MANY_FIXES) { overSea = true; return loc.altitude - sea }
+        // It is told along with the first positions, or not at all.
+        if (++fixesWithout < MANY_FIXES) return null
+        fixesWithout = MANY_FIXES
+        overSea = false
+        return loc.altitude
+    }
+
+    /** The receiver's own messages have it on every phone; Android itself only since version 14. */
+    @SuppressLint("MissingPermission")
+    private fun findSeaLevel() {
+        fixesWithout = 0
+        if (nmea != null) return
+        val l = OnNmeaMessageListener { message, _ ->
+            seaLevelIn(message)?.let { seaLevel = it; stopNmea() }
+        }
+        nmea = l
+        runCatching { lm.addNmeaListener(l, Handler(Looper.getMainLooper())) }.onFailure { nmea = null }
+    }
+
+    private fun stopNmea() {
+        nmea?.let { runCatching { lm?.removeNmeaListener(it) } }
+        nmea = null
+    }
 
     fun hasPermission() =
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -58,6 +100,7 @@ class GpsTracker(private val context: Context) {
             override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) = Unit
         }
         listener = l
+        findSeaLevel()
         runCatching { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, l, Looper.getMainLooper()) }
             .onFailure { _status.value = GpsStatus(GpsState.DISABLED); listener = null }
     }
@@ -67,6 +110,7 @@ class GpsTracker(private val context: Context) {
         if (users.isNotEmpty()) return
         listener?.let { runCatching { lm?.removeUpdates(it) } }
         listener = null
+        stopNmea()
         _status.value = GpsStatus(GpsState.OFF)
     }
 
@@ -77,6 +121,57 @@ class GpsTracker(private val context: Context) {
         if ((s == GpsState.GOOD || s == GpsState.WEAK) && SystemClock.elapsedRealtime() - lastFixAt > 10_000) {
             _status.value = GpsStatus(GpsState.SEARCHING)
         }
+    }
+
+    companion object {
+        private const val MANY_FIXES = 5
+
+        /** From "$GPGGA,time,lat,N,lon,E,fix,satellites,hdop,altitude,M,sea level,M,…"; a plain 0 means that the receiver doesn't know. */
+        internal fun seaLevelIn(message: String): Double? {
+            if (message.length < 6 || message[0] != '$' || !message.startsWith("GGA", 3)) return null
+            val p = message.split(',')
+            if (p.size < 13 || p[9].toDoubleOrNull() == null) return null
+            return p[11].toDoubleOrNull()?.takeIf { it != 0.0 && it in -120.0..100.0 }
+        }
+    }
+}
+
+/** The height by the pressure of the air: off by a lot as such, but exact to less than a metre from one moment to the next. */
+class Barometer(context: Context) {
+    private val sm = context.getSystemService(SensorManager::class.java)
+    private val sensor: Sensor? = sm?.getDefaultSensor(Sensor.TYPE_PRESSURE)
+    private var listener: SensorEventListener? = null
+    private var sum = 0.0
+    private var count = 0
+    private var last: Double? = null
+    private var lastAt = 0L
+
+    fun start() {
+        val s = sensor ?: return
+        if (listener != null) return
+        sum = 0.0; count = 0; last = null
+        val l = object : SensorEventListener {
+            override fun onSensorChanged(e: SensorEvent) {
+                if (e.values[0] < 200) return
+                sum += SensorManager.getAltitude(SensorManager.PRESSURE_STANDARD_ATMOSPHERE, e.values[0])
+                count++
+            }
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+        listener = l
+        sm?.registerListener(l, s, SensorManager.SENSOR_DELAY_NORMAL)
+    }
+
+    /** The average since the last time this was asked, null without a barometer. */
+    fun height(): Double? {
+        val now = SystemClock.elapsedRealtime()
+        if (count > 0) { last = sum / count; lastAt = now; sum = 0.0; count = 0 }
+        return last.takeIf { now - lastAt < 5_000 }
+    }
+
+    fun stop() {
+        listener?.let { sm?.unregisterListener(it) }
+        listener = null
     }
 }
 

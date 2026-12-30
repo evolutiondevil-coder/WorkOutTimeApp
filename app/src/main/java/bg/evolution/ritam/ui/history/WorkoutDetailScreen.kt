@@ -93,6 +93,8 @@ import bg.evolution.ritam.ui.components.PosePicture
 import bg.evolution.ritam.ui.components.RoundButton
 import bg.evolution.ritam.ui.components.SectionTitle
 import bg.evolution.ritam.ui.components.StatTile
+import bg.evolution.ritam.ui.components.ModesList
+import bg.evolution.ritam.ui.components.ShareBar
 import bg.evolution.ritam.ui.theme.Accent
 import bg.evolution.ritam.ui.theme.FreeAccent
 import bg.evolution.ritam.ui.theme.LocalRitam
@@ -218,6 +220,22 @@ fun WorkoutDetailContent(d: WorkoutDetail, fresh: Boolean, onClose: () -> Unit, 
                 SectionTitle(tr("В серията", "In the series"))
                 SeriesCard(it, accent)
             }
+            w.riderShare?.let { share ->
+                Spacer(Modifier.height(22.dp))
+                SectionTitle(tr("Ти и моторът", "You and the motor"))
+                GlassCard(Modifier.fillMaxWidth()) {
+                    LimitedLetters(1.2f) { ShareBar(share) }
+                    if (w.avgPower != null && w.avgMotor != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(tr("Средно ти даваше ${w.avgPower} вата, а моторът ${w.avgMotor}.", "On average you gave ${w.avgPower} W and the motor ${w.avgMotor} W."), style = MaterialTheme.typography.bodySmall, color = c.muted)
+                    }
+                }
+            }
+            if (d.modes.isNotEmpty()) {
+                Spacer(Modifier.height(22.dp))
+                SectionTitle(tr("По режими", "By mode"))
+                GlassCard(Modifier.fillMaxWidth()) { ModesList(d.modes) }
+            }
             if (d.route.size >= 2) {
                 Spacer(Modifier.height(22.dp))
                 SectionTitle(tr("Маршрут", "Route"))
@@ -251,6 +269,7 @@ fun WorkoutDetailContent(d: WorkoutDetail, fresh: Boolean, onClose: () -> Unit, 
             }
             RideChart(tr("Скорост", "Speed"), d.ride.mapNotNull { s -> s.speedKmh?.let { s.sec to it.roundToInt() } }, accent.ink(c.dark), w.maxSpeed?.let { Fmt.decimal(it) + " " + Fmt.unitKmh })
             RideChart(tr("Мощност", "Power"), d.ride.mapNotNull { s -> s.power?.let { s.sec to it } }, PowerYellow, w.maxPower?.let { "$it " + tr("вата", "W") })
+            if (w.ascent != null) HillChart(d.route.mapNotNull { p -> p.altitude?.let { (p.activeMs / 1000).toInt() to it.roundToInt() } }, Color(0xFF34D399))
         }
         if (fresh) {
             Confetti(Modifier.fillMaxSize())
@@ -384,6 +403,7 @@ private fun Tiles(d: WorkoutDetail) {
         w.avgPower?.let { add(Triple(tr("Средна мощност", "Avg power"), "$it", tr("вата", "W"))) }
         w.maxPower?.let { add(Triple(tr("Макс. мощност", "Max power"), "$it", tr("вата", "W"))) }
         w.avgCadence?.let { add(Triple(tr("Каденс", "Cadence"), "$it", tr("об/мин", "rpm"))) }
+        w.ascent?.let { add(Triple(tr("Изкачване", "Climbed"), Fmt.int(it), Fmt.unitM)) }
         w.batteryEnd?.let { end -> add(Triple(tr("Батерия", "Battery"), w.batteryStart?.takeIf { it != end }?.let { "$it → $end" } ?: "$end", "%")) }
         if (w.steps > 0) {
             add(Triple(tr("Крачки", "Steps"), Fmt.int(w.steps), null))
@@ -398,6 +418,7 @@ private fun Tiles(d: WorkoutDetail) {
         w.avgHr?.let { add(Triple(tr("Среден пулс", "Avg heart rate"), "$it", tr("уд/мин", "bpm"))) }
         w.maxHr?.let { add(Triple(tr("Макс. пулс", "Max heart rate"), "$it", tr("уд/мин", "bpm"))) }
         w.kcal?.let { add(Triple(tr("Калории", "Calories"), "$it", tr("ккал", "kcal"))) }
+        w.odometerM?.let { add(Triple(tr("Общ пробег", "Odometer"), Fmt.int((it / 1000).toInt()), Fmt.unitKm)) }
         if (d.laps.isNotEmpty()) add(Triple(tr("Обиколки", "Laps"), "${d.laps.size}", null))
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -496,11 +517,26 @@ private fun RideChart(title: String, samples: List<Pair<Int, Int>>, color: Color
     }
 }
 
+/** Up and down the hills; on the flat there is nothing to see. */
 @Composable
-private fun SeriesChart(samples: List<Pair<Int, Int>>, color: Color, modifier: Modifier, fromZero: Boolean = false) {
+private fun HillChart(samples: List<Pair<Int, Int>>, color: Color) {
+    if (samples.size < 3) return
+    val between = samples.maxOf { it.second } - samples.minOf { it.second }
+    if (between < 10) return
+    Spacer(Modifier.height(22.dp))
+    SectionTitle(tr("Височина", "Altitude"))
+    GlassCard(Modifier.fillMaxWidth()) {
+        SeriesChart(samples, color, Modifier.fillMaxWidth().height(130.dp), lowest = Int.MIN_VALUE)
+        Spacer(Modifier.height(6.dp))
+        Text(tr("$between м между най-ниското и най-високото", "$between m between the lowest and the highest"), style = MaterialTheme.typography.labelSmall, color = LocalRitam.current.faint)
+    }
+}
+
+@Composable
+private fun SeriesChart(samples: List<Pair<Int, Int>>, color: Color, modifier: Modifier, fromZero: Boolean = false, lowest: Int = 40) {
     val c = LocalRitam.current
     Canvas(modifier) {
-        val lo = if (fromZero) -3 else (samples.minOf { it.second } - 10).coerceAtLeast(40)
+        val lo = if (fromZero) -3 else (samples.minOf { it.second } - 10).coerceAtLeast(lowest)
         val hi = samples.maxOf { it.second }.let { if (fromZero) it + (it / 10).coerceAtLeast(1) else it + 10 }
         val t0 = samples.first().first
         val t1 = samples.last().first.coerceAtLeast(t0 + 1)

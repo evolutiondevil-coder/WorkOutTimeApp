@@ -54,6 +54,8 @@ class RideTest {
     @After fun end() {
         graph.workout.leaveForGood()
         graph.voice.stop()
+        // The next test begins with a new clock: a sentence still waiting on this one would never end.
+        until { waiting.get() == 0 }
         ShadowAudioTrack.removeAudioDataListener(speaker)
         shadowOf(Looper.getMainLooper()).idleFor(11, TimeUnit.SECONDS)
     }
@@ -74,9 +76,11 @@ class RideTest {
 
     private var odometer = 4_213_777L
     private var battery = 81
+    /** What only some bikes tell, on top of the rest. */
+    private var more: BikeData.() -> BikeData = { this }
 
     private fun tell(kmh: Double, watts: Int = 120, rpm: Int = 75) {
-        bike.value = BikeState(BikeState.Link.LIVE, BikeData(kmh, if (kmh > 0) rpm else 0, if (kmh > 0) watts else 0, battery, odometer, kmh == 0.0), "smart system eBike")
+        bike.value = BikeState(BikeState.Link.LIVE, BikeData(kmh, if (kmh > 0) rpm else 0, if (kmh > 0) watts else 0, battery, odometer, kmh == 0.0).more(), "smart system eBike")
     }
 
     /** Lets the clock run on second by second, with the bike going [metres] in each. */
@@ -154,6 +158,45 @@ class RideTest {
         }
         assertThat(d.ride.size).isIn(30..42)
         assertThat(d.ride.any { it.power == 140 && it.cadence == 75 }).isTrue()
+        graph.workout.clearFinished()
+    }
+
+    @Test fun theMotorTheModesAndTheHill() {
+        var mode = 2
+        more = { copy(mode = mode, modeNames = listOf("OFF", "ECO", "TOUR+", "eMTB", "TURBO"), motorPower = if (speedKmh == 0.0) 0 else 180, charge = 81 - (odometer - 4_213_777) / 1000.0) }
+        begin()
+        ReflectionHelpers.setField(graph.gps, "seaLevel", 42.0)
+        var lat = 42.68
+        var height = 640.0
+        // A percent for each kilometre, uphill by four metres in a hundred.
+        fun climb(seconds: Int) = repeat(seconds) {
+            lat += 10 / 111_195.0
+            height += 0.4
+            located(gps(36.0, lat).apply { altitude = height })
+            ride(1, 10)
+        }
+        climb(100)
+        mode = 4
+        climb(60)
+        assertThat(live.mode).isEqualTo("TURBO")
+        assertThat(live.motorPower).isEqualTo(180)
+        assertThat(live.riderShare).isEqualTo(40)
+        assertThat(live.odometerM).isEqualTo(4_213_777 + 1_600)
+        assertThat(live.modes.map { it.name }).containsExactly("TOUR+", "TURBO").inOrder()
+        assertThat(live.rangeKm).isIn(78..82)
+        assertThat(live.ascentM).isIn(48..66)
+        assertThat(live.altitudeM).isIn(655..662)
+        assertThat(live.gradient).isIn(3..5)
+        graph.workout.finish()
+        assertThat(until { live.savedId != null }).isTrue()
+        val d = runBlocking { graph.repository.detail(live.savedId!!)!! }
+        assertThat(d.workout.avgMotor).isIn(170..180)
+        assertThat(d.workout.riderShare).isEqualTo(40)
+        assertThat(d.workout.ascent).isIn(48..66)
+        assertThat(d.workout.odometerM).isEqualTo(4_213_777 + 1_600)
+        assertThat(d.modes.map { it.name }).containsExactly("TOUR+", "TURBO").inOrder()
+        assertThat(d.modes.sumOf { it.metres }).isWithin(12.0).of(1_600.0)
+        assertThat(d.route.last().altitude!!).isWithin(1.0).of(height - 42)
         graph.workout.clearFinished()
     }
 

@@ -284,8 +284,10 @@ abstract class TextFit {
         val w = WorkoutEntity(
             id = 1, activity = ActivityType.BIKE, startedAt = now, endedAt = now, activeMs = 15_161_000, distanceM = 112_195.0, avgHr = 148, maxHr = 171, kcal = 3_410, finished = true,
             maxSpeed = 61.4, avgPower = 138, maxPower = 1_012, avgCadence = 78, batteryStart = 100, batteryEnd = 9,
+            ascent = 2_812, avgMotor = 1_143, riderShare = 38, odometerM = 104_213_777,
         )
-        return WorkoutDetail(w, kms(112).map { it.copy(durationMs = 130_000L + it.index * 500) }, emptyList(), route(), List(20) { it * 25 to 128 + it }, List(60) { RideSample(it * 5, 18.0 + it % 14, 90 + it * 3 % 120, 60 + it % 30) })
+        return WorkoutDetail(w, kms(112).map { it.copy(durationMs = 130_000L + it.index * 500) }, emptyList(), route(), List(20) { it * 25 to 128 + it }, List(60) { RideSample(it * 5, 18.0 + it % 14, 90 + it * 3 % 120, 60 + it % 30) },
+            modes = listOf("", "ECO", "TOUR+", "#7", "TURBO").map { m -> bg.evolution.ritam.data.RideMode(m, 22_439.0, 15_000_000) })
     }
 
     protected val noActions = WorkoutActions({}, {}, {}, {}, {}, {})

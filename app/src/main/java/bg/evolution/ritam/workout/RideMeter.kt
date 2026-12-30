@@ -1,14 +1,17 @@
 package bg.evolution.ritam.workout
 
+import bg.evolution.ritam.data.RideMode
 import bg.evolution.ritam.data.RideSample
 import bg.evolution.ritam.sensors.BikeData
 import kotlin.math.roundToInt
 
 /**
- * What a ride adds up to besides the way: speed, the rider's power, cadence and battery. Fed at
+ * What a ride adds up to besides the way: speed, power, cadence, battery and the modes. Fed at
  * least once a second while the clock runs, with whatever the bike or the GPS says at that moment.
  */
-class RideMeter {
+class RideMeter(usual: Double? = null) {
+    val range = RangeMeter(usual)
+    val climb = ClimbMeter()
     var maxSpeedKmh = 0.0
         private set
     var maxPower = 0
@@ -24,6 +27,19 @@ class RideMeter {
     var poweredMs = 0L
         private set
 
+    /** The work of the rider and the motor while both were told, and over how long. */
+    private var riderPart = 0.0
+    private var motorPart = 0.0
+    private var bothMs = 0L
+
+    private class Use(var metres: Double = 0.0, var ms: Long = 0)
+    private val uses = sortedMapOf<Int, Use>()
+    private var lastBike: BikeData? = null
+    private var lastM = 0.0
+    /** All that the bike has ever ridden, as it last told. */
+    var odometerM: Long? = null
+        private set
+
     private var cadenceMs = 0L
     private var turnsMs = 0.0
     private var lastMs = -1L
@@ -37,11 +53,19 @@ class RideMeter {
     /** Over the time the pedals were turning. */
     val avgCadence: Int? get() = if (cadenceMs < 1_000) null else (turnsMs / cadenceMs).roundToInt()
 
+    val avgMotorPower: Int? get() = if (bothMs < 1_000) null else (motorPart * 1000 / bothMs).roundToInt()
+
+    /** How many percent of the work was the rider's; the rest was the motor's. */
+    val riderShare: Int? get() = (riderPart + motorPart).let { if (it < 200) null else (riderPart * 100 / it).roundToInt() }
+
+    /** How far and how long it went in each mode, in the order in which the bike has them. */
+    val modes: List<RideMode> get() = uses.map { (m, u) -> RideMode(lastBike?.nameOf(m) ?: "#$m", u.metres, u.ms) }.filter { it.metres >= 1 }
+
     /** The journal's record of the ride, a sample every five seconds. */
     val saved: String? get() = series.toString().ifEmpty { null }
 
     /** [bike] is null while no bike is connected. Not to be called while the clock stands. */
-    fun tick(activeMs: Long, speedKmh: Double?, bike: BikeData?) {
+    fun tick(activeMs: Long, speedKmh: Double?, bike: BikeData?, distanceM: Double = 0.0) {
         // After a gap the last numbers say nothing about the time in between.
         val dt = if (lastMs < 0) 0 else (activeMs - lastMs).coerceIn(0, MAX_GAP_MS)
         lastMs = activeMs
@@ -55,7 +79,21 @@ class RideMeter {
             turnsMs += it * dt.toDouble()
             cadenceMs += dt
         }
+        val motor = bike?.motorPower
+        if (motor != null && bike.riderPower != null) {
+            riderPart += bike.riderPower * dt / 1000.0
+            motorPart += motor * dt / 1000.0
+            bothMs += dt
+        }
+        val metres = (distanceM - lastM).coerceAtLeast(0.0)
+        lastM = distanceM
+        if (bike != null) {
+            lastBike = bike
+            bike.odometerM?.let { odometerM = it }
+            bike.mode?.let { m -> uses.getOrPut(m, ::Use).let { it.metres += metres; it.ms += dt } }
+        }
         bike?.battery?.let {
+            range.update(distanceM, it, bike.charge)
             if (batteryStart == null) batteryStart = it
             batteryEnd = it
         }

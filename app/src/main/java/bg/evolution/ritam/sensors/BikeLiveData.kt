@@ -12,7 +12,28 @@ data class BikeData(
     /** Everything the bike has ever ridden, in metres. */
     val odometerM: Long? = null,
     val standing: Boolean? = null,
-)
+    // The rest is only told over the channel of eBike Flow ([BikeBus]).
+    /** The place of the chosen mode among those set up on the bike; 0 is no help from the motor. */
+    val mode: Int? = null,
+    /** The modes as the bike calls them, e.g. "ECO", "TOUR+". The first one is mostly "OFF". */
+    val modeNames: List<String> = emptyList(),
+    /** What the motor adds, in watts. */
+    val motorPower: Int? = null,
+    /** [battery] with what is behind the decimal point. */
+    val charge: Double? = null,
+) {
+    /**
+     * What [mode] is called: "" when the motor is off, "#3" when the bike hasn't told a name for
+     * the third one. Bikes differ in whether "off" is one of the names.
+     */
+    val modeName: String? get() = mode?.let(::nameOf)
+
+    fun nameOf(mode: Int): String {
+        if (mode == 0) return ""
+        val offIsFirst = modeNames.firstOrNull().equals("OFF", ignoreCase = true) || modeNames.size > 4
+        return modeNames.getOrNull(if (offIsFirst) mode else mode - 1)?.ifEmpty { null } ?: "#$mode"
+    }
+}
 
 /**
  * Reads the messages of the Bosch Live Data Interface (bikes of the smart system, from control
@@ -26,6 +47,8 @@ object BikeLiveData {
     private const val BATTERY = 10
     private const val ODOMETER = 12
     private const val NOT_DRIVING = 25
+    /** Field 1, of a kind that begins with its length. */
+    private const val TEXT_1 = 0x0A
 
     /**
      * [data] with what a message changed; [numbers] is how many of the numbers shown to the rider
@@ -68,6 +91,21 @@ object BikeLiveData {
 
     /** All whole numbers in a protobuf message; false when it isn't one or is cut short. */
     internal fun numbers(message: ByteArray, each: (field: Int, value: Long) -> Unit): Boolean = walk(message) { f, v -> each(f, v) } == End.WHOLE
+
+    /** All texts in field 1 of a protobuf message that consists of nothing else; null when it is something else. */
+    internal fun texts(message: ByteArray): List<String>? {
+        val out = ArrayList<String>()
+        var at = 0
+        while (at < message.size) {
+            if (message[at].toInt() != TEXT_1) return null
+            val n = varint(message, at + 1)
+            val from = at + 1 + n.bytes
+            if (n.bytes == 0 || n.value !in 0..(message.size - from).toLong()) return null
+            at = from + n.value.toInt()
+            out += message.copyOfRange(from, at).toString(Charsets.UTF_8)
+        }
+        return out
+    }
 
     private enum class End { WHOLE, CUT, NONSENSE }
 

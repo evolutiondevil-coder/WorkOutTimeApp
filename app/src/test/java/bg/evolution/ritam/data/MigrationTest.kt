@@ -44,7 +44,7 @@ class MigrationTest {
     }
 
     @Test fun earlierJournalsAreKept() {
-        for (version in 1..2) {
+        for (version in 1..3) {
             oldJournal(version)
             val db = AppDatabase.create(context)
             try {
@@ -53,9 +53,11 @@ class MigrationTest {
                 assertThat(run.hrSeries).isEqualTo("0:120,5:131")
                 assertThat(run.maxSpeed).isNull()
                 assertThat(run.rideSeries).isNull()
+                assertThat(listOf(run.ascent, run.avgMotor, run.riderShare, run.rideModes, run.odometerM)).containsExactly(null, null, null, null, null)
                 val ride = WorkoutEntity(
                     activity = ActivityType.BIKE, startedAt = 3000, endedAt = 4000, activeMs = 60_000, distanceM = 400.0, finished = true,
                     maxSpeed = 31.4, avgPower = 118, maxPower = 402, avgCadence = 74, batteryStart = 81, batteryEnd = 78, rideSeries = "0:21.4:118:74",
+                    ascent = 212, avgMotor = 143, riderShare = 41, rideModes = "ECO|300|40000,TURBO|100|20000", odometerM = 4_213_777,
                 )
                 runBlocking(Dispatchers.IO) {
                     val id = db.workouts().insert(ride)

@@ -132,6 +132,10 @@ import bg.evolution.ritam.ui.components.AuroraBackground
 import bg.evolution.ritam.ui.components.FitText
 import bg.evolution.ritam.ui.components.HoldButton
 import bg.evolution.ritam.ui.components.LimitedLetters
+import bg.evolution.ritam.ui.components.ModesBar
+import bg.evolution.ritam.ui.components.ShareBar
+import bg.evolution.ritam.ui.components.modeColor
+import bg.evolution.ritam.ui.components.modeTitle
 import bg.evolution.ritam.ui.components.NumberWithUnit
 import bg.evolution.ritam.ui.components.GlassCard
 import bg.evolution.ritam.ui.components.RollingClock
@@ -159,6 +163,7 @@ import bg.evolution.ritam.core.IntervalProgram
 import bg.evolution.ritam.core.breathTitle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 @Composable
 fun WorkoutScreen(graph: AppGraph) {
@@ -254,6 +259,7 @@ fun WorkoutContent(
     actions: WorkoutActions,
     // The clock stands still while paused, and so does the screen.
     ticker: State<Long> = rememberTicker(live.status == WorkoutStatus.RUNNING || live.status == WorkoutStatus.COUNTDOWN, smooth = live.breath != null || live.bio != null),
+    startPage: Int = 0,
 ) {
     val phase = live.currentPhase?.takeIf { !live.programComplete }
     val calm = phase != null && phase.kind != PhaseKind.WORK && phase.kind != PhaseKind.POSE_HOLD && !phase.kind.breath
@@ -279,7 +285,7 @@ fun WorkoutContent(
                     }
                 }
             } else {
-                Dial(live, ticker, accent, actions, Modifier.fillMaxWidth().weight(1f))
+                Dial(live, ticker, accent, actions, startPage, Modifier.fillMaxWidth().weight(1f))
                 Subtitle(speaking, accent) { TellsEvery(live, accent, actions, visible = it) }
             }
             if (live.phases.isNotEmpty()) RoundDots(live, accent)
@@ -332,21 +338,24 @@ internal fun rememberRewind(live: LiveWorkout): Rewind {
     return rewind
 }
 
-/** The clock in its ring; outdoors, one swipe away from the route so far. */
+/** The clock in its ring; outdoors, one swipe away from the route so far, and on a bike from all it has to tell. */
 @Composable
-private fun Dial(live: LiveWorkout, ticker: State<Long>, accent: Accent, actions: WorkoutActions, modifier: Modifier) {
-    if (!live.usesGps || live.status == WorkoutStatus.COUNTDOWN) {
+private fun Dial(live: LiveWorkout, ticker: State<Long>, accent: Accent, actions: WorkoutActions, startPage: Int, modifier: Modifier) {
+    val pagesOf = buildList<@Composable () -> Unit> {
+        add { Ring(live, ticker, accent, actions, Modifier.fillMaxSize()) }
+        if (live.activity == ActivityType.BIKE && (live.usesGps || live.bikeLink != BikeState.Link.IDLE)) add { BikePage(live, Modifier.fillMaxSize()) }
+        if (live.usesGps) add { LiveRoute(live, accent, Modifier.fillMaxSize()) }
+    }
+    if (pagesOf.size == 1 || live.status == WorkoutStatus.COUNTDOWN) {
         Ring(live, ticker, accent, actions, modifier)
         return
     }
-    val pages = rememberPagerState { 2 }
+    val pages = rememberPagerState(startPage) { pagesOf.size }
     val c = LocalRitam.current
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        HorizontalPager(pages, Modifier.fillMaxWidth().weight(1f), pageSpacing = 20.dp) { page ->
-            if (page == 0) Ring(live, ticker, accent, actions, Modifier.fillMaxSize()) else LiveRoute(live, accent, Modifier.fillMaxSize())
-        }
+        HorizontalPager(pages, Modifier.fillMaxWidth().weight(1f), pageSpacing = 20.dp) { page -> pagesOf.getOrNull(page)?.invoke() }
         Row(Modifier.padding(top = 6.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            repeat(2) { i ->
+            repeat(pagesOf.size) { i ->
                 val on = pages.currentPage == i
                 val w by animateDpAsState(if (on) 20.dp else 6.dp, spring(dampingRatio = 0.7f), label = "dialDot")
                 Box(Modifier.width(w).height(6.dp).clip(CircleShape).background(if (on) accent.main else c.faint.copy(alpha = 0.5f)))
@@ -373,6 +382,55 @@ private fun Ring(live: LiveWorkout, ticker: State<Long>, accent: Accent, actions
                 modifier = Modifier.fillMaxSize(),
             )
             RingCenter(live, ticker, accent, ring.value, actions, rewind)
+        }
+    }
+}
+
+/** What the bike and the hill have to say besides the main numbers under the clock. */
+@Composable
+private fun BikePage(live: LiveWorkout, modifier: Modifier) = LimitedLetters(1.15f) {
+    val scroll = rememberScrollState()
+    fun metres(m: Int?) = m?.let { Fmt.int(it) } ?: "–"
+    val slope = Tile(tr("Наклон", "Gradient"), live.gradient?.let { if (it > 0) "+$it" else "$it" } ?: "–", "%")
+    val ascent = Tile(tr("Изкачване", "Climbed"), metres(live.ascentM), Fmt.unitM)
+    val height = Tile(tr("Височина", "Altitude"), metres(live.altitudeM), Fmt.unitM)
+    val e = live.battery != null || live.odometerM != null
+    GlassCard(modifier.padding(vertical = 6.dp), padding = PaddingValues(horizontal = 6.dp)) {
+        Column(Modifier.fillMaxSize().fadingEdges(scroll).verticalScroll(scroll).padding(vertical = 12.dp), Arrangement.SpaceEvenly) {
+            if (e) {
+                Row(Modifier.fillMaxWidth()) {
+                    Metric(Tile(tr("Остават около", "Left, about"), live.rangeKm?.toString() ?: "–", Fmt.unitKm), big = true, Modifier.weight(1f))
+                    live.mode?.let { Metric(Tile(tr("Режим", "Mode"), modeTitle(it), color = if (it.isEmpty()) Color.Unspecified else modeColor(it)), big = true, Modifier.weight(1f)) }
+                }
+                val rider = live.power ?: 0
+                val motor = live.motorPower
+                if (motor != null) {
+                    Spacer(Modifier.height(7.dp))
+                    // Coasting there is nothing to share: then it is how it was so far.
+                    val share = if (rider + motor >= 10) (rider * 100f / (rider + motor)).roundToInt() else live.riderShare
+                    ShareBar(share ?: 50, Modifier.padding(horizontal = 12.dp), rider, motor)
+                }
+                Spacer(Modifier.height(7.dp))
+            }
+            if (e) {
+                Row(Modifier.fillMaxWidth()) { listOf(ascent, slope, height).forEach { Metric(it, big = false, Modifier.weight(1f)) } }
+            } else {
+                // Any bicycle: only the hill, and room to write it large.
+                Row(Modifier.fillMaxWidth()) { listOf(ascent, slope).forEach { Metric(it, big = true, Modifier.weight(1f)) } }
+                Spacer(Modifier.height(7.dp))
+                Row(Modifier.fillMaxWidth()) { listOf(height, Tile(tr("Най-висока скорост", "Highest speed"), kmh(live.speedMax), Fmt.unitKmh)).forEach { Metric(it, big = true, Modifier.weight(1f)) } }
+            }
+            if (live.modes.isNotEmpty()) {
+                Spacer(Modifier.height(7.dp))
+                ModesBar(live.modes, Modifier.padding(horizontal = 12.dp))
+            }
+            live.odometerM?.let {
+                Spacer(Modifier.height(7.dp))
+                Row(Modifier.fillMaxWidth()) {
+                    Metric(Tile(tr("Общ пробег", "Odometer"), Fmt.int((it / 1000).toInt()), Fmt.unitKm), big = false, Modifier.weight(1f))
+                    Metric(Tile(tr("Най-висока скорост", "Highest speed"), kmh(live.speedMax), Fmt.unitKmh), big = false, Modifier.weight(1f))
+                }
+            }
         }
     }
 }
@@ -781,6 +839,7 @@ private fun tiles(live: LiveWorkout, total: String?): List<Tile> = buildList {
                 add(Tile(tr("Каденс", "Cadence"), "${live.cadence ?: "–"}", tr("об/мин", "rpm")))
                 val low = (live.battery ?: 100) <= RideMeter.LOW.first()
                 add(Tile(tr("Батерия", "Battery"), "${live.battery ?: "–"}", "%", if (low) Color(0xFFFFB020) else Color.Unspecified))
+                live.rangeKm?.let { add(Tile(tr("Остават около", "Left, about"), "$it", Fmt.unitKm)) }
                 add(average)
             } else {
                 add(average)

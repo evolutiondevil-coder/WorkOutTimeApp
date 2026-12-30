@@ -140,6 +140,10 @@ class BikeLinkTest {
     /** What a bike does on that channel: it answers questions, and tells a number that was ordered as soon as it changes. */
     private inner class Bus(var on: Boolean = true) {
         val numbers = sortedMapOf(BikeBus.BATTERY to 32L, BikeBus.BATTERY_SHOWN to 29L, BikeBus.ODOMETER to 2_570_056L, BikeBus.CADENCE to 0L, BikeBus.RIDER_POWER to 0L)
+        /** What only some bikes tell; whatever isn't here is refused. */
+        var names: List<String>? = null
+        /** The reason it gives for that. */
+        var no = 4
         var speed = 0.0
         val ordered = HashSet<Int>()
         /** While it is starting it refuses orders. */
@@ -147,7 +151,11 @@ class BikeLinkTest {
         init {
             reached = { m ->
                 val id = (m[4].toInt() and 0xFF shl 8) or (m[5].toInt() and 0xFF)
-                if (on) when (m[6].toInt() shr 4) {
+                fun refuse(why: Int) = forFlow(BusMessage.frame(byteArrayOf((id shr 8 and 0x7F).toByte(), id.toByte()) + BusMessage.bytes(0x40, 0x80, m[6].toInt() + 0x10, why)))
+                if (!on) Unit
+                else if (id == BikeBus.MODE_NAMES && names != null) forFlow(BusMessage.namesAnswer(id, *names!!.toTypedArray()))
+                else if (id != BikeBus.SPEED && id !in numbers) refuse(no)
+                else when (m[6].toInt() shr 4) {
                     0 -> if (id == BikeBus.SPEED) forFlow(BusMessage.speedAnswer(speed)) else forFlow(BusMessage.answer(id, numbers.getValue(id)))
                     6 -> if (!ready) forFlow(BusMessage.frame(byteArrayOf((id shr 8 and 0x7F).toByte(), id.toByte()) + BusMessage.bytes(0x40, 0x80, 0x70, 0x03))) else { ordered += id; forFlow(BusMessage.frame(byteArrayOf((id shr 8 and 0x7F).toByte(), id.toByte()) + BusMessage.bytes(0xC0, 0x80, 0x70))); tell(id) }
                     else -> error("only questions and orders")
@@ -243,20 +251,20 @@ class BikeLinkTest {
         forFlow(assistMode)
         assertThat(link.state.value.live).isFalse()
         forFlow(assistMode, BusMessage.of(BikeBus.BATTERY, 81), BusMessage.of(0x808B, 420))
-        assertThat(link.state.value).isEqualTo(BikeState(Link.LIVE, BikeData(battery = 81), "smart system eBike"))
+        assertThat(link.state.value).isEqualTo(BikeState(Link.LIVE, BikeData(battery = 81, mode = 3), "smart system eBike"))
         assertThat(found).containsExactly(bike.address to "smart system eBike")
         forFlow(BusMessage.speed(21.4), BusMessage.of(BikeBus.CADENCE, 148), BusMessage.of(BikeBus.RIDER_POWER, 118), BusMessage.of(BikeBus.ODOMETER, 4_213_777))
-        assertThat(link.state.value.data).isEqualTo(BikeData(21.4, 74, 118, 81, 4_213_777, false))
+        assertThat(link.state.value.data).isEqualTo(BikeData(21.4, 74, 118, 81, 4_213_777, false, mode = 3))
         // As long as it talks, it isn't asked and the numbers stay.
         val reads = asked.count { it == "read" }
         repeat(20) { pass(1_000); forFlow(BusMessage.of(BikeBus.ODOMETER, 4_213_778L + it), assistMode) }
-        assertThat(link.state.value.data).isEqualTo(BikeData(21.4, 74, 118, 81, 4_213_797, false))
+        assertThat(link.state.value.data).isEqualTo(BikeData(21.4, 74, 118, 81, 4_213_797, false, mode = 3))
         assertThat(asked.count { it == "read" }).isEqualTo(reads)
         assertThat(asked.none { it == "bus subscribe" }).isTrue()
         assertThat(gatt.end().questions).isEmpty()
         // The speed stays on although not a metre is added, even when it is repeated: the bike stands.
         repeat(12) { pass(1_000); forFlow(BusMessage.speed(21.4), assistMode) }
-        assertThat(link.state.value.data).isEqualTo(BikeData(0.0, 0, 0, 81, 4_213_797, true))
+        assertThat(link.state.value.data).isEqualTo(BikeData(0.0, 0, 0, 81, 4_213_797, true, mode = 3))
         forFlow(BusMessage.speed(6.2))
         assertThat(link.state.value.data.speedKmh).isEqualTo(6.2)
         // Turned off: old numbers aren't kept.
@@ -316,6 +324,54 @@ class BikeLinkTest {
         pass(1_500)
         assertThat(link.state.value.data).isEqualTo(BikeData(0.0, 74, 118, 28, 2_570_061, true))
         assertThat(bike.ordered).hasSize(5)
+        pass(4_000)
+        // It was asked once for what it doesn't have, and once more after it was turned on.
+        for (id in listOf(BikeBus.MODE, BikeBus.MOTOR_POWER, BikeBus.ENERGY)) assertThat(questions.count { it.startsWith(order(id)) }).isEqualTo(2)
+        pass(60_000)
+        assertThat(questions.count { it.startsWith(order(BikeBus.MODE)) }).isEqualTo(2)
+        assertThat(link.state.value.data).isEqualTo(BikeData(0.0, 74, 118, 28, 2_570_061, true))
+    }
+
+    /** The mode, the motor and the rest of what only this channel has. */
+    @Test fun theMotorToo() {
+        mayAsk = true
+        val bike = Bus().apply {
+            numbers += mapOf(BikeBus.MODE to 2L, BikeBus.MOTOR_POWER to 0L, BikeBus.ENERGY to 2_317L)
+            names = listOf("OFF", "ECO", "TOUR+", "AUTO", "TURBO")
+        }
+        link.hold(this)
+        upTo(ByteArray(0), bus = bus)
+        pass(12_000)
+        val d = { link.state.value.data }
+        assertThat(d().mode).isEqualTo(2)
+        assertThat(d().modeNames).containsExactly("OFF", "ECO", "TOUR+", "AUTO", "TURBO").inOrder()
+        assertThat(d().charge).isWithin(0.01).of(29.0)
+        bike.speed = 21.4; bike.tell(BikeBus.SPEED); bike.change(BikeBus.CADENCE, 148); bike.change(BikeBus.RIDER_POWER, 118); bike.change(BikeBus.MOTOR_POWER, 180); bike.change(BikeBus.MODE, 4)
+        assertThat(d().motorPower to d().mode).isEqualTo(180 to 4)
+        // The rider stops pedalling. That the motor has stopped, too, isn't told.
+        bike.change(BikeBus.CADENCE, 0)
+        assertThat(d().motorPower).isEqualTo(0)
+        bike.change(BikeBus.CADENCE, 150); bike.change(BikeBus.MOTOR_POWER, 90)
+        assertThat(d().motorPower).isEqualTo(90)
+        // Faster than the motor may help: the last word about it isn't kept.
+        repeat(5) { pass(2_000); bike.speed += 1; bike.tell(BikeBus.SPEED); bike.change(BikeBus.ODOMETER, 2_570_100L + it) }
+        assertThat(d().motorPower).isEqualTo(0)
+        assertThat(d().riderPower).isEqualTo(118)
+        // Nothing is asked for over and over.
+        val before = questions.size
+        repeat(120) { pass(500); bike.change(BikeBus.ODOMETER, 2_570_200L + 3 * it); bike.tell(BikeBus.SPEED) }
+        assertThat(questions.size - before).isLessThan(12)
+        assertThat(questions.filter { it.startsWith(order(BikeBus.MODE)) || it.startsWith(question(BikeBus.MODE_NAMES)) }).hasSize(2)
+    }
+
+    /** What isn't one of the numbers for the rider doesn't make a silent bike a talking one. */
+    @Test fun onlyTheMode() {
+        link.hold(this)
+        upTo(ByteArray(0), bus = bus)
+        forFlow(BusMessage.of(BikeBus.MODE, 3))
+        assertThat(link.state.value.live).isFalse()
+        forFlow(BusMessage.of(BikeBus.BATTERY, 60))
+        assertThat(link.state.value.data).isEqualTo(BikeData(battery = 60, mode = 3))
     }
 
     /** Answers the channel being turned on and off, too, until there are numbers. */
@@ -343,10 +399,11 @@ class BikeLinkTest {
         bike.ready = true
         pass(BikeLink.SLOW_MS)
         assertThat(link.state.value.data).isEqualTo(BikeData(0.0, 0, 0, 29, 2_570_056, true))
-        val orders = questions.count { it.takeLast(2).startsWith("6") }
+        val main = listOf(BikeBus.BATTERY_SHOWN, BikeBus.SPEED, BikeBus.ODOMETER, BikeBus.CADENCE, BikeBus.RIDER_POWER)
+        val orders = questions.count { q -> main.any { q.startsWith(order(it)) } }
         assertThat(orders).isEqualTo(10)
         pass(60_000)
-        assertThat(questions.count { it.takeLast(2).startsWith("6") }).isEqualTo(orders)
+        assertThat(questions.count { q -> main.any { q.startsWith(order(it)) } }).isEqualTo(orders)
     }
 
     @Test fun theChannelIsOff() {

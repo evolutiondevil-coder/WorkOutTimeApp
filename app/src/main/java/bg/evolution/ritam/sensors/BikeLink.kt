@@ -238,6 +238,12 @@ class BikeLink(
         private val taken = HashSet<Int>()
         private var orders = 0
         private var orderedAt = 0L
+        /** The same for what is good to have, but not told by every bike; and what this one has turned down for good. */
+        private var extraOrders = 0
+        private var extraOrderedAt = 0L
+        private val without = HashSet<Int>()
+        /** When the motor was last heard of. */
+        private var motorAt = 0L
         /** What is still to be sent there, one after the other. */
         private val outbox = ArrayDeque<ByteArray>()
         private var turn = 0
@@ -290,6 +296,9 @@ class BikeLink(
             busOff = false
             taken.clear()
             orders = 0
+            extraOrders = 0
+            without.clear()
+            motorAt = 0
             outbox.clear()
             toldAt.clear()
             askedAt.clear()
@@ -495,7 +504,10 @@ class BikeLink(
             val now = SystemClock.uptimeMillis()
             if (busAt == 0L) note("bus ${packet.size} B")
             busAt = now
-            for ((id, why) in t.refused) if (seen.add("no $id")) note("bus ${id.toString(16)} refused ($why)")
+            for ((id, why) in t.refused) {
+                if (seen.add("no $id")) note("bus ${id.toString(16)} refused ($why)")
+                if (id !in ORDERS && why != BikeBus.NOT_READY) without += id
+            }
             taken += t.taken
             if (t.messages == 0) return
             if (t.numbers.isEmpty()) {
@@ -507,8 +519,15 @@ class BikeLink(
                 toldAt[id] = now
                 unanswered.remove(id)
                 // The two charges are written down each time they change, to compare them with the bike.
-                val what = "bus ${id.toString(16)}" + if (id == BikeBus.BATTERY || id == BikeBus.BATTERY_SHOWN) " $value" else ""
-                if (seen.add(what)) note("bus ${id.toString(16)} $value")
+                val what = "bus ${id.toString(16)}" + if (id == BikeBus.BATTERY || id == BikeBus.BATTERY_SHOWN || id == BikeBus.MODE) " $value" else ""
+                val names = if (id == BikeBus.MODE_NAMES || id == BikeBus.MODE_SHORT_NAMES) " " + t.data.modeNames.joinToString("/") else ""
+                if (seen.add(what)) note("bus ${id.toString(16)} $value$names")
+            }
+            if (BikeBus.MOTOR_POWER in t.numbers) motorAt = now
+            // Without speed, battery and the like the rest is of no use.
+            if (step != Step.LIVE && t.numbers.keys.none { it in ORDERS || it == BikeBus.BATTERY || it == BikeBus.SPEED_TRUE }) {
+                data = t.data
+                return
             }
             // There the last speed may stay on after the bike has stopped, and may even be repeated.
             if (t.data.odometerM != data.odometerM || t.speed && t.data.speedKmh != speedTold) rolledAt = now
@@ -520,9 +539,13 @@ class BikeLink(
             gatt?.takeIf { orders == 0 }?.let { askBus(it); post(it) }
         }
 
-        private fun rolling(d: BikeData, now: Long): BikeData =
-            if ((d.speedKmh ?: 0.0) == 0.0 || now - rolledAt <= ROLL_MS) d
+        private fun rolling(d: BikeData, now: Long): BikeData {
+            val r = if ((d.speedKmh ?: 0.0) == 0.0 || now - rolledAt <= ROLL_MS) d
             else d.copy(speedKmh = 0.0, cadence = d.cadence?.let { 0 }, riderPower = d.riderPower?.let { 0 }, standing = true)
+            // Bikes don't always say that the motor has stopped. It only ever helps a rider who pedals.
+            val rests = r.cadence == 0 || r.mode == 0 || r.standing == true || now - motorAt > MOTOR_MS
+            return if (rests && (r.motorPower ?: 0) != 0) r.copy(motorPower = 0) else r
+        }
 
         /**
          * With the rider's consent: asks for the numbers and orders them, so that they come without
@@ -566,6 +589,27 @@ class BikeLink(
             ask(BikeBus.BATTERY_SHOWN, if (data.battery == null) ASK_MS else REFRESH_MS)
             ask(BikeBus.ODOMETER, if (data.odometerM == null) ASK_MS else REFRESH_MS)
             if (data.battery == null && (unanswered[BikeBus.BATTERY_SHOWN] ?: 0) >= 2) ask(BikeBus.BATTERY, ASK_MS)
+            if (step == Step.LIVE && outbox.size < EXTRAS.size) askExtras(now)
+        }
+
+        /** What not every bike tells. It comes after the rest, and a bike that doesn't tell it is soon left in peace. */
+        private fun askExtras(now: Long) {
+            val open = EXTRAS.filter { it !in taken && it !in without }
+            if (open.isNotEmpty() && extraOrders < MAX_QUESTIONS && now - (if (extraOrders == 0) orderedAt else extraOrderedAt) >= if (extraOrders == 0) ASK_MS / 2 else SLOW_MS) {
+                extraOrders++
+                extraOrderedAt = now
+                note("bus order " + open.joinToString(" ") { it.toString(16) })
+                open.forEach { outbox += BikeBus.order(it, turn++) }
+                return
+            }
+            if (extraOrders == 0) return
+            fun may(id: Int) = id !in without && (unanswered[id] ?: 0) < MAX_EXTRA
+            // Told with the order or when it changes; until then it isn't known.
+            if (data.mode == null && may(BikeBus.MODE)) ask(BikeBus.MODE, ASK_MS)
+            if (may(BikeBus.ENERGY)) ask(BikeBus.ENERGY, if (data.charge == null) ASK_MS else REFRESH_MS)
+            // Needed to work out how much a percent is.
+            if (data.charge == null && BikeBus.ENERGY in toldAt && may(BikeBus.BATTERY)) ask(BikeBus.BATTERY, ASK_MS)
+            if (data.modeNames.isEmpty()) listOf(BikeBus.MODE_NAMES, BikeBus.MODE_SHORT_NAMES).firstOrNull(::may)?.let { ask(it, ASK_MS) }
         }
 
         /** Asks for a number that was neither told nor asked for within [every]; less often when it never comes. */
@@ -718,6 +762,11 @@ class BikeLink(
         internal const val ROLL_MS = 8_000L
         /** The numbers that Ritam shows, the most important one first. */
         private val ORDERS = listOf(BikeBus.BATTERY_SHOWN, BikeBus.SPEED, BikeBus.ODOMETER, BikeBus.CADENCE, BikeBus.RIDER_POWER)
+        /** Only with the numbers above, and not from every bike. */
+        private val EXTRAS = listOf(BikeBus.MODE, BikeBus.MOTOR_POWER, BikeBus.ENERGY)
+        private const val MAX_EXTRA = 3
+        /** While it works, the motor's power changes all the time. */
+        internal const val MOTOR_MS = 6_000L
         private const val MAX_QUESTIONS = 6
         /** How often a number is asked for that doesn't come, and one that is known but may have been missed. */
         internal const val SLOW_MS = 10_000L

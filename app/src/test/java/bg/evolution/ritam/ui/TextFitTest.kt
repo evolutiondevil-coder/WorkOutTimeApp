@@ -193,7 +193,7 @@ class TextFitTest : TextFit() {
             "run short" to detail(WorkoutEntity(id = 1, activity = ActivityType.RUN, startedAt = now, endedAt = now, activeMs = 1_515_000, distanceM = 5_030.0, steps = 4_420, finished = true), kms(5)),
             "intervals" to detail(WorkoutEntity(id = 1, activity = ActivityType.RUN, startedAt = now, endedAt = now, activeMs = 4_515_000, distanceM = 15_030.0, program = IntervalProgram.PRESETS.maxBy { it.name.length }.name, rounds = 12, roundsDone = 10, finished = true)),
             "ride" to ride(),
-            "ride by gps" to ride().let { d -> d.copy(workout = d.workout.copy(activeMs = 1_515_000, distanceM = 9_030.0, avgPower = null, maxPower = null, avgCadence = null, batteryStart = null, batteryEnd = null, avgHr = null, maxHr = null), kilometres = d.kilometres.take(9), ride = d.ride.map { it.copy(power = null, cadence = null) }) },
+            "ride by gps" to ride().let { d -> d.copy(workout = d.workout.copy(activeMs = 1_515_000, distanceM = 9_030.0, avgPower = null, maxPower = null, avgCadence = null, batteryStart = null, batteryEnd = null, avgMotor = null, riderShare = null, odometerM = null, avgHr = null, maxHr = null), modes = emptyList(), kilometres = d.kilometres.take(9), ride = d.ride.map { it.copy(power = null, cadence = null) }) },
             "rope" to detail(WorkoutEntity(id = 1, activity = ActivityType.ROPE, startedAt = now, endedAt = now, activeMs = 4_515_000, jumps = 12_345, kcal = 410, finished = true)),
             "free" to detail(WorkoutEntity(id = 1, activity = ActivityType.FREE, startedAt = now, endedAt = now, activeMs = 14_515_000, kcal = 410, finished = true), laps = laps(12)),
             "free with resets" to detail(WorkoutEntity(id = 1, activity = ActivityType.FREE, startedAt = now, endedAt = now, activeMs = 14_515_000, kcal = 410, finished = true))
@@ -243,7 +243,7 @@ class TextFitTest : TextFit() {
     @Test fun bike() {
         val name = "smart system eBike"
         val paired = listOf(PairedDevice("AA:BB", name, true), PairedDevice("AA:CC", "Garmin Forerunner 255 Music", false))
-        val full = BikeData(speedKmh = 28.4, cadence = 104, riderPower = 1_012, battery = 100, odometerM = 14_213_777)
+        val full = BikeData(speedKmh = 28.4, cadence = 104, riderPower = 1_012, battery = 100, odometerM = 104_213_777, mode = 0, motorPower = 1_250)
         for (l in BikeState.Link.entries) check("bike $l", whole = true, journal = false) {
             BikeContent(BikeState(l, if (l == BikeState.Link.LIVE) full else BikeData(), name), "AA:BB", paired, onClose = {})
         }
