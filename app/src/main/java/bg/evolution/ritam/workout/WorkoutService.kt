@@ -178,7 +178,8 @@ class WorkoutService : Service() {
                     PhaseKind.POSE_READY -> tr("Приготви се: ${phase.pose?.title}", "Get ready: ${phase.pose?.title}")
                     PhaseKind.POSE_HOLD -> phase.pose?.title + tr(" · ${phase.round} от ${s.rounds}", " · ${phase.round} of ${s.rounds}")
                     PhaseKind.POSE_REST -> tr("Усети тялото", "Feel your body")
-                    else -> phase.kind.breathTitle + tr(" · цикъл ${phase.round} от ${s.rounds}", " · cycle ${phase.round} of ${s.rounds}")
+                    else -> phase.kind.breathTitle + if (phase.part != null) tr(" · дишане ${phase.round} от ${s.rounds}", " · breath ${phase.round} of ${s.rounds}")
+                    else tr(" · цикъл ${phase.round} от ${s.rounds}", " · cycle ${phase.round} of ${s.rounds}")
                 }
                 tr("$label · общо $total", "$label · total $total")
             }

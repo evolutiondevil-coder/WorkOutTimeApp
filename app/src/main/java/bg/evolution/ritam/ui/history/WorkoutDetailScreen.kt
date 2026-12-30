@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
+import bg.evolution.ritam.core.BreathPattern
 import bg.evolution.ritam.core.Fmt
 import bg.evolution.ritam.core.Split
 import bg.evolution.ritam.data.WorkoutDetail
@@ -373,7 +374,7 @@ private fun Hero(d: WorkoutDetail, accent: Accent) = LimitedLetters(1.15f) {
         val (label, value, unit) = when {
             w.activity.usesGps -> Triple(tr("РАЗСТОЯНИЕ", "DISTANCE"), Fmt.km(countUp(w.distanceM.toFloat()).toDouble()), tr("км", "km"))
             w.jumps > 0 -> Triple(tr("СКОКОВЕ", "JUMPS"), Fmt.int(countUp(w.jumps.toFloat()).roundToInt()), "")
-            w.rounds > 0 && w.activity == ActivityType.BREATH -> Triple(tr("ЦИКЛИ", "CYCLES"), "${w.roundsDone}/${w.rounds}", "")
+            w.rounds > 0 && w.activity == ActivityType.BREATH -> Triple(if (BreathPattern.countsBreaths(w.program)) tr("ДИШАНИЯ", "BREATHS") else tr("ЦИКЛИ", "CYCLES"), "${w.roundsDone}/${w.rounds}", "")
             w.rounds > 0 && w.activity == ActivityType.BIO -> Triple(tr("УПРАЖНЕНИЯ", "EXERCISES"), "${w.roundsDone}/${w.rounds}", "")
             w.rounds > 0 -> Triple(tr("КРЪГОВЕ", "ROUNDS"), "${w.roundsDone}/${w.rounds}", "")
             else -> Triple("", "", "")

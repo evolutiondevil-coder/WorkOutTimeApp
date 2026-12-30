@@ -54,11 +54,11 @@ interface SpeechPhrases {
     fun countdown(n: Int): String
     /**
      * The cue as a breathing phase begins, word for word what the screen shows: "Вдишай.", "Задръж.",
-     * "Издишай.", and with 4-7-8 also how, in every cycle ([breathHow]).
+     * "Издишай.", and with 4-7-8 and autogenic drainage also how, in every cycle ([breathHow]).
      */
-    fun breath(kind: PhaseKind, technique: BreathTechnique): String
-    /** At the end of a breathing exercise: how many cycles, in how long. */
-    fun breathFinished(activeMs: Long, cycles: Int, complete: Boolean): String
+    fun breath(kind: PhaseKind, technique: BreathTechnique, part: DrainPart? = null): String
+    /** At the end of a breathing exercise: how many cycles, in how long. Without [cycles] only how long. */
+    fun breathFinished(activeMs: Long, cycles: Int?, complete: Boolean): String
     /** The bike has just been connected, with its battery in percent when it has told it. */
     fun bikeConnected(battery: Int?): String
     fun battery(percent: Int): String
@@ -240,7 +240,23 @@ object BgPhrases : SpeechPhrases {
 
     override fun countdown(n: Int): String = BgNumbers.words(n, Gender.NEUTER).capitalizeFirst()
 
-    override fun breath(kind: PhaseKind, technique: BreathTechnique): String {
+    override fun breath(kind: PhaseKind, technique: BreathTechnique, part: DrainPart?): String {
+        if (part != null) return when (kind) {
+            PhaseKind.INHALE -> when (part) {
+                DrainPart.CANDLE -> "Вдишай през носа."
+                DrainPart.DEEP -> "Вдишай дълбоко."
+                DrainPart.LIGHT -> "Вдишай леко, през носа."
+                DrainPart.MEDIUM -> "Вдишай нормално."
+                DrainPart.HUFF -> "Вдишай, колкото можеш."
+            }
+            PhaseKind.EXHALE -> when (part) {
+                DrainPart.CANDLE -> "Издишай през устата, все едно духаш свещ."
+                DrainPart.DEEP -> "Издишай докрай, колкото можеш."
+                DrainPart.LIGHT, DrainPart.MEDIUM -> "Издишай силно, но не с всичка сила."
+                DrainPart.HUFF -> "Издишай целия въздух, все едно замъгляваш огледало."
+            }
+            else -> "Задръж."
+        }
         val how = technique == BreathTechnique.RELAX
         return when (kind) {
             PhaseKind.CLEANSE -> "Издишай докрай през устата."
@@ -251,11 +267,11 @@ object BgPhrases : SpeechPhrases {
         }
     }
 
-    override fun breathFinished(activeMs: Long, cycles: Int, complete: Boolean): String = buildString {
+    override fun breathFinished(activeMs: Long, cycles: Int?, complete: Boolean): String = buildString {
         append(if (complete) "Браво! Дишането приключи." else "Дишането приключи.")
-        if (cycles in 1..ORDINALS) append(' ').append(BgNumbers.count(cycles, Noun.CYCLE).capitalizeFirst()).append('.')
-        else if (cycles > 0) append(" Цикли: ").append(BgNumbers.words(cycles, Gender.MASCULINE)).append('.')
-        if (cycles > 0) append(" Общо време: ").append(duration(activeMs)).append('.')
+        if (cycles != null && cycles in 1..ORDINALS) append(' ').append(BgNumbers.count(cycles, Noun.CYCLE).capitalizeFirst()).append('.')
+        else if (cycles != null && cycles > 0) append(" Цикли: ").append(BgNumbers.words(cycles, Gender.MASCULINE)).append('.')
+        if (cycles == null || cycles > 0) append(" Общо време: ").append(duration(activeMs)).append('.')
     }
 
     override fun bikeConnected(battery: Int?): String = "Велосипедът е свързан." + battery?.let { " " + battery(it) }.orEmpty()

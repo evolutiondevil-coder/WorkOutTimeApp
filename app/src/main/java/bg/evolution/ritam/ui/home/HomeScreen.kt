@@ -95,6 +95,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.BreathCue
+import bg.evolution.ritam.core.BreathTechnique
 import bg.evolution.ritam.core.BioGuide
 import bg.evolution.ritam.core.Fmt
 import bg.evolution.ritam.core.I18n
@@ -120,7 +121,7 @@ import bg.evolution.ritam.ui.theme.BikeAccent
 import bg.evolution.ritam.ui.theme.FreeAccent
 import bg.evolution.ritam.ui.theme.LocalRitam
 import bg.evolution.ritam.ui.theme.accentOf
-import bg.evolution.ritam.ui.workout.cyclesText
+import bg.evolution.ritam.ui.workout.breathsText
 import bg.evolution.ritam.ui.workout.posesText
 import bg.evolution.ritam.update.UpdateState
 import bg.evolution.ritam.voice.VoiceState
@@ -373,7 +374,7 @@ private fun Sensors(graph: AppGraph, type: ActivityType, s: AppSettings, onBike:
 private fun Tiles(s: AppSettings, type: ActivityType, accent: Accent, modifier: Modifier, onOpen: (HomeSheet) -> Unit) {
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (type == ActivityType.BREATH) {
-            Tile(Icons.Rounded.SelfImprovement, tr("Упражнение", "Exercise"), s.breath.counts, accent, Modifier.weight(1f).tourSpot(TourSpot.MODE)) { onOpen(HomeSheet.EXERCISE) }
+            Tile(Icons.Rounded.SelfImprovement, tr("Упражнение", "Exercise"), if (s.breathTechnique == BreathTechnique.DRAIN) s.breathTechnique.title else s.breath.counts, accent, Modifier.weight(1f).tourSpot(TourSpot.MODE)) { onOpen(HomeSheet.EXERCISE) }
             val spoken = s.voiceEnabled && s.breathCue == BreathCue.VOICE
             Tile(
                 if (spoken) Icons.Rounded.RecordVoiceOver else if (s.breathCue == BreathCue.SILENT) Icons.AutoMirrored.Rounded.VolumeOff else Icons.Rounded.NotificationsActive,
@@ -424,7 +425,7 @@ private fun tells(s: AppSettings, type: ActivityType): String {
 
 /** The line under "Старт": the goal or the length of what is about to begin. */
 private fun summary(s: AppSettings, type: ActivityType): String? {
-    if (type == ActivityType.BREATH) return cyclesText(s.breath.cycles) + " · " + Fmt.countdown(s.breath.totalSec * 1000L)
+    if (type == ActivityType.BREATH) return breathsText(s.breath) + " · " + Fmt.countdown(s.breath.totalSec * 1000L)
     if (type == ActivityType.BIO) return s.bio.let { posesText(it.steps.size) + " · " + Fmt.countdown(it.totalSec * 1000L) }
     val p = s.programFor(type)
     if (p != null) return tr("${p.name} · общо ${Fmt.durationShort(p.totalSec * 1000L)}", "${p.name} · ${Fmt.durationShort(p.totalSec * 1000L)} in all")

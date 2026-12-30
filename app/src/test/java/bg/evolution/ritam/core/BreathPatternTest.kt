@@ -1,6 +1,10 @@
 package bg.evolution.ritam.core
 
 import bg.evolution.ritam.data.AppSettings
+import bg.evolution.ritam.ui.workout.breathProgress
+import bg.evolution.ritam.ui.workout.lungs
+import bg.evolution.ritam.workout.LiveWorkout
+import bg.evolution.ritam.workout.WorkoutStatus
 import com.google.common.truth.Truth.assertThat
 import org.junit.After
 import org.junit.Before
@@ -56,6 +60,54 @@ class BreathPatternTest {
         assertThat(BreathPattern.box(cycles = 500).cycles).isEqualTo(BreathPattern.MAX_CYCLES)
     }
 
+    /** Two through the nose and out as at a candle, a deep one, three light, three medium held ones, and one HUFF. */
+    @Test fun autogenicDrainage() {
+        val p = BreathPattern.drain()
+        assertThat(p.saved).isEqualTo("ad:4-3-6")
+        assertThat(p.rounds).isEqualTo(10)
+        val phases = p.phases()
+        val calm = listOf(PhaseKind.INHALE to 4, PhaseKind.EXHALE to 6)
+        val held = listOf(PhaseKind.INHALE to 4, PhaseKind.HOLD_IN to 3, PhaseKind.EXHALE to 6)
+        assertThat(phases.shape()).isEqualTo(
+            calm + calm + listOf(PhaseKind.INHALE to 5, PhaseKind.EXHALE to 7) + List(6) { held }.flatten() +
+                listOf(PhaseKind.INHALE to 5, PhaseKind.HOLD_IN to 3, PhaseKind.EXHALE to 7),
+        )
+        assertThat(phases.groupBy { it.part }.mapValues { (_, ps) -> ps.map { it.round }.distinct() }).containsExactly(
+            DrainPart.CANDLE, listOf(1, 2), DrainPart.DEEP, listOf(3), DrainPart.LIGHT, listOf(4, 5, 6),
+            DrainPart.MEDIUM, listOf(7, 8, 9), DrainPart.HUFF, listOf(10),
+        )
+        assertThat(p.totalSec).isEqualTo(125)
+        assertThat(phases.last().endMs).isEqualTo(125_000)
+        phases.zipWithNext().forEach { (a, b) -> assertThat(b.startMs).isEqualTo(a.endMs) }
+
+        val twice = BreathPattern.drain(inhaleSec = 3, holdSec = 2, exhaleSec = 5, cycles = 2)
+        assertThat(twice.rounds).isEqualTo(20)
+        assertThat(twice.phases().last().endMs).isEqualTo(twice.totalSec * 1000L)
+        assertThat(twice.phases().map { it.round }.distinct()).isEqualTo((1..20).toList())
+        assertThat(BreathPattern.drain(holdSec = 0, cycles = 50).let { it.holdInSec to it.cycles }).isEqualTo(1 to BreathPattern.DRAIN_MAX_CYCLES)
+        assertThat(BreathPattern.countsBreaths(p.saved)).isTrue()
+        assertThat(BreathPattern.countsBreaths(BreathPattern.box().saved)).isFalse()
+        assertThat(BreathPattern.countsBreaths(null)).isFalse()
+    }
+
+    @Test fun autogenicDrainageOnTheScreen() {
+        val b = BreathPattern.drain(cycles = 2)
+        val phases = b.phases()
+        fun line(round: Int, kind: PhaseKind = PhaseKind.INHALE): String {
+            val i = phases.indexOfFirst { it.round == round && it.kind == kind }
+            return breathProgress(LiveWorkout(activity = ActivityType.BREATH, status = WorkoutStatus.RUNNING, breath = b, phases = phases, phaseIndex = i), b, phases[i].startMs).replace('\u00A0', ' ')
+        }
+        assertThat(line(1)).isEqualTo("Свещ: 1 от 2 · остават 4:10")
+        assertThat(line(3)).isEqualTo("Дълбоко · остават 3:50")
+        assertThat(line(6)).startsWith("Малко въздух: 3 от 3 · ")
+        assertThat(line(7)).startsWith("Средно въздух: 1 от 3 · ")
+        assertThat(line(10, PhaseKind.EXHALE)).isEqualTo("HUFF · остават 2:12")
+        assertThat(line(12)).startsWith("Свещ: 2 от 2 · ")
+        // The ball fills as far as the breath goes.
+        val light = phases.first { it.part == DrainPart.LIGHT && it.kind == PhaseKind.HOLD_IN }
+        assertThat(lungs(light, light.startMs)).isEqualTo(DrainPart.LIGHT.fill)
+    }
+
     @Test fun ownRhythmLeavesOutHoldsOfZero() {
         val p = BreathPattern.own(inhaleSec = 5, holdInSec = 0, exhaleSec = 7, holdOutSec = 0, cycles = 3)
         assertThat(p.counts).isEqualTo("5-0-7-0")
@@ -71,6 +123,7 @@ class BreathPatternTest {
         assertThat(title(BreathPattern.relax().saved)).isEqualTo("Дишане 4-7-8")
         assertThat(title(BreathPattern.box().saved)).isEqualTo("Кутия 4-4-4-4")
         assertThat(title(BreathPattern.own().saved)).isEqualTo("Дишане 4-2-6-2")
+        assertThat(title(BreathPattern.drain().saved)).isEqualTo("Автогенен дренаж")
         I18n.lang = Lang.EN
         assertThat(title(BreathPattern.relax().saved)).isEqualTo("4-7-8 breathing")
         assertThat(title(BreathPattern.box().saved)).isEqualTo("Box 4-4-4-4")
@@ -98,10 +151,10 @@ class BreathPatternTest {
         try {
             for ((lang, phrases) in listOf(Lang.BG to BgPhrases, Lang.EN to EnPhrases)) {
                 I18n.lang = lang
-                for (p in listOf(BreathPattern.relax(), BreathPattern.box(), BreathPattern.own())) for (k in p.phases().map { it.kind }.distinct()) {
-                    val how = k.breathHow(p.technique)
-                    assertThat(words(phrases.breath(k, p.technique))).isEqualTo(words(k.breathTitle + " " + how.orEmpty()))
-                    assertThat(how != null).isEqualTo(p.technique == BreathTechnique.RELAX)
+                for (p in listOf(BreathPattern.relax(), BreathPattern.box(), BreathPattern.own(), BreathPattern.drain())) for ((k, part) in p.phases().map { it.kind to it.part }.distinct()) {
+                    val how = k.breathHow(p.technique, part)
+                    assertThat(words(phrases.breath(k, p.technique, part))).isEqualTo(words(k.breathTitle + " " + how.orEmpty()))
+                    assertThat(how != null).isEqualTo(p.technique == BreathTechnique.RELAX || part != null && k != PhaseKind.HOLD_IN)
                 }
             }
         } finally {
@@ -115,6 +168,8 @@ class BreathPatternTest {
         assertThat(BgPhrases.breathFinished(30_000, 1, complete = false))
             .isEqualTo("Дишането приключи. Един цикъл. Общо време: тридесет секунди.")
         assertThat(BgPhrases.breathFinished(3_000, 0, complete = false)).isEqualTo("Дишането приключи.")
+        assertThat(BgPhrases.breathFinished(125_000, null, complete = true)).isEqualTo("Браво! Дишането приключи. Общо време: две минути и пет секунди.")
+        assertThat(EnPhrases.breathFinished(125_000, null, complete = true)).isEqualTo("Well done! Breathing complete. Total time: 2 minutes and 5 seconds.")
     }
 
     @Test fun cuesAndSummaryInEnglish() {

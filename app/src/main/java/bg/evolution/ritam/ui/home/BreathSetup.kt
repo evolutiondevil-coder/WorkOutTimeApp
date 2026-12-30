@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -26,6 +28,7 @@ import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.BreathCue
 import bg.evolution.ritam.core.BreathPattern
 import bg.evolution.ritam.core.BreathTechnique
+import bg.evolution.ritam.core.DrainPart
 import bg.evolution.ritam.core.Fmt
 import bg.evolution.ritam.core.I18n
 import bg.evolution.ritam.core.PhaseKind
@@ -38,7 +41,7 @@ import bg.evolution.ritam.ui.components.Segmented
 import bg.evolution.ritam.ui.theme.Accent
 import bg.evolution.ritam.ui.theme.LocalRitam
 import bg.evolution.ritam.ui.workout.breathColor
-import bg.evolution.ritam.ui.workout.cyclesText
+import bg.evolution.ritam.ui.workout.breathsText
 import kotlinx.coroutines.launch
 
 /** Which breathing exercise, and its seconds and cycles. */
@@ -59,7 +62,7 @@ private fun BreathCard(p: BreathPattern, save: (BreathPattern) -> Unit) {
         Spacer(Modifier.height(4.dp))
         Text(breathAbout(p.technique), style = MaterialTheme.typography.bodyMedium, color = c.muted)
         Spacer(Modifier.height(14.dp))
-        PhaseStrip(p)
+        if (p.technique == BreathTechnique.DRAIN) DrainParts(p) else PhaseStrip(p)
         Spacer(Modifier.height(8.dp))
         when (p.technique) {
             BreathTechnique.RELAX -> {
@@ -74,6 +77,13 @@ private fun BreathCard(p: BreathPattern, save: (BreathPattern) -> Unit) {
                 Stepper(tr("Цикли", "Cycles"), "${p.cycles}",
                     { save(BreathPattern.box(p.inhaleSec, p.cycles - 1)) }, { save(BreathPattern.box(p.inhaleSec, p.cycles + 1)) })
             }
+            BreathTechnique.DRAIN -> {
+                fun drain(i: Int = p.inhaleSec, h: Int = p.holdInSec, o: Int = p.exhaleSec, n: Int = p.cycles) = save(BreathPattern.drain(i, h, o, n))
+                Stepper(tr("Вдишване", "Breathe in"), seconds(p.inhaleSec), { drain(i = p.inhaleSec - 1) }, { drain(i = p.inhaleSec + 1) })
+                Stepper(tr("Задържане", "Hold"), seconds(p.holdInSec), { drain(h = p.holdInSec - 1) }, { drain(h = p.holdInSec + 1) })
+                Stepper(tr("Издишване", "Breathe out"), seconds(p.exhaleSec), { drain(o = p.exhaleSec - 1) }, { drain(o = p.exhaleSec + 1) })
+                Stepper(tr("Серии", "Sets"), "${p.cycles}", { drain(n = p.cycles - 1) }, { drain(n = p.cycles + 1) })
+            }
             BreathTechnique.OWN -> {
                 fun own(i: Int = p.inhaleSec, hi: Int = p.holdInSec, o: Int = p.exhaleSec, ho: Int = p.holdOutSec, n: Int = p.cycles) =
                     save(BreathPattern.own(i, hi, o, ho, n))
@@ -87,7 +97,7 @@ private fun BreathCard(p: BreathPattern, save: (BreathPattern) -> Unit) {
         }
         Spacer(Modifier.height(10.dp))
         Text(
-            cyclesText(p.cycles) + tr(" · общо ", " · ") + Fmt.countdown(p.totalSec * 1000L) + tr("", " in all"),
+            breathsText(p) + tr(" · общо ", " · ") + Fmt.countdown(p.totalSec * 1000L) + tr("", " in all"),
             style = MaterialTheme.typography.bodyMedium, color = c.text, fontWeight = FontWeight.SemiBold,
         )
         if (p.technique == BreathTechnique.RELAX) {
@@ -96,6 +106,16 @@ private fun BreathCard(p: BreathPattern, save: (BreathPattern) -> Unit) {
                 tr(
                     "Прави го 2 пъти на ден. Започни с 4 цикъла; след седмица можеш да ги увеличиш, до 8.",
                     "Do it twice a day. Start with 4 cycles; after a week you can add more, up to 8.",
+                ),
+                style = MaterialTheme.typography.bodySmall, color = c.muted,
+            )
+        }
+        if (p.technique == BreathTechnique.DRAIN) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                tr(
+                    "Дълбокото дишане и HUFF траят с 1 секунда повече. Ако ти се закашля, натисни „Пауза“ и продължи после. При болест на белите дробове питай лекаря си дали и как да го правиш.",
+                    "The deep breath and the HUFF last 1 second longer. If you need to cough, tap “Pause” and go on afterwards. With a lung condition, ask your doctor whether and how to do it.",
                 ),
                 style = MaterialTheme.typography.bodySmall, color = c.muted,
             )
@@ -134,6 +154,30 @@ private fun PhaseStrip(p: BreathPattern) {
     }
 }
 
+/** The parts of autogenic drainage, each with how many times and what to do. */
+@Composable
+private fun DrainParts(p: BreathPattern) {
+    val c = LocalRitam.current
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        DrainPart.entries.forEach { part ->
+            Row {
+                Box(
+                    Modifier.width(40.dp).clip(RoundedCornerShape(10.dp)).background(breathColor(PhaseKind.INHALE)).padding(vertical = 5.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FitText("${part.breaths} ×", MaterialTheme.typography.titleSmall, Color(0xFF0B1220))
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(part.title, style = MaterialTheme.typography.titleSmall, color = c.text)
+                    val cues = listOfNotNull(PhaseKind.INHALE, PhaseKind.HOLD_IN.takeIf { part.holds }, PhaseKind.EXHALE)
+                    Text(cues.joinToString(" ") { Phrases.breath(it, p.technique, part) }, style = MaterialTheme.typography.bodySmall, color = c.muted)
+                }
+            }
+        }
+    }
+}
+
 /** How the app tells you when to breathe: a voice, tones or nothing but the screen. */
 @Composable
 internal fun BreathVoiceSheet(s: AppSettings, accent: Accent, graph: AppGraph) {
@@ -159,7 +203,7 @@ internal fun BreathVoiceSheet(s: AppSettings, accent: Accent, graph: AppGraph) {
         Spacer(Modifier.height(8.dp))
         ActivityVoice(
             s, ActivityType.BREATH, s.voiceFor(ActivityType.BREATH).takeIf { spoken },
-            Phrases.breath(PhaseKind.INHALE, s.breathTechnique), graph,
+            Phrases.breath(PhaseKind.INHALE, s.breathTechnique, DrainPart.CANDLE.takeIf { s.breathTechnique == BreathTechnique.DRAIN }), graph,
         )
     }
 }
@@ -177,6 +221,7 @@ private fun seconds(sec: Int, zero: String? = null): String =
 private fun breathHeading(t: BreathTechnique): String = when (t) {
     BreathTechnique.RELAX -> tr("Д-р Андрю Уайл: 4-7-8", "Dr. Andrew Weil: 4-7-8")
     BreathTechnique.BOX -> tr("Квадратно дишане", "Box breathing")
+    BreathTechnique.DRAIN -> tr("Автогенен дренаж", "Autogenic drainage")
     BreathTechnique.OWN -> tr("Твоят ритъм", "Your own rhythm")
 }
 
@@ -188,6 +233,10 @@ private fun breathAbout(t: BreathTechnique): String = when (t) {
     BreathTechnique.BOX -> tr(
         "Вдишване, задържане, издишване, задържане — четирите по равно, като страните на квадрат. Успокоява и събира мисълта.",
         "Breathe in, hold, breathe out, hold — all four equal, like the sides of a square. It calms you and clears your head.",
+    )
+    BreathTechnique.DRAIN -> tr(
+        "Пет части една след друга, от леко към пълно вдишване. Помагат секретът да се отдели и да излезе от дихателните пътища.",
+        "Five parts one after another, from a light breath to a full one. They help loosen mucus and move it out of the airways.",
     )
     BreathTechnique.OWN -> tr(
         "Ти избираш колко секунди трае всяка част. Задържане „без“ значи, че продължаваш направо.",

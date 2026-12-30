@@ -128,16 +128,16 @@ class TextFitWorkoutTest : TextFit() {
     }
 
     @Test fun workoutBreath() {
-        for (b in listOf(BreathPattern.relax(), BreathPattern.box(4, 10), BreathPattern.own(12, 12, 12, 12, cycles = 20))) {
+        for (b in listOf(BreathPattern.relax(), BreathPattern.box(4, 10), BreathPattern.own(12, 12, 12, 12, cycles = 20), BreathPattern.drain(10, 10, 15, 5))) {
             val phases = b.phases()
-            for (kind in phases.map { it.kind }.distinct()) {
-                val i = phases.indexOfFirst { it.kind == kind }
+            for ((kind, part) in phases.map { it.kind to it.part }.distinct()) {
+                val i = phases.indexOfFirst { it.kind == kind && it.part == part }
                 fun live(now: Long) = LiveWorkout(
                     workoutId = 1, activity = ActivityType.BREATH, status = WorkoutStatus.RUNNING, breath = b, phases = phases, phaseIndex = i,
                     accumulatedMs = 0, runningSince = now - (phases[i].startMs + 1_200), heartRate = 164, hrConnection = HeartRateState.Connection.CONNECTED,
                 )
-                workout("breath ${b.technique} $kind", ::live)
-                if (kind == PhaseKind.INHALE) workout("breath ${b.technique} paused", { live(it).copy(status = WorkoutStatus.PAUSED, accumulatedMs = phases[i].startMs + 1_200) })
+                workout("breath ${b.technique} ${part ?: ""} $kind", ::live)
+                if (kind == PhaseKind.INHALE && (part?.ordinal ?: 0) == 0) workout("breath ${b.technique} paused", { live(it).copy(status = WorkoutStatus.PAUSED, accumulatedMs = phases[i].startMs + 1_200) })
             }
         }
         report("workoutBreath")

@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import bg.evolution.ritam.core.BreathPattern
 import bg.evolution.ritam.core.BreathTechnique
+import bg.evolution.ritam.core.DrainPart
 import bg.evolution.ritam.core.Phase
 import bg.evolution.ritam.core.PhaseKind
 import bg.evolution.ritam.core.breathHow
@@ -69,16 +70,18 @@ private const val READY_LUNGS = 0.55f
 
 /**
  * How full the lungs are during [phase] at [active] on the exercise clock, from 0 (empty) to 1
- * (full): rising while breathing in, still while holding, falling while breathing out. Eased in
+ * (full): rising while breathing in, still while holding, falling while breathing out. With
+ * autogenic drainage they fill only as far as the part says. Eased in
  * and out, the way a calm breath starts and ends slowly.
  */
 fun lungs(phase: Phase, active: Long): Float {
     val f = ((active - phase.startMs).toFloat() / phase.durationMs).coerceIn(0f, 1f)
     val eased = (1f - cos(PI.toFloat() * f)) / 2f
+    val full = phase.part?.fill ?: 1f
     return when (phase.kind) {
-        PhaseKind.INHALE -> eased
-        PhaseKind.HOLD_IN -> 1f
-        PhaseKind.EXHALE -> 1f - eased
+        PhaseKind.INHALE -> full * eased
+        PhaseKind.HOLD_IN -> full
+        PhaseKind.EXHALE -> full * (1f - eased)
         PhaseKind.CLEANSE -> READY_LUNGS * (1f - eased)
         PhaseKind.HOLD_OUT -> 0f
         else -> READY_LUNGS
@@ -218,10 +221,10 @@ fun BreathView(live: LiveWorkout, ticker: State<Long>, onSkipCountdown: () -> Un
             }
             val sub = when {
                 counting -> tr("Докосни за старт", "Tap to start")
-                phase != null -> kind.breathHow(b.technique)
+                phase != null -> kind.breathHow(b.technique, phase.part)
                 else -> null
             }
-            if (sub != null) FitText(sub, MaterialTheme.typography.labelMedium, c.text.copy(alpha = 0.8f), Modifier.widthIn(max = (ball * 0.48f).dp), maxLines = 2, textAlign = TextAlign.Center)
+            if (sub != null) FitText(sub, MaterialTheme.typography.labelMedium, c.text.copy(alpha = 0.8f), Modifier.widthIn(max = (ball * 0.48f).dp), maxLines = 3, textAlign = TextAlign.Center)
         }
     }
 }
@@ -232,13 +235,24 @@ private class Stretch(val from: Float, val to: Float, val path: Path, val color:
 /** "1 цикъл", "4 цикъла". */
 fun cyclesText(n: Int): String = if (n == 1) tr("1 цикъл", "1 cycle") else tr("$n цикъла", "$n cycles")
 
-/** "Цикъл 2 от 4 · остават 0:57", under the ball. */
+/** "4 цикъла", or for autogenic drainage "10 дишания". */
+fun breathsText(b: BreathPattern): String =
+    if (b.technique == BreathTechnique.DRAIN) tr("${b.rounds} дишания", "${b.rounds} breaths") else cyclesText(b.cycles)
+
+/** "Цикъл 2 от 4 · остават 0:57", under the ball; with autogenic drainage "Малко въздух: 2 от 3 · остават 1:10". */
 fun breathProgress(live: LiveWorkout, b: BreathPattern, active: Long): String {
     val phase = live.currentPhase
     val left = (b.totalSec * 1000L - active).coerceAtLeast(0)
     val leftText = bg.evolution.ritam.core.Fmt.countdown(left)
     return when {
-        phase == null || phase.round == 0 -> cyclesText(b.cycles) + tr(" · общо $leftText", " · $leftText in all")
+        phase?.part != null -> {
+            val part = phase.part
+            // Its first breath in this series.
+            val first = (phase.round - 1) / DrainPart.BREATHS * DrainPart.BREATHS + DrainPart.entries.take(part.ordinal).sumOf { it.breaths }
+            val which = if (part.breaths > 1) tr(": ${phase.round - first} от ${part.breaths}", ": ${phase.round - first} of ${part.breaths}") else ""
+            part.title + which + tr(" · остават $leftText", " · $leftText left")
+        }
+        phase == null || phase.round == 0 -> breathsText(b) + tr(" · общо $leftText", " · $leftText in all")
         else -> tr("Цикъл ${phase.round} от ${b.cycles} · остават $leftText", "Cycle ${phase.round} of ${b.cycles} · $leftText left")
     }
 }

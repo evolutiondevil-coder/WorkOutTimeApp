@@ -199,6 +199,7 @@ class TextFitTest : TextFit() {
             "free with resets" to detail(WorkoutEntity(id = 1, activity = ActivityType.FREE, startedAt = now, endedAt = now, activeMs = 14_515_000, kcal = 410, finished = true))
                 .copy(counts = listOf(2_200L, 4_022_300L, 10_490_500L).mapIndexed { i, ms -> Split(bg.evolution.ritam.core.SplitKind.COUNT, i + 1, 0, ms, 0.0, 0.0) }),
             "breath" to detail(WorkoutEntity(id = 1, activity = ActivityType.BREATH, startedAt = now, endedAt = now, activeMs = 1_480_000, program = BreathPattern.own(12, 12, 12, 12, cycles = 20).saved, rounds = 20, roundsDone = 20, finished = true)),
+            "drainage" to detail(WorkoutEntity(id = 1, activity = ActivityType.BREATH, startedAt = now, endedAt = now, activeMs = 625_000, program = BreathPattern.drain().saved, rounds = 50, roundsDone = 48, finished = true)),
             "bio" to detail(WorkoutEntity(id = 1, activity = ActivityType.BIO, startedAt = now, endedAt = now, activeMs = 5_026_000, program = bio(BioSeries.FULL, 10).saved, rounds = 80, roundsDone = 78, kcal = 410, finished = true)),
         )
         for ((name, d) in all) for (fresh in listOf(true, false)) {

@@ -8,6 +8,7 @@ import bg.evolution.ritam.core.BgPhrases
 import bg.evolution.ritam.core.BgPosePhrases
 import bg.evolution.ritam.core.BreathPattern
 import bg.evolution.ritam.core.BreathTechnique
+import bg.evolution.ritam.core.DrainPart
 import bg.evolution.ritam.core.I18n
 import bg.evolution.ritam.core.Lang
 import bg.evolution.ritam.core.Noun
@@ -95,11 +96,11 @@ class VoiceBankTest {
 
     /** Even at the slowest speaking rate a breath's instruction is over before the breath is. */
     @Test fun breathingInstructionsFitTheirPhase() {
-        val phases = BreathPattern.relax().phases().distinctBy { it.kind }
-        assertThat(phases).hasSize(4)
+        val phases = (BreathPattern.relax().phases() + BreathPattern.drain().phases()).distinctBy { it.kind to it.part }
+        assertThat(phases).hasSize(4 + 13)
         for (v in VoicePreset.choices(Lang.BG)) for (p in phases) {
-            val text = BgPhrases.breath(p.kind, BreathTechnique.RELAX)
-            assertWithMessage("$v $text").that(VoiceBank.of(context, v)!!.say(text, rate = 0.6f).durationMs).isIn(Range.closed(1_500L, p.durationMs - 300))
+            val text = BgPhrases.breath(p.kind, if (p.part == null) BreathTechnique.RELAX else BreathTechnique.DRAIN, p.part)
+            assertWithMessage("$v $text").that(VoiceBank.of(context, v)!!.say(text, rate = 0.6f).durationMs).isIn(Range.closed(if (p.kind == PhaseKind.HOLD_IN) 700L else 1_500L, p.durationMs - 300))
         }
     }
 
@@ -182,6 +183,8 @@ class VoiceBankTest {
             yieldAll(listOf(b.turnOver, b.otherLeg, b.tenLeft, b.rest, b.feel))
             for (sec in 1..3 * 3600) for (done in listOf(true, false)) yield(b.finished(sec * 1000L, done))
             for (t in BreathTechnique.entries) for (k in PhaseKind.entries.filter { it.breath }) yield(p.breath(k, t))
+            for (part in DrainPart.entries) for (k in listOf(PhaseKind.INHALE, PhaseKind.HOLD_IN, PhaseKind.EXHALE)) yield(p.breath(k, BreathTechnique.DRAIN, part))
+            for (s in 0..900) yield(p.breathFinished(s * 1000L, null, complete = s % 2 == 0))
         }
     }
 }

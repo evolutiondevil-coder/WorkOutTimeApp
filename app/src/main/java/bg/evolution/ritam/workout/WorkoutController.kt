@@ -8,6 +8,7 @@ import bg.evolution.ritam.core.BioGuide
 import bg.evolution.ritam.core.BioSession
 import bg.evolution.ritam.core.BreathCue
 import bg.evolution.ritam.core.BreathPattern
+import bg.evolution.ritam.core.BreathTechnique
 import bg.evolution.ritam.core.Calories
 import bg.evolution.ritam.core.IntervalProgram
 import bg.evolution.ritam.core.PaceCoach
@@ -121,8 +122,8 @@ data class LiveWorkout(
     val speedAvg: Double? get() = paceAvg?.let { 3600 / it }
     /** The time so far is told every so many seconds, 0 for never; null where it is never told. */
     val tellsEverySec: Int? get() = if (breath != null) null else bio?.everySec ?: (timeEveryMs / 1000).toInt()
-    /** Rounds of the interval program, cycles of the breathing exercise or poses of the series; 0 without any. */
-    val rounds: Int get() = breath?.cycles ?: bio?.steps?.size ?: program?.rounds ?: 0
+    /** Rounds of the interval program, cycles (or breaths) of the breathing exercise or poses of the series; 0 without any. */
+    val rounds: Int get() = breath?.rounds ?: bio?.steps?.size ?: program?.rounds ?: 0
     /** The whole program, exercise or series from beginning to end; 0 for a plain stopwatch. */
     val totalMs: Long get() = phases.lastOrNull()?.endMs ?: 0
     val isLive: Boolean get() = status == WorkoutStatus.COUNTDOWN || status == WorkoutStatus.RUNNING || status == WorkoutStatus.PAUSED
@@ -273,7 +274,7 @@ class WorkoutController(private val graph: AppGraph) {
         val s = settings
         val live = _state.value
         val e = when {
-            live.breath != null -> WorkoutEngine(0, live.breath.phases(), live.breath.cycles, s.countdownSec)
+            live.breath != null -> WorkoutEngine(0, live.breath.phases(), live.breath.rounds, s.countdownSec)
             live.bio != null -> WorkoutEngine(0, live.bio.phases(), live.bio.steps.size, s.countdownSec, live.bio::cues)
             else -> WorkoutEngine(live.timeEveryMs, live.program, s.countdownSec)
         }
@@ -489,7 +490,10 @@ class WorkoutController(private val graph: AppGraph) {
         if (wasRunning && breath != null) {
             if (chimes(s, settings)) signal(Sound.FINISH)
             if (settings.vibrate) haptics.finish()
-            if (breathGuide(settings) == BreathCue.VOICE) say(Phrases.breathFinished(e.accumulatedMs, cyclesDone(s, e.accumulatedMs), programDone), flush = true)
+            if (breathGuide(settings) == BreathCue.VOICE) {
+                val cycles = cyclesDone(s, e.accumulatedMs).takeIf { breath.technique != BreathTechnique.DRAIN }
+                say(Phrases.breathFinished(e.accumulatedMs, cycles, programDone), flush = true)
+            }
             else graph.voice.stop()
         } else if (wasRunning && s.bio != null) {
             if (chimes(s, settings)) signal(Sound.FINISH)
@@ -654,7 +658,7 @@ class WorkoutController(private val graph: AppGraph) {
     private fun breathCue(p: Phase, b: BreathPattern, s: AppSettings) {
         val cue = breathGuide(s)
         when (cue) {
-            BreathCue.VOICE -> say(Phrases.breath(p.kind, b.technique), flush = true)
+            BreathCue.VOICE -> say(Phrases.breath(p.kind, b.technique, p.part), flush = true)
             BreathCue.TONES -> signal(
                 when (p.kind) {
                     PhaseKind.INHALE -> Sound.BREATH_IN

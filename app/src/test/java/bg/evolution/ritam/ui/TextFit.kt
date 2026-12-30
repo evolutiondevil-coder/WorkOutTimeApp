@@ -272,6 +272,7 @@ abstract class TextFit {
         r.insert(WorkoutEntity(activity = ActivityType.FREE, startedAt = now - 3 * day, endedAt = now, activeMs = 5_260_000, rounds = 12, roundsDone = 10, program = IntervalProgram.PRESETS[2].name, finished = true))
         r.insert(WorkoutEntity(activity = ActivityType.FREE, startedAt = now - 13 * day, endedAt = now, activeMs = 7_260_000, finished = true))
         r.insert(WorkoutEntity(activity = ActivityType.BREATH, startedAt = now - 4 * day, endedAt = now, activeMs = 80_000, program = BreathPattern.relax().saved, rounds = 4, roundsDone = 4, finished = true))
+        r.insert(WorkoutEntity(activity = ActivityType.BREATH, startedAt = now - 5 * day, endedAt = now, activeMs = 625_000, program = BreathPattern.drain().saved, rounds = 50, roundsDone = 48, finished = true))
         r.insert(WorkoutEntity(activity = ActivityType.BIO, startedAt = now - 14 * day, endedAt = now, activeMs = 5_026_000, program = bio(BioSeries.FULL, 10).saved, rounds = 80, roundsDone = 78, finished = true))
     }
 

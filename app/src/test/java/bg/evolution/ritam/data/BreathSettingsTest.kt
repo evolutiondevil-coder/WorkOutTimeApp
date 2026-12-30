@@ -39,12 +39,14 @@ class BreathSettingsTest {
         settings.setBreath(BreathPattern.box(sideSec = 6, cycles = 12))
         settings.setBreath(BreathPattern.own(5, 0, 7, 3, cycles = 20))
         settings.setBreath(BreathPattern.relax(cycles = 6, cleanseSec = 5))
+        settings.setBreath(BreathPattern.drain(5, 2, 8, cycles = 3))
         settings.setBreathTechnique(BreathTechnique.BOX)
         settings.setBreathCue(BreathCue.TONES)
         val s = await { it.breathTechnique == BreathTechnique.BOX && it.breathCue == BreathCue.TONES && it.relax.cycles == 6 }
         assertThat(s.breath).isEqualTo(BreathPattern.box(6, 12))
         assertThat(s.breathOf(BreathTechnique.OWN)).isEqualTo(BreathPattern.own(5, 0, 7, 3, 20))
         assertThat(s.breathOf(BreathTechnique.RELAX)).isEqualTo(BreathPattern.relax(6, 5))
+        assertThat(s.breathOf(BreathTechnique.DRAIN)).isEqualTo(BreathPattern.drain(5, 2, 8, 3))
     }
 
     /** Whoever picks a voice for breathing hears it, also if breathing was silent. */

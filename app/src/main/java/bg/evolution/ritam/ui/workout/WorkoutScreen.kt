@@ -482,7 +482,7 @@ private fun TopBar(live: LiveWorkout, gps: GpsStatus, accent: Accent, locked: Bo
                 live.ready -> tr("Готово за старт", "Ready to start")
                 live.autoPaused -> tr("Автопауза", "Auto pause")
                 live.status == WorkoutStatus.PAUSED -> tr("Пауза", "Paused")
-                live.breath != null -> live.breath.counts
+                live.breath != null -> live.breath.label
                 live.bio != null -> live.bio.title
                 live.program != null -> IntervalProgram.displayName(live.program.name)
                 else -> tr("Свободно", "Free")

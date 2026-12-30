@@ -707,6 +707,37 @@ class ScreenshotTest {
         shot("58-summary-breath", advanceMs = 4_000) { WorkoutDetailContent(WorkoutDetail(w, emptyList(), emptyList(), emptyList(), emptyList()), fresh = true, onClose = {}, onDelete = {}) }
     }
 
+    @Test fun drainHome() { breathHome(BreathTechnique.DRAIN); shot("140-home-drain") { Tabs(Tab.HOME, {}, { HomeScreen(graph, {}) }, {}, {}) } }
+
+    @Test @Config(qualifiers = "bg-w411dp-h1300dp-xhdpi")
+    fun drainSheet() { breathHome(BreathTechnique.DRAIN); sheetShot("141-sheet-drain", HomeSheet.EXERCISE, ActivityType.BREATH) }
+
+    @Test fun drainSheetPhone() { breathHome(BreathTechnique.DRAIN); sheetShot("142-sheet-drain-phone", HomeSheet.EXERCISE, ActivityType.BREATH) }
+
+    private fun drainShot(name: String, kind: PhaseKind, round: Int, intoMs: Long, theme: ThemeMode = ThemeMode.DARK) {
+        val now = SystemClock.elapsedRealtime() + 1_500
+        val ticker = mutableLongStateOf(now)
+        val live = breathLive(now, BreathPattern.drain(), kind, round, intoMs)
+        val said = Phrases.breath(kind, BreathTechnique.DRAIN, live.phases[live.phaseIndex].part)
+        shot(name, theme) { WorkoutContent(live, said, GpsStatus(), noActions, ticker) }
+    }
+
+    @Test fun drainCandle() = drainShot("143-drain-candle", PhaseKind.EXHALE, 2, 1_400)
+    @Test fun drainLight() = drainShot("144-drain-light", PhaseKind.HOLD_IN, 5, 1_200)
+    @Test fun drainHuff() = drainShot("145-drain-huff", PhaseKind.EXHALE, 10, 1_600)
+
+    @Test @Config(qualifiers = NARROW)
+    fun drainHuffNarrowLight() = drainShot("146-drain-huff-narrow-light", PhaseKind.EXHALE, 10, 1_600, ThemeMode.LIGHT)
+
+    @Test fun drainSummary() {
+        val now = System.currentTimeMillis()
+        val w = WorkoutEntity(
+            id = 1, activity = ActivityType.BREATH, startedAt = now - 130_000, endedAt = now, activeMs = 125_000,
+            program = BreathPattern.drain().saved, rounds = 10, roundsDone = 10, finished = true,
+        )
+        shot("147-summary-drain", advanceMs = 4_000) { WorkoutDetailContent(WorkoutDetail(w, emptyList(), emptyList(), emptyList(), emptyList()), fresh = true, onClose = {}, onDelete = {}) }
+    }
+
     private fun breathTourShot(name: String, step: Int) {
         breathHome(BreathTechnique.RELAX)
         val tour = TourState()

@@ -145,7 +145,23 @@ object EnPhrases : SpeechPhrases {
         PaceZone.ON_TARGET -> "Good pace."
     }
 
-    override fun breath(kind: PhaseKind, technique: BreathTechnique): String {
+    override fun breath(kind: PhaseKind, technique: BreathTechnique, part: DrainPart?): String {
+        if (part != null) return when (kind) {
+            PhaseKind.INHALE -> when (part) {
+                DrainPart.CANDLE -> "Breathe in through the nose."
+                DrainPart.DEEP -> "Breathe in deeply."
+                DrainPart.LIGHT -> "Breathe in lightly, through the nose."
+                DrainPart.MEDIUM -> "Breathe in normally."
+                DrainPart.HUFF -> "Breathe in as much as you can."
+            }
+            PhaseKind.EXHALE -> when (part) {
+                DrainPart.CANDLE -> "Breathe out through the mouth, as if blowing out a candle."
+                DrainPart.DEEP -> "Breathe out all the way, as far as you can."
+                DrainPart.LIGHT, DrainPart.MEDIUM -> "Breathe out hard, but not with all your strength."
+                DrainPart.HUFF -> "Breathe out all the air, as if fogging a mirror."
+            }
+            else -> "Hold."
+        }
         val how = technique == BreathTechnique.RELAX
         return when (kind) {
             PhaseKind.CLEANSE -> "Breathe out fully through the mouth."
@@ -156,9 +172,10 @@ object EnPhrases : SpeechPhrases {
         }
     }
 
-    override fun breathFinished(activeMs: Long, cycles: Int, complete: Boolean): String = buildString {
+    override fun breathFinished(activeMs: Long, cycles: Int?, complete: Boolean): String = buildString {
         append(if (complete) "Well done! Breathing complete." else "Breathing complete.")
-        if (cycles > 0) append(' ').append(count(cycles, "cycle").replaceFirstChar { it.uppercase() }).append(" in ").append(duration(activeMs)).append('.')
+        if (cycles == null) append(" Total time: ").append(duration(activeMs)).append('.')
+        else if (cycles > 0) append(' ').append(count(cycles, "cycle").replaceFirstChar { it.uppercase() }).append(" in ").append(duration(activeMs)).append('.')
     }
 
     override fun countdown(n: Int): String = listOf("Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten").getOrElse(n) { "$n" }

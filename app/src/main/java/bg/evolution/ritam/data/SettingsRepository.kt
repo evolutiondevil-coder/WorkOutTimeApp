@@ -75,6 +75,7 @@ data class AppSettings(
     val breathTechnique: BreathTechnique = BreathTechnique.RELAX,
     val relax: BreathPattern = BreathPattern.relax(),
     val box: BreathPattern = BreathPattern.box(),
+    val drain: BreathPattern = BreathPattern.drain(),
     val ownBreath: BreathPattern = BreathPattern.own(),
     val breathCue: BreathCue = BreathCue.VOICE,
     // Bioenergetics
@@ -133,6 +134,7 @@ data class AppSettings(
     fun breathOf(t: BreathTechnique): BreathPattern = when (t) {
         BreathTechnique.RELAX -> relax
         BreathTechnique.BOX -> box
+        BreathTechnique.DRAIN -> drain
         BreathTechnique.OWN -> ownBreath
     }
 
@@ -199,6 +201,10 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         val ownHoldOut = intPreferencesKey("own_hold_out")
         val ownCycles = intPreferencesKey("own_cycles")
         val breathCue = stringPreferencesKey("breath_cue")
+        val drainIn = intPreferencesKey("drain_in")
+        val drainHold = intPreferencesKey("drain_hold")
+        val drainOut = intPreferencesKey("drain_out")
+        val drainCycles = intPreferencesKey("drain_cycles")
         val bioSeries = stringPreferencesKey("bio_series")
         val bioOwn = stringSetPreferencesKey("bio_own")
         val bioGuide = stringPreferencesKey("bio_guide")
@@ -294,6 +300,12 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
             breathTechnique = p[K.breathTechnique]?.let { runCatching { BreathTechnique.valueOf(it) }.getOrNull() } ?: d.breathTechnique,
             relax = BreathPattern.relax(cycles = p[K.relaxCycles] ?: d.relax.cycles, cleanseSec = p[K.relaxCleanse] ?: d.relax.cleanseSec),
             box = BreathPattern.box(sideSec = p[K.boxSide] ?: d.box.inhaleSec, cycles = p[K.boxCycles] ?: d.box.cycles),
+            drain = BreathPattern.drain(
+                inhaleSec = p[K.drainIn] ?: d.drain.inhaleSec,
+                holdSec = p[K.drainHold] ?: d.drain.holdInSec,
+                exhaleSec = p[K.drainOut] ?: d.drain.exhaleSec,
+                cycles = p[K.drainCycles] ?: d.drain.cycles,
+            ),
             ownBreath = BreathPattern.own(
                 inhaleSec = p[K.ownIn] ?: d.ownBreath.inhaleSec,
                 holdInSec = p[K.ownHoldIn] ?: d.ownBreath.holdInSec,
@@ -389,6 +401,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         when (p.technique) {
             BreathTechnique.RELAX -> { it[K.relaxCycles] = p.cycles; it[K.relaxCleanse] = p.cleanseSec }
             BreathTechnique.BOX -> { it[K.boxSide] = p.inhaleSec; it[K.boxCycles] = p.cycles }
+            BreathTechnique.DRAIN -> { it[K.drainIn] = p.inhaleSec; it[K.drainHold] = p.holdInSec; it[K.drainOut] = p.exhaleSec; it[K.drainCycles] = p.cycles }
             BreathTechnique.OWN -> {
                 it[K.ownIn] = p.inhaleSec; it[K.ownHoldIn] = p.holdInSec; it[K.ownOut] = p.exhaleSec
                 it[K.ownHoldOut] = p.holdOutSec; it[K.ownCycles] = p.cycles

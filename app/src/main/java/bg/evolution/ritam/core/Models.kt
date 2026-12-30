@@ -34,7 +34,7 @@ enum class ActivityType(
         BIKE -> tr("Скорост, мощност, батерия", "Speed, power, battery")
         ROPE -> tr("Интервали, скокове", "Intervals, jumps")
         FREE -> tr("Всякакъв спорт", "Any workout")
-        BREATH -> tr("4-7-8, кутия или свое", "4-7-8, box or your own")
+        BREATH -> tr("4-7-8, кутия, дренаж", "4-7-8, box, drainage")
         BIO -> tr("Лъкът и още, по Лоуен", "Lowen’s bow and more")
     }
 
@@ -283,8 +283,16 @@ val PhaseKind.breathTitle: String get() = when (this) {
     else -> ""
 }
 
-/** How to do it, under [breathTitle], for 4-7-8 as Dr. Weil teaches it. The voice says both ([SpeechPhrases.breath]). */
-fun PhaseKind.breathHow(technique: BreathTechnique): String? = when {
+/**
+ * How to do it, under [breathTitle]: for 4-7-8 as Dr. Weil teaches it, for autogenic drainage by its [part].
+ * The voice says both ([SpeechPhrases.breath]).
+ */
+fun PhaseKind.breathHow(technique: BreathTechnique, part: DrainPart? = null): String? = when {
+    part != null -> when (this) {
+        PhaseKind.INHALE -> part.howIn
+        PhaseKind.EXHALE -> part.howOut
+        else -> null
+    }
     technique != BreathTechnique.RELAX -> null
     this == PhaseKind.CLEANSE -> tr("през устата", "through the mouth")
     this == PhaseKind.INHALE -> tr("тихо, през носа", "quietly, through the nose")
@@ -302,6 +310,8 @@ enum class BreathTechnique(val key: String) {
     RELAX("478"),
     /** Box breathing: in, hold, out, hold, all the same length, like the sides of a square. */
     BOX("box"),
+    /** Autogenic drainage: five kinds of breaths one after another ([DrainPart]), to clear the airways. */
+    DRAIN("ad"),
     /** In, hold, out, hold, each as long as the user wants. */
     OWN("own"),
     ;
@@ -309,7 +319,49 @@ enum class BreathTechnique(val key: String) {
     val title: String get() = when (this) {
         RELAX -> "4-7-8"
         BOX -> tr("Кутия", "Box")
+        DRAIN -> tr("Дренаж", "Drainage")
         OWN -> tr("Свое", "Your own")
+    }
+}
+
+/**
+ * The parts of autogenic drainage in their order: how many [breaths] each has, whether the breath
+ * is held, how full the lungs get (0..1), and whether it is one of the big breaths, which take a second longer.
+ */
+enum class DrainPart(val breaths: Int, val holds: Boolean, val fill: Float, val big: Boolean) {
+    CANDLE(2, holds = false, fill = 0.6f, big = false),
+    DEEP(1, holds = false, fill = 1f, big = true),
+    LIGHT(3, holds = true, fill = 0.35f, big = false),
+    MEDIUM(3, holds = true, fill = 0.65f, big = false),
+    HUFF(1, holds = true, fill = 1f, big = true),
+    ;
+
+    val title: String get() = when (this) {
+        CANDLE -> tr("Свещ", "Candle")
+        DEEP -> tr("Дълбоко", "Deep")
+        LIGHT -> tr("Малко въздух", "A little air")
+        MEDIUM -> tr("Средно въздух", "Medium breath")
+        HUFF -> "HUFF"
+    }
+
+    /** What follows "Вдишай" and "Издишай". */
+    val howIn: String get() = when (this) {
+        CANDLE -> tr("през носа", "through the nose")
+        DEEP -> tr("дълбоко", "deeply")
+        LIGHT -> tr("леко, през носа", "lightly, through the nose")
+        MEDIUM -> tr("нормално", "normally")
+        HUFF -> tr("колкото можеш", "as much as you can")
+    }
+    val howOut: String get() = when (this) {
+        CANDLE -> tr("през устата, все едно духаш свещ", "through the mouth, as if blowing out a candle")
+        DEEP -> tr("докрай, колкото можеш", "all the way, as far as you can")
+        LIGHT, MEDIUM -> tr("силно, но не с всичка сила", "hard, but not with all your strength")
+        HUFF -> tr("целия въздух, все едно замъгляваш огледало", "all the air, as if fogging a mirror")
+    }
+
+    companion object {
+        /** The breaths of the whole exercise, done once. */
+        val BREATHS = entries.sumOf { it.breaths }
     }
 }
 
@@ -319,6 +371,9 @@ enum class BreathCue { VOICE, TONES, SILENT }
 /**
  * A breathing exercise: [cycles] times in, hold, out, hold (a hold of 0 is left out), after
  * breathing out fully once for [cleanseSec] (0 = not).
+ *
+ * Autogenic drainage goes through all of [DrainPart] [cycles] times. The seconds are those of its
+ * smaller breaths; the big ones take [BIG_SEC] longer, in and out.
  */
 data class BreathPattern(
     val technique: BreathTechnique,
@@ -329,12 +384,22 @@ data class BreathPattern(
     val cycles: Int,
     val cleanseSec: Int = 0,
 ) {
-    val cycleSec: Int get() = inhaleSec + holdInSec + exhaleSec + holdOutSec
+    private val drain: Boolean get() = technique == BreathTechnique.DRAIN
+    val cycleSec: Int get() = if (drain) DrainPart.entries.sumOf { p -> p.breaths * breathSec(p) } else inhaleSec + holdInSec + exhaleSec + holdOutSec
     val totalSec: Int get() = cleanseSec + cycles * cycleSec
+
+    /** What is counted while it goes on: cycles, or with autogenic drainage every breath. */
+    val rounds: Int get() = if (drain) cycles * DrainPart.BREATHS else cycles
+
+    private fun more(p: DrainPart) = if (p.big) BIG_SEC else 0
+    private fun breathSec(p: DrainPart) = inhaleSec + exhaleSec + 2 * more(p) + if (p.holds) holdInSec else 0
+
+    /** What the screen calls it: "4-7-8", "Автогенен дренаж". */
+    val label: String get() = if (drain) displayName(saved) else counts
 
     /** The counts as people write them: "4-7-8", "4-4-4-4", "4-2-6-0". */
     val counts: String get() = when (technique) {
-        BreathTechnique.RELAX -> listOf(inhaleSec, holdInSec, exhaleSec)
+        BreathTechnique.RELAX, BreathTechnique.DRAIN -> listOf(inhaleSec, holdInSec, exhaleSec)
         else -> listOf(inhaleSec, holdInSec, exhaleSec, holdOutSec)
     }.joinToString("-")
 
@@ -343,12 +408,24 @@ data class BreathPattern(
 
     /** The phases in order, with their start time on the exercise clock. */
     fun phases(): List<Phase> {
-        val out = ArrayList<Phase>(cycles * 4 + 1)
+        val out = ArrayList<Phase>(rounds * 4 + 1)
         var t = 0L
-        fun add(kind: PhaseKind, cycle: Int, sec: Int) {
+        fun add(kind: PhaseKind, round: Int, sec: Int, part: DrainPart? = null) {
             if (sec <= 0) return
-            out += Phase(kind, cycle, t, sec * 1000L)
+            out += Phase(kind, round, t, sec * 1000L, part = part)
             t += sec * 1000L
+        }
+        if (drain) {
+            var breath = 0
+            repeat(cycles) {
+                for (p in DrainPart.entries) repeat(p.breaths) {
+                    breath++
+                    add(PhaseKind.INHALE, breath, inhaleSec + more(p), p)
+                    if (p.holds) add(PhaseKind.HOLD_IN, breath, holdInSec, p)
+                    add(PhaseKind.EXHALE, breath, exhaleSec + more(p), p)
+                }
+            }
+            return out
         }
         add(PhaseKind.CLEANSE, 0, cleanseSec)
         for (c in 1..cycles) {
@@ -361,13 +438,16 @@ data class BreathPattern(
     }
 
     /** Every cue the voice says in this exercise, so it can have them ready. */
-    fun cues(): List<String> = phases().map { Phrases.breath(it.kind, technique) }.distinct()
+    fun cues(): List<String> = phases().map { Phrases.breath(it.kind, technique, it.part) }.distinct()
 
     companion object {
         /** Dr. Weil advises 4 cycles at first and no more than 8 even after a month. */
         const val RELAX_MAX_CYCLES = 8
         const val MAX_CYCLES = 99
         const val MAX_PHASE_SEC = 30
+        /** Autogenic drainage is tiring: a few times over is plenty. */
+        const val DRAIN_MAX_CYCLES = 5
+        private const val BIG_SEC = 1
 
         fun relax(cycles: Int = 4, cleanseSec: Int = 4) =
             BreathPattern(BreathTechnique.RELAX, 4, 7, 8, 0, cycles.coerceIn(1, RELAX_MAX_CYCLES), cleanseSec.coerceIn(0, 10))
@@ -376,6 +456,13 @@ data class BreathPattern(
             val side = sideSec.coerceIn(2, MAX_PHASE_SEC)
             return BreathPattern(BreathTechnique.BOX, side, side, side, side, cycles.coerceIn(1, MAX_CYCLES))
         }
+
+        fun drain(inhaleSec: Int = 4, holdSec: Int = 3, exhaleSec: Int = 6, cycles: Int = 1) = BreathPattern(
+            BreathTechnique.DRAIN, inhaleSec.coerceIn(2, 10), holdSec.coerceIn(1, 10), exhaleSec.coerceIn(3, 15), 0, cycles.coerceIn(1, DRAIN_MAX_CYCLES),
+        )
+
+        /** Whether what is saved as [saved] counts single breaths, not cycles. */
+        fun countsBreaths(saved: String?): Boolean = saved?.substringBefore(':') == BreathTechnique.DRAIN.key
 
         fun own(inhaleSec: Int = 4, holdInSec: Int = 2, exhaleSec: Int = 6, holdOutSec: Int = 2, cycles: Int = 10) = BreathPattern(
             BreathTechnique.OWN,
@@ -391,6 +478,7 @@ data class BreathPattern(
             return when (BreathTechnique.entries.firstOrNull { it.key == key }) {
                 BreathTechnique.RELAX -> tr("Дишане 4-7-8", "4-7-8 breathing")
                 BreathTechnique.BOX -> tr("Кутия $counts", "Box $counts")
+                BreathTechnique.DRAIN -> tr("Автогенен дренаж", "Autogenic drainage")
                 BreathTechnique.OWN -> tr("Дишане $counts", "Breathing $counts")
                 null -> saved
             }
@@ -411,6 +499,8 @@ data class Phase(
     val pose: Pose? = null, val side: Side? = null,
     /** Ended by hand well before its time. */
     val cut: Boolean = false,
+    /** For autogenic drainage: which part of it. */
+    val part: DrainPart? = null,
 ) {
     val endMs: Long get() = startMs + durationMs
 }

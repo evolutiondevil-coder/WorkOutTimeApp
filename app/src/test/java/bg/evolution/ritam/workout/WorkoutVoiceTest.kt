@@ -84,7 +84,7 @@ class WorkoutVoiceTest {
     private fun heardNow() = synchronized(heard) { heard.toList() }
 
     @Test fun everyBreathIsSpokenInTheVoiceChosenForBreathing() {
-        for (exercise in listOf(BreathPattern.relax(cycles = 2), BreathPattern.box(sideSec = 3, cycles = 2), BreathPattern.own(4, 2, 6, 2, cycles = 2))) {
+        for (exercise in listOf(BreathPattern.relax(cycles = 2), BreathPattern.box(sideSec = 3, cycles = 2), BreathPattern.own(4, 2, 6, 2, cycles = 2), BreathPattern.drain())) {
             set({ it.breath == exercise && it.breathCue == BreathCue.VOICE && it.voiceFor(ActivityType.BREATH) == VoicePreset.RAYA }) {
                 graph.settings.setBreathCue(BreathCue.SILENT)
                 graph.settings.setBreath(exercise)
@@ -96,7 +96,7 @@ class WorkoutVoiceTest {
             assertThat(until { graph.workout.state.value.status == WorkoutStatus.FINISHED }).isTrue()
             assertThat(until { heardNow().any { "Дишането приключи" in it.first } }).isTrue()
             assertThat(heardNow().map { it.second }.toSet()).containsExactly(VoicePreset.RAYA)
-            val phases = exercise.phases().map { Phrases.breath(it.kind, exercise.technique) }
+            val phases = exercise.phases().map { Phrases.breath(it.kind, exercise.technique, it.part) }
             val spoken = heardNow().map { it.first }
             assertThat(spoken.take(3)).containsExactly("Три", "Две", "Едно").inOrder()
             assertThat(spoken.drop(3).dropLast(1)).isEqualTo(phases)
