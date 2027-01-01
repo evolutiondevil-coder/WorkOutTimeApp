@@ -1,10 +1,16 @@
 package bg.evolution.ritam.workout
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.Application
+import android.content.Intent
 import android.hardware.Sensor
 import android.hardware.SensorManager
+import android.location.Location
+import android.location.LocationManager
+import android.media.AudioTrack
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import bg.evolution.ritam.AppGraph
@@ -21,19 +27,24 @@ import bg.evolution.ritam.core.Phrases
 import bg.evolution.ritam.core.Pose
 import bg.evolution.ritam.core.VoicePreset
 import bg.evolution.ritam.data.AppSettings
+import bg.evolution.ritam.sensors.GpsState
+import bg.evolution.ritam.sensors.GpsTracker
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAudioTrack
 import org.robolectric.shadows.ShadowSensor
 import org.robolectric.shadows.ShadowSensorManager
+import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.util.ReflectionHelpers
+import java.time.Duration
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -60,6 +71,8 @@ class WorkoutVoiceTest {
     @After fun end() {
         graph.workout.leaveForGood()
         graph.voice.stop()
+        // A sentence still on its way would wait for a clock that the next test sets back.
+        until { waiting.get() == 0 }
         ShadowAudioTrack.removeAudioDataListener(speaker)
     }
 
@@ -341,6 +354,110 @@ class WorkoutVoiceTest {
         graph.workout.pause()
         graph.workout.reset()
         assertThat(live.tellsEverySec).isEqualTo(30)
+    }
+
+    private val app get() = ApplicationProvider.getApplicationContext<Application>()
+    private val alarms get() = shadowOf(graph.context.getSystemService(AlarmManager::class.java)).scheduledAlarms
+
+    private fun stopwatchEvery30s() {
+        set({ it.announceFor(ActivityType.FREE).timeEverySec == 30 && it.batteryTipDismissed }) {
+            graph.settings.setAnnounce(ActivityType.FREE, graph.settings.current.announceFor(ActivityType.FREE).copy(timeEverySec = 30))
+            graph.settings.dismissBatteryTip()
+        }
+        graph.workout.start(ActivityType.FREE)
+        assertThat(until { live.activeMs(SystemClock.elapsedRealtime()) > 32_000 && waiting.get() == 0 }).isTrue()
+    }
+
+    /** The phone fell asleep for minutes: awake again, the voice tells the time it is, once. */
+    @Test fun aPhoneThatSleptIsToldTheTimeItIs() {
+        stopwatchEvery30s()
+        synchronized(heard) { heard.clear() }
+        ShadowSystemClock.advanceBy(Duration.ofMillis(190_000))
+        assertThat(until { heardNow().isNotEmpty() && waiting.get() == 0 }).isTrue()
+        val active = live.activeMs(SystemClock.elapsedRealtime())
+        assertThat(active).isIn(222_000L..229_000L)
+        assertThat(heardNow()).hasSize(1)
+        assertThat(heardNow().single().first).contains("три минути и четиридесет и ")
+        // The next one is on time, and the home screen offers the phone's setting again.
+        assertThat(until { heardNow().size == 2 && waiting.get() == 0 }).isTrue()
+        assertThat(heardNow().last().first).isEqualTo(Phrases.elapsed(240_000))
+        assertThat(until { !graph.settings.current.batteryTipDismissed }).isTrue()
+        assertThat(until { graph.log.notes.any { Regex("за.(189|190).с").containsMatchIn(it) } }).isTrue()
+    }
+
+    /** The alarm wakes the clock without its own timer having run out. */
+    @Test fun theAlarmTellsTheTimeWhenTheTimerSleeps() {
+        stopwatchEvery30s()
+        synchronized(heard) { heard.clear() }
+        val alarm = alarms.single { it.onAlarmListener != null }
+        val now = SystemClock.elapsedRealtime()
+        assertThat(alarm.type).isEqualTo(AlarmManager.ELAPSED_REALTIME_WAKEUP)
+        assertThat(alarm.triggerAtMs - now).isIn(0L..30_300L)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(alarm.triggerAtMs - now))
+        assertThat(until { heardNow().size == 1 && waiting.get() == 0 }).isTrue()
+        assertThat(heardNow().single().first).isEqualTo(Phrases.elapsed(60_000))
+    }
+
+    /** The phone is kept awake for as long as the workout goes on and no longer. */
+    @Test fun thePhoneIsKeptAwakeOnlyDuringAWorkout() {
+        val awake = ReflectionHelpers.getField<Any>(graph.workout, "awake")
+        val lock = ReflectionHelpers.getField<PowerManager.WakeLock>(awake, "lock")
+        fun silence() = ReflectionHelpers.getField<AudioTrack?>(awake, "track")
+        assertThat(lock.isHeld).isFalse()
+        stopwatchEvery30s()
+        assertThat(lock.isHeld).isTrue()
+        assertThat(until { silence()?.playState == AudioTrack.PLAYSTATE_PLAYING }).isTrue()
+        graph.workout.pause()
+        assertThat(until { silence() == null && alarms.none { it.onAlarmListener != null } }).isTrue()
+        assertThat(lock.isHeld).isTrue()
+        graph.workout.resume()
+        assertThat(until { silence() != null && alarms.any { it.onAlarmListener != null } }).isTrue()
+        graph.workout.finish()
+        assertThat(until { live.savedId != null && silence() == null && !lock.isHeld }).isTrue()
+        assertThat(alarms.none { it.onAlarmListener != null }).isTrue()
+        graph.workout.clearFinished()
+    }
+
+    /** The service stays until the last sentence is over, and a workout begun at once isn't left without it. */
+    @Test fun theServiceStaysForTheLastWords() {
+        stopwatchEvery30s()
+        val service = Robolectric.buildService(WorkoutService::class.java, Intent()).create().startCommand(0, 1)
+        val s = shadowOf(service.get())
+        assertThat(s.isForegroundStopped).isFalse()
+        assertThat(s.lastForegroundNotification).isNotNull()
+        var early = false
+        graph.workout.finish()
+        assertThat(until { if (s.isStoppedBySelf && graph.voice.busy) early = true; s.isStoppedBySelf }).isTrue()
+        assertThat(early).isFalse()
+        assertThat(heardNow().last().first).contains("приключи")
+        assertThat(s.isForegroundStopped).isTrue()
+        graph.workout.clearFinished()
+        // The next workout on the same service is in the foreground again.
+        graph.workout.start(ActivityType.FREE)
+        service.startCommand(0, 2)
+        assertThat(s.isForegroundStopped).isFalse()
+        graph.workout.discard()
+        assertThat(until { s.isForegroundStopped }).isTrue()
+        service.destroy()
+    }
+
+    /** Turned on only after the start, the GPS is used from then on. */
+    @Test fun gpsTurnedOnLaterIsUsed() {
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        val lm = shadowOf(app.getSystemService(LocationManager::class.java))
+        lm.setProviderEnabled(LocationManager.GPS_PROVIDER, false)
+        val gps = GpsTracker(app)
+        var fixes = 0
+        gps.start(this) { fixes++ }
+        assertThat(gps.status.value.state).isEqualTo(GpsState.DISABLED)
+        lm.setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+        until { gps.status.value.state == GpsState.SEARCHING }
+        lm.simulateLocation(Location(LocationManager.GPS_PROVIDER).apply {
+            latitude = 42.7; longitude = 23.3; accuracy = 5f; time = System.currentTimeMillis(); elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+        })
+        assertThat(until { fixes == 1 }).isTrue()
+        assertThat(gps.status.value.state).isEqualTo(GpsState.GOOD)
+        gps.stop(this)
     }
 
     @Test fun eachActivityStartsInItsOwnVoice() {

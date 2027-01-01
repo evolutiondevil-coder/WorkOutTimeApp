@@ -12,12 +12,13 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.IconCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.compose.ui.graphics.toArgb
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.R
@@ -33,39 +34,39 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 import bg.evolution.ritam.core.tr
 
 /**
  * Keeps the workout going with the screen off: a foreground service with a live notification
- * (stopwatch, distance, interval phase, pause/resume buttons) and a partial wake lock, so the voice
- * announcements come exactly on time.
+ * (stopwatch, distance, interval phase, pause/resume buttons). [Awake] keeps the phone from
+ * sleeping meanwhile, so the voice announcements come exactly on time.
  */
 class WorkoutService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var wakeLock: PowerManager.WakeLock? = null
     private var observer: Job? = null
     private var started = false
+    private var lastStart = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val controller = AppGraph.get(this).workout
+        lastStart = startId
         when (intent?.action) {
             ACTION_PAUSE -> controller.pause()
             ACTION_RESUME -> controller.resume()
             ACTION_LAP -> controller.lap()
             ACTION_FINISH -> controller.finish()
-            ACTION_STOP -> { stopSelfNow(); return START_NOT_STICKY }
         }
-        if (!started) {
+        if (!started || !foreground) {
             started = true
-            val withLocation = intent?.getBooleanExtra(EXTRA_LOCATION, false) == true && hasLocation()
-            goForeground(withLocation)
-            acquireWakeLock()
+            goForeground(withLocation = controller.state.value.usesGps && hasLocation())
             observe()
         }
         if (!controller.inProgress && controller.state.value.status != WorkoutStatus.FINISHED) stopSelfNow()
@@ -84,35 +85,23 @@ class WorkoutService : Service() {
             else -> 0
         }
         val n = build(AppGraph.get(this).workout.state.value)
-        runCatching { ServiceCompat.startForeground(this, NOTIFICATION_ID, n, types) }
-            .onFailure {
-                // Location not allowed after all: keep timing without GPS rather than stopping.
-                if (Build.VERSION.SDK_INT >= 34) {
-                    runCatching { ServiceCompat.startForeground(this, NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH) }
-                }
-            }
-    }
-
-    private fun acquireWakeLock() {
-        val pm = getSystemService(PowerManager::class.java) ?: return
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Ritam:workout").apply {
-            setReferenceCounted(false)
-            acquire(WAKE_MS)
+        var result = runCatching { ServiceCompat.startForeground(this, NOTIFICATION_ID, n, types) }
+        // Location not allowed after all: keep timing without GPS rather than stopping.
+        if (result.isFailure && Build.VERSION.SDK_INT >= 34 && withLocation) {
+            result = runCatching { ServiceCompat.startForeground(this, NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH) }
         }
-        // With a time limit, so a crash can't keep the phone awake; renewed for as long as the
-        // workout really goes on.
-        scope.launch {
-            while (true) {
-                delay(WAKE_MS / 2)
-                wakeLock?.acquire(WAKE_MS)
-            }
+        foreground = result.isSuccess
+        result.exceptionOrNull()?.let {
+            AppGraph.get(this).log.note(tr("Android не пусна тренировката на преден план: ", "Android didn’t let the workout run in the foreground: ") + it.javaClass.simpleName)
         }
     }
 
     private fun observe() {
         val nm = getSystemService(NotificationManager::class.java)
+        val graph = AppGraph.get(this)
+        observer?.cancel()
         observer = scope.launch {
-            AppGraph.get(this@WorkoutService).workout.state
+            graph.workout.state
                 .map { s ->
                     // Only what the notification shows, so it is not rebuilt for every tick.
                     NotificationKey(
@@ -121,10 +110,14 @@ class WorkoutService : Service() {
                     ) to s
                 }
                 .distinctUntilChanged { a, b -> a.first == b.first }
-                .collect { (_, s) ->
+                .collectLatest { (_, s) ->
                     when {
                         s.status == WorkoutStatus.IDLE -> stopSelfNow()
-                        s.status == WorkoutStatus.FINISHED -> if (s.savedId != null) stopSelfNow()
+                        s.status == WorkoutStatus.FINISHED -> if (s.savedId != null) {
+                            // With the screen locked Android may silence an app that has nothing running any more.
+                            withTimeoutOrNull(LAST_WORDS_MS) { while (graph.voice.busy) delay(250) }
+                            stopSelfNow()
+                        }
                         else -> runCatching { nm?.notify(NOTIFICATION_ID, build(s)) }
                     }
                 }
@@ -164,6 +157,7 @@ class WorkoutService : Service() {
             if (s.activity.usesGps && s.distanceM >= 10) append(" · ").append(Fmt.distance(s.distanceM))
         }
         val text = when {
+            s.status == WorkoutStatus.FINISHED -> tr("Край · общо $total", "Finished · total $total")
             s.status == WorkoutStatus.COUNTDOWN -> tr("Започваме…", "Starting…")
             s.ready && kept -> tr("Нулирано · общо $total", "Reset · total $total")
             s.ready -> tr("Нулирано · готово за старт", "Reset · ready to start")
@@ -243,13 +237,16 @@ class WorkoutService : Service() {
     )
 
     private fun stopSelfNow() {
-        observer?.cancel()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        foreground = false
+        started = false
+        // Not if a new workout has asked for the service meanwhile: that one begins from here.
+        stopSelf(lastStart)
+        observer?.cancel()
     }
 
     override fun onDestroy() {
-        wakeLock?.let { if (it.isHeld) it.release() }
+        foreground = false
         scope.cancel()
         super.onDestroy()
     }
@@ -257,22 +254,24 @@ class WorkoutService : Service() {
     companion object {
         const val CHANNEL_ID = "workout"
         private const val NOTIFICATION_ID = 7
-        private const val WAKE_MS = 60 * 60 * 1000L
+        private const val LAST_WORDS_MS = 20_000L
         private const val CATEGORY_WORKOUT = "workout"
-        private const val EXTRA_LOCATION = "location"
         const val ACTION_PAUSE = "bg.evolution.ritam.PAUSE"
         const val ACTION_RESUME = "bg.evolution.ritam.RESUME"
         const val ACTION_LAP = "bg.evolution.ritam.LAP"
         const val ACTION_FINISH = "bg.evolution.ritam.FINISH"
-        private const val ACTION_STOP = "bg.evolution.ritam.STOP"
 
-        fun start(context: Context, withLocation: Boolean) {
-            val i = Intent(context, WorkoutService::class.java).putExtra(EXTRA_LOCATION, withLocation)
-            runCatching { ContextCompat.startForegroundService(context, i) }
+        /** Android counts the app as being in use, whatever is on the screen. */
+        @Volatile private var foreground = false
+
+        fun start(context: Context) {
+            runCatching { ContextCompat.startForegroundService(context, Intent(context, WorkoutService::class.java)) }
         }
 
-        fun stop(context: Context) {
-            runCatching { context.startService(Intent(context, WorkoutService::class.java).setAction(ACTION_STOP)) }
+        /** Tries again if the workout runs without the service. Android allows that only with the app on the screen. */
+        fun ensureForeground(context: Context) {
+            if (foreground || !ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+            runCatching { context.startService(Intent(context, WorkoutService::class.java)) }
         }
 
         fun createChannel(context: Context) {

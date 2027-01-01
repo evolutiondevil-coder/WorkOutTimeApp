@@ -12,7 +12,7 @@ sealed interface EngineEvent {
     /** Seconds left before the start (3, 2, 1). */
     data class CountdownTick(val secondsLeft: Int) : EngineEvent
     data object Started : EngineEvent
-    /** The "every N seconds" announcement; [activeMs] is the exact mark (e.g. 120 000). */
+    /** The "every N seconds" announcement; [activeMs] is the exact mark (e.g. 120 000), or the time now if it is told late. */
     data class TimeMark(val activeMs: Long) : EngineEvent
     data class PhaseStarted(val phase: Phase, val index: Int, val rounds: Int) : EngineEvent
     /** 3, 2, 1 seconds before the current interval phase ends. */
@@ -29,7 +29,8 @@ sealed interface EngineEvent {
  * milliseconds (SystemClock.elapsedRealtime on the phone), so it is exact and testable.
  *
  * Events are produced by [tick]. If ticks come late (the phone was busy), only the latest of each
- * kind is reported, so the coach never reads out a backlog of stale numbers.
+ * kind is reported, so the coach never reads out a backlog of stale numbers. A mark that is told
+ * seconds too late is told as the time it is by then.
  */
 class WorkoutEngine(
     timeEveryMs: Long,
@@ -240,15 +241,21 @@ class WorkoutEngine(
             if (mark > lastMark) {
                 lastMark = mark
                 // A mark that falls on a phase change is covered by the phase announcement.
-                if (out.none { it is EngineEvent.PhaseStarted }) out += EngineEvent.TimeMark(mark)
+                val late = active - mark > LATE_MS
+                // So late that the next one is about to come.
+                val skip = late && mark + timeEveryMs - active < NEXT_SOON_MS
+                if (!skip && out.none { it is EngineEvent.PhaseStarted }) out += EngineEvent.TimeMark(if (late) active / 1000 * 1000 else mark)
             }
         }
         return out
     }
 
-    /** Milliseconds until something may happen, so the caller can sleep exactly that long. */
-    fun nextWakeIn(now: Long): Long {
-        val wake = when (status) {
+    /** Milliseconds until something may happen, so the caller can sleep exactly that long; a second at most. */
+    fun nextWakeIn(now: Long): Long = nextEventIn(now).coerceIn(5, 1_000)
+
+    /** Milliseconds until something may happen; [Long.MAX_VALUE] when nothing will. */
+    fun nextEventIn(now: Long): Long {
+        return when (status) {
             WorkoutStatus.COUNTDOWN -> {
                 val left = countdownEndsAt - now
                 if (left <= 0) 0 else ((left - 1) % 1000) + 1
@@ -270,7 +277,6 @@ class WorkoutEngine(
             }
             else -> Long.MAX_VALUE
         }
-        return wake.coerceIn(5, 1_000)
     }
 
     /** For the progress ring: 0..1 of the current interval phase, or of the way to the next time mark. */
@@ -279,5 +285,9 @@ class WorkoutEngine(
         currentPhase?.let { p -> return ((active - p.startMs).toFloat() / p.durationMs).coerceIn(0f, 1f) }
         if (timeEveryMs > 0) return (active % timeEveryMs).toFloat() / timeEveryMs
         return (active % 60_000).toFloat() / 60_000
+    }
+    private companion object {
+        const val LATE_MS = 3_000L
+        const val NEXT_SOON_MS = 8_000L
     }
 }

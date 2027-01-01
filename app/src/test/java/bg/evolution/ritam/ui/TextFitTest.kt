@@ -40,7 +40,9 @@ import bg.evolution.ritam.ui.onboarding.WelcomeScreen
 import bg.evolution.ritam.ui.settings.BikeContent
 import bg.evolution.ritam.ui.settings.Details
 import bg.evolution.ritam.ui.settings.HeartRatePairingScreen
+import bg.evolution.ritam.ui.settings.BatterySection
 import bg.evolution.ritam.ui.settings.SettingsScreen
+import bg.evolution.ritam.ui.theme.FreeAccent
 import bg.evolution.ritam.ui.theme.accentOf
 import bg.evolution.ritam.ui.update.UpdateSheet
 import bg.evolution.ritam.update.ReleaseInfo
@@ -253,6 +255,9 @@ class TextFitTest : TextFit() {
         }
         val notes = listOf("0.0  connect, link already up, waiting", "4.4  services (0) 1800 1801 180a eb20 fe02 0010 0020 0030 1812 180f", "4.6  read 0 B  ×128", "61.2  told 38 B  1=2437 2=78 3=[4 B] 5=164 9=48000 10=81 11=1798000000 12=4213777 25=0")
         check("bike details", whole = true, journal = false) { Column { Details(notes, opened = true) } }
+        for (free in listOf(true, false)) check("battery $free", whole = true, journal = false) {
+            Column { BatterySection(free, listOf("01.01 19:11:24 Телефонът заспа за 189 с по време на тренировка."), FreeAccent) }
+        }
         check("bike details closed", whole = true, journal = false) { Column { Details(notes) } }
         check("bike never found", whole = true, journal = false) { BikeContent(BikeState(BikeState.Link.NOT_PAIRED), null, emptyList(), onClose = {}) }
         check("bike says little", whole = true, journal = false) { BikeContent(BikeState(BikeState.Link.LIVE, BikeData(), name), "AA:BB", paired, onClose = {}) }

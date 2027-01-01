@@ -1,6 +1,5 @@
 package bg.evolution.ritam.ui.settings
 
-import android.content.Intent
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -10,9 +9,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
 import androidx.core.content.ContextCompat
 import bg.evolution.ritam.export.HealthConnect
-import android.net.Uri
-import android.os.PowerManager
-import android.provider.Settings
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -438,18 +434,8 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onBike: () -> Unit = {},
             }
 
             if (!preview) {
-                val pm = context.getSystemService(PowerManager::class.java)
-                if (pm != null && !pm.isIgnoringBatteryOptimizations(context.packageName)) {
-                    Spacer(Modifier.height(18.dp))
-                    SectionTitle(tr("Батерия", "Battery"))
-                    GlassCard(Modifier.fillMaxWidth()) {
-                        Text(tr("Някои телефони спират приложенията при заключен екран. Разреши работа без ограничение, за да не изпускаш съобщения.", "Some phones stop apps while the screen is locked. Allow unrestricted battery use so you don’t miss announcements."), style = MaterialTheme.typography.bodySmall, color = c.muted)
-                        Spacer(Modifier.height(10.dp))
-                        PillButton(tr("Без ограничение", "Unrestricted"), accent) {
-                            runCatching { context.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))) }
-                        }
-                    }
-                }
+                Spacer(Modifier.height(18.dp))
+                BatterySection(rememberBatteryFree(graph), remember { graph.log.notes }, accent)
             }
 
             Spacer(Modifier.height(18.dp))

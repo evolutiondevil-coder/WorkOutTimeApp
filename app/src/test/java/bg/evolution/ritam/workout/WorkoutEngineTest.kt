@@ -83,7 +83,29 @@ class WorkoutEngineTest {
     @Test fun lateTickReportsOnlyTheLatestMark() {
         val e = WorkoutEngine(timeEveryMs = 30_000, program = null, countdownSec = 0)
         e.start(0)
-        assertThat(e.tick(95_000)).containsExactly(EngineEvent.TimeMark(90_000))
+        assertThat(e.tick(92_000)).containsExactly(EngineEvent.TimeMark(90_000))
+    }
+
+    @Test fun aMarkToldMuchTooLateTellsTheTimeItIs() {
+        val e = WorkoutEngine(timeEveryMs = 30_000, program = null, countdownSec = 0)
+        e.start(0)
+        // The phone slept for more than three minutes.
+        assertThat(e.tick(215_400)).containsExactly(EngineEvent.TimeMark(215_000))
+        assertThat(e.tick(216_000)).isEmpty()
+        assertThat(e.tick(240_010)).containsExactly(EngineEvent.TimeMark(240_000))
+        // So late that the next mark is about to come: that one is enough.
+        assertThat(e.tick(325_000)).isEmpty()
+        assertThat(e.tick(330_000)).containsExactly(EngineEvent.TimeMark(330_000))
+    }
+
+    @Test fun tellsHowFarTheNextEventIs() {
+        val e = WorkoutEngine(timeEveryMs = 30_000, program = null, countdownSec = 0)
+        assertThat(e.nextEventIn(0)).isEqualTo(Long.MAX_VALUE)
+        e.start(0)
+        assertThat(e.nextEventIn(4_000)).isEqualTo(26_000)
+        assertThat(e.nextWakeIn(4_000)).isEqualTo(1_000)
+        e.pause(5_000)
+        assertThat(e.nextEventIn(5_000)).isEqualTo(Long.MAX_VALUE)
     }
 
     @Test fun intervalPhasesAndCountdowns() {

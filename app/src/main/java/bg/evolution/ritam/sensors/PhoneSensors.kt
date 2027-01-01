@@ -85,8 +85,9 @@ class GpsTracker(private val context: Context) {
         users[owner] = onFix
         if (listener != null) return
         if (!hasPermission()) { _status.value = GpsStatus(GpsState.NO_PERMISSION); return }
-        if (lm == null || !isEnabled()) { _status.value = GpsStatus(GpsState.DISABLED); return }
-        _status.value = GpsStatus(GpsState.SEARCHING)
+        if (lm == null) { _status.value = GpsStatus(GpsState.DISABLED); return }
+        // Switched off, it is listened to all the same: it begins as soon as it is switched on.
+        _status.value = GpsStatus(if (isEnabled()) GpsState.SEARCHING else GpsState.DISABLED)
         val l = object : LocationListener {
             override fun onLocationChanged(location: Location) {
                 lastFixAt = SystemClock.elapsedRealtime()

@@ -1,8 +1,6 @@
 package bg.evolution.ritam.ui.home
 
 import android.content.Intent
-import android.net.Uri
-import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -116,6 +114,8 @@ import bg.evolution.ritam.ui.components.rememberLivingClock
 import bg.evolution.ritam.ui.components.wakes
 import bg.evolution.ritam.ui.onboarding.TourSpot
 import bg.evolution.ritam.ui.onboarding.tourSpot
+import bg.evolution.ritam.ui.settings.askBatteryFree
+import bg.evolution.ritam.ui.settings.rememberBatteryFree
 import bg.evolution.ritam.ui.theme.Accent
 import bg.evolution.ritam.ui.theme.BikeAccent
 import bg.evolution.ritam.ui.theme.FreeAccent
@@ -210,9 +210,6 @@ private fun WarmUp(graph: AppGraph, type: ActivityType, s: AppSettings) {
     }
 }
 
-private fun ignoringBattery(context: android.content.Context): Boolean =
-    context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) ?: true
-
 private fun greeting(): String {
     val h = LocalTime.now().hour
     return when (h) {
@@ -279,6 +276,7 @@ private fun Notices(graph: AppGraph, s: AppSettings, accent: Accent, onUpdate: (
     val scope = rememberCoroutineScope()
     val preview = LocalInspectionMode.current
     val u = update
+    val batteryFree = rememberBatteryFree(graph)
     val noVoice = voice.status == VoiceState.Status.NO_LANGUAGE || voice.status == VoiceState.Status.NO_ENGINE
     when {
         u is UpdateState.ReadyToInstall -> Notice(
@@ -293,14 +291,12 @@ private fun Notices(graph: AppGraph, s: AppSettings, accent: Accent, onUpdate: (
         noVoice -> Notice(
             Icons.Rounded.RecordVoiceOver, "No English voice", "Download it for “Speech Services by Google”.", "Download", accent, modifier,
         ) { runCatching { context.startActivity(graph.voice.installDataIntent()) } }
-        !preview && !s.batteryTipDismissed && !remember { ignoringBattery(context) } -> Notice(
+        !preview && !s.batteryTipDismissed && !batteryFree -> Notice(
             Icons.Rounded.BatteryAlert, tr("За точен глас при заключен екран", "For a voice on time with the screen locked"),
             tr("Разреши работа без ограничение на батерията.", "Allow Ritam to run without battery limits."),
             tr("Разреши", "Allow"), accent, modifier, onDismiss = { scope.launch { graph.settings.dismissBatteryTip() } },
         ) {
-            runCatching {
-                context.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}")))
-            }
+            askBatteryFree(context)
         }
     }
 }

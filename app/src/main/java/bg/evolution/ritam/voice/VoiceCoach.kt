@@ -8,6 +8,7 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -20,6 +21,7 @@ import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.BreathCue
 import bg.evolution.ritam.core.Phrases
 import bg.evolution.ritam.core.VoicePreset
+import bg.evolution.ritam.core.tr
 import bg.evolution.ritam.data.AppSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -72,6 +74,8 @@ class VoiceCoach(
     private val context: Context,
     private val settings: StateFlow<AppSettings>,
     private val scope: CoroutineScope,
+    /** Told when something kept the voice from being heard. */
+    private val note: (String) -> Unit = {},
 ) {
     private val _state = MutableStateFlow(idle(I18n.lang))
     val state: StateFlow<VoiceState> = _state.asStateFlow()
@@ -81,16 +85,27 @@ class VoiceCoach(
     private var triedFallback = false
     private var lang: Lang = I18n.lang
     private val pending = ArrayList<Request>()
-    private val inFlight = AtomicInteger(0)
     private val ids = AtomicInteger(0)
-    private val texts = HashMap<String, Pair<String, VoicePreset>>()
+    /** What the phone's engine has been given to say and hasn't finished, the oldest first. */
+    private val texts = LinkedHashMap<String, Request>()
+    private var restartedAt = 0L
     /** Short silences said before a sentence while the music is being lowered. */
     private val silences = ConcurrentHashMap.newKeySet<String>()
     private val audio = context.getSystemService(AudioManager::class.java)
     private var focus: AudioFocusRequest? = null
+    /** The phone doesn't fall asleep in the middle of a sentence, nor before it. */
+    private val lock = context.getSystemService(PowerManager::class.java)
+        ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Ritam:voice")?.apply { setReferenceCounted(false) }
 
-    /** A sentence to say, in [preset]'s voice. */
-    private data class Request(val text: String, val flush: Boolean, val preset: VoicePreset, val generation: Int = 0)
+    /** A sentence to say in [preset]'s voice, as long as [until] hasn't passed: later it wouldn't be true any more. */
+    private class Request(val text: String, val flush: Boolean, val preset: VoicePreset, val until: Long, val generation: Int = 0) {
+        val at = SystemClock.elapsedRealtime()
+        val tooLate: Boolean get() = SystemClock.elapsedRealtime() > until
+        val waitedSec: Long get() = (SystemClock.elapsedRealtime() - at) / 1000
+    }
+
+    /** Something is being said or is about to be. */
+    val busy: Boolean get() = recordedWaiting.get() > 0 || synchronized(texts) { texts.isNotEmpty() }
 
     // The recorded voices: put together and played here, in order.
     private val recordedQueue = Channel<Request>(Channel.UNLIMITED)
@@ -146,6 +161,7 @@ class VoiceCoach(
     private fun restart() {
         tts?.shutdown()
         tts = null
+        synchronized(texts) { texts.clear() }
         triedFallback = false
         open(settings.value.ttsEngine)
     }
@@ -183,9 +199,9 @@ class VoiceCoach(
             engine = settings.value.ttsEngine ?: t.defaultEngine,
             engines = engines,
         )
-        val queued = pending.toList()
+        val queued = pending.filterNot { it.tooLate }
         pending.clear()
-        queued.forEach { say(it.text, it.flush, it.preset) }
+        queued.forEach { say(it.text, it.flush, it.preset, it.until) }
     }
 
     /** The default engine lacks the language: switch to Google's engine if it's on the phone. */
@@ -234,39 +250,57 @@ class VoiceCoach(
         _state.value = _state.value.copy(voice = voice?.name)
     }
 
-    /** Says [text] in [preset]'s voice; [flush] drops whatever is still waiting to be said (used for the countdown). */
-    fun speak(text: String, preset: VoicePreset, flush: Boolean = false) {
+    /**
+     * Says [text] in [preset]'s voice; [flush] drops whatever is still waiting to be said (used for
+     * the countdown). If it can't be begun within [goodForMs], it isn't said at all: the coach never
+     * reads out what it has missed.
+     */
+    fun speak(text: String, preset: VoicePreset, flush: Boolean = false, goodForMs: Long = GOOD_FOR_MS) {
         if (!settings.value.voiceEnabled) return
-        say(text, flush, preset)
+        say(text, flush, preset, SystemClock.elapsedRealtime() + goodForMs)
     }
 
     /** Speaks even when the voice is off in Settings (the "Try it" buttons), in [preset]'s voice. */
     fun preview(text: String, preset: VoicePreset) = say(text, flush = true, chosen = preset)
 
-    private fun say(text: String, flush: Boolean, chosen: VoicePreset) {
+    private fun say(text: String, flush: Boolean, chosen: VoicePreset, until: Long = SystemClock.elapsedRealtime() + GOOD_FOR_MS) {
         val preset = chosen.inLang(lang)
+        stayAwake()
         if (preset.recordings != null) {
             if (flush) stopRecorded()
             recordedWaiting.incrementAndGet()
-            recordedQueue.trySend(Request(text, flush, preset, generation.get()))
+            recordedQueue.trySend(Request(text, flush, preset, until, generation.get()))
             return
         }
+        val r = Request(text, flush, preset, until)
         val t = tts
         if (t == null || !ready) {
             if (flush) pending.clear()
-            pending += Request(text, flush, preset)
+            pending.removeAll { it.tooLate }
+            pending += r
             if (t == null) open(settings.value.ttsEngine)
             return
         }
-        speakNow(t, text, preset, flush)
+        speakNow(t, r)
     }
 
-    private fun speakNow(t: TextToSpeech, text: String, preset: VoicePreset, flush: Boolean) {
+    private fun speakNow(t: TextToSpeech, request: Request) {
+        // An engine that got stuck would say all that has gathered meanwhile: it is opened anew instead.
+        val stuck = synchronized(texts) { texts.values.firstOrNull() }?.takeIf { it.waitedSec * 1000 > ENGINE_STUCK_MS }
+        if (stuck != null) {
+            note(tr("Гласът на телефона чакаше ${stuck.waitedSec} с. Пропуснатото не се казва.", "The phone’s voice waited for ${stuck.waitedSec} s. What was missed isn’t said."))
+            pending += request
+            return restart()
+        }
+        val preset = request.preset
+        val flush = request.flush
         apply(t, preset)
         val id = "u" + ids.incrementAndGet()
-        synchronized(texts) { texts[id] = text to preset }
+        synchronized(texts) {
+            if (flush) texts.clear()
+            texts[id] = request
+        }
         val lowering = requestFocus()
-        inFlight.incrementAndGet()
         val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1f) }
         var mode = if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
         if (lowering) {
@@ -276,8 +310,15 @@ class VoiceCoach(
             silences += gap
             if (t.playSilentUtterance(LEAD_MS, mode, gap) == TextToSpeech.SUCCESS) mode = TextToSpeech.QUEUE_ADD else silences -= gap
         }
-        val r = t.speak(text, mode, params, id)
-        if (r != TextToSpeech.SUCCESS) done(id)
+        if (t.speak(request.text, mode, params, id) == TextToSpeech.SUCCESS) return
+        done(id)
+        // The engine is gone, as when the phone has closed it: it is opened again, though not time after time.
+        val now = SystemClock.elapsedRealtime()
+        if (restartedAt != 0L && now - restartedAt < ENGINE_STUCK_MS) return
+        restartedAt = now
+        note(tr("Гласът на телефона не отговаря. Включва се отново.", "The phone’s voice doesn’t answer. Opening it again."))
+        pending += request
+        restart()
     }
 
     // ---- the recorded voices ---------------------------------------------------------------------
@@ -319,14 +360,22 @@ class VoiceCoach(
         for (r in recordedQueue) {
             try {
                 if (r.generation != generation.get()) continue
+                if (r.tooLate) {
+                    note(tr("Изпуснато след ${r.waitedSec} с чакане: ${r.text}", "Dropped after waiting for ${r.waitedSec} s: ${r.text}"))
+                    continue
+                }
                 // The music goes down while the sentence is put together.
                 val lowering = requestFocus()
                 val since = SystemClock.elapsedRealtime()
                 val pcm = recorded(r.text, r.preset) ?: continue
-                if (lowering) delay((LEAD_MS - (SystemClock.elapsedRealtime() - since)).coerceAtLeast(0))
+                if (lowering) delay((LEAD_MS - (SystemClock.elapsedRealtime() - since)).coerceIn(0, LEAD_MS))
                 if (pcm.samples.isEmpty() || r.generation != generation.get()) continue
                 _state.value = _state.value.copy(speaking = r.text, speakingVoice = r.preset)
-                play(pcm, r.generation)
+                // A sound that got stuck is closed and begun anew, once.
+                if (!play(pcm, r.generation)) {
+                    val again = !r.tooLate && play(pcm, r.generation)
+                    note(if (again) tr("Звукът заседна и беше пуснат отново.", "The sound got stuck and was started again.") else tr("Звукът заседна: ${r.text}", "The sound got stuck: ${r.text}"))
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Voice failed", e)
             } finally {
@@ -339,8 +388,12 @@ class VoiceCoach(
         }
     }
 
-    /** Plays [pcm] to its end, or until a flush or stop. */
-    private suspend fun play(pcm: Pcm, gen: Int) {
+    /**
+     * Plays [pcm] to its end, or until a flush or stop. False if the phone stopped taking the
+     * sound: it is never waited for, or everything after this sentence would wait as well.
+     */
+    private suspend fun play(pcm: Pcm, gen: Int): Boolean {
+        stayAwake()
         val rate = pcm.sampleRate
         val least = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val t = AudioTrack.Builder()
@@ -363,6 +416,7 @@ class VoiceCoach(
             val total = length + t.bufferSizeInFrames
             val chunk = ByteArray(rate / 10 * 2)
             var at = 0
+            var movedAt = SystemClock.elapsedRealtime()
             while (at < total && gen == generation.get()) {
                 val n = minOf(chunk.size / 2, total - at)
                 for (i in 0 until n) {
@@ -370,12 +424,18 @@ class VoiceCoach(
                     chunk[2 * i] = v.toByte()
                     chunk[2 * i + 1] = (v shr 8).toByte()
                 }
-                val written = t.write(chunk, 0, n * 2)
-                if (written <= 0) break
-                at += written / 2
+                val written = t.write(chunk, 0, n * 2, AudioTrack.WRITE_NON_BLOCKING)
+                val now = SystemClock.elapsedRealtime()
+                when {
+                    written < 0 -> return false
+                    written > 0 -> { at += written / 2; movedAt = now }
+                    now - movedAt > STUCK_MS -> return false
+                    else -> delay(25)
+                }
             }
             val end = SystemClock.elapsedRealtime() + BUFFER_MS * 2
             while (t.playbackHeadPosition < length && SystemClock.elapsedRealtime() < end && gen == generation.get()) delay(15)
+            return true
         } finally {
             track = null
             runCatching { t.pause(); t.flush() }
@@ -392,7 +452,7 @@ class VoiceCoach(
         tts?.stop()
         stopRecorded()
         pending.clear()
-        inFlight.set(0)
+        synchronized(texts) { texts.clear() }
         abandonFocus()
         _state.value = _state.value.copy(speaking = null, speakingVoice = null)
     }
@@ -407,7 +467,7 @@ class VoiceCoach(
         override fun onStart(utteranceId: String) {
             if (utteranceId in silences) return
             val said = synchronized(texts) { texts[utteranceId] }
-            _state.value = _state.value.copy(speaking = said?.first, speakingVoice = said?.second)
+            if (said != null) _state.value = _state.value.copy(speaking = said.text, speakingVoice = said.preset)
         }
         override fun onDone(utteranceId: String) = finish(utteranceId)
         @Deprecated("Deprecated in Java")
@@ -421,13 +481,11 @@ class VoiceCoach(
     }
 
     private fun done(id: String) {
-        synchronized(texts) { texts.remove(id) }
-        if (inFlight.decrementAndGet() <= 0) {
-            inFlight.set(0)
-            if (recordedWaiting.get() == 0) {
-                releaseFocusSoon()
-                _state.value = _state.value.copy(speaking = null, speakingVoice = null)
-            }
+        // One that was dropped says so later, when the next may already be on its way.
+        val over = synchronized(texts) { texts.remove(id) != null && texts.isEmpty() }
+        if (over && recordedWaiting.get() == 0) {
+            releaseFocusSoon()
+            _state.value = _state.value.copy(speaking = null, speakingVoice = null)
         }
     }
 
@@ -449,6 +507,8 @@ class VoiceCoach(
         return true
     }
 
+    private fun stayAwake() { runCatching { lock?.acquire(LOCK_MS) } }
+
     private var releaseJob: Job? = null
 
     /** The music comes back up a little after the last sentence, not between two sentences. */
@@ -457,12 +517,13 @@ class VoiceCoach(
         releaseJob?.cancel()
         releaseJob = scope.launch {
             delay(HOLD_MS)
-            if (inFlight.get() == 0 && recordedWaiting.get() == 0) abandonFocus()
+            if (!busy) abandonFocus()
         }
     }
 
     @Synchronized
     private fun abandonFocus() {
+        runCatching { if (lock?.isHeld == true) lock.release() }
         val f = focus ?: return
         focus = null
         runCatching { audio?.abandonAudioFocusRequest(f) }
@@ -483,6 +544,13 @@ class VoiceCoach(
 
         /** How much of a sentence waits in the phone's audio buffer. */
         private const val BUFFER_MS = 300
+
+        /** What is said during a workout is about that moment. */
+        private const val GOOD_FOR_MS = 15_000L
+        /** How long the phone may take no sound before the sentence is begun anew. */
+        private const val STUCK_MS = 1_500L
+        private const val ENGINE_STUCK_MS = 30_000L
+        private const val LOCK_MS = 60_000L
 
         private const val TAG = "VoiceCoach"
         const val GOOGLE_TTS = "com.google.android.tts"

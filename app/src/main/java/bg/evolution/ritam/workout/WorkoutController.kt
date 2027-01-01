@@ -20,6 +20,7 @@ import bg.evolution.ritam.core.PoseTalk
 import bg.evolution.ritam.core.SpeechStats
 import bg.evolution.ritam.core.Split
 import bg.evolution.ritam.core.SplitKind
+import bg.evolution.ritam.core.tr
 import bg.evolution.ritam.data.AppSettings
 import bg.evolution.ritam.data.RideMode
 import bg.evolution.ritam.data.WorkoutEntity
@@ -36,6 +37,7 @@ import bg.evolution.ritam.sensors.StepTracker
 import bg.evolution.ritam.voice.Haptics
 import bg.evolution.ritam.voice.Sound
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -45,6 +47,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 
 /** Everything the screens and the notification show about the running workout. */
@@ -164,6 +167,9 @@ class WorkoutController(private val graph: AppGraph) {
     /** What the battery lost per kilometre on earlier rides. */
     private var usualUse: Double? = null
     private val haptics by lazy { Haptics(context) }
+    private val awake = Awake(context, scope)
+    /** The alarm went off: the clock looks at the time at once. */
+    private val alarm = Channel<Unit>(Channel.CONFLATED)
     private var loop: Job? = null
     private var hrJob: Job? = null
     private var bikeJob: Job? = null
@@ -231,7 +237,9 @@ class WorkoutController(private val graph: AppGraph) {
         countFromZero()
         graph.voice.warmUp(type)
         begin()
-        WorkoutService.start(context, withLocation = gps)
+        graph.log.note("— ${type.title} · " + if (graph.batteryFree()) tr("батерия без ограничение", "battery unrestricted") else tr("батерията е ограничена от телефона", "battery restricted by the phone"))
+        awake.hold(quiet = true)
+        WorkoutService.start(context)
 
         if (gps) graph.gps.start(this, ::onLocation)
         if (type.countsSteps) steps.start { }
@@ -257,16 +265,43 @@ class WorkoutController(private val graph: AppGraph) {
             _state.update { it.copy(workoutId = id) }
         }
         loop = scope.launch {
+            var due = now()
+            var upDue = SystemClock.uptimeMillis()
+            var checkedAt = due
             while (isActive) {
                 val t = now()
                 val eng = engine ?: break
+                if (t - due > LATE_MS && eng.status != WorkoutStatus.PAUSED) overslept(t - due, SystemClock.uptimeMillis() - upDue)
                 handle(eng.tick(t))
                 if (eng.status == WorkoutStatus.FINISHED) break
                 refresh(t)
+                val live = _state.value
+                awake.hold(quiet = eng.status != WorkoutStatus.PAUSED || live.autoPaused)
+                // A little after the clock should have come to it by itself.
+                val event = eng.nextEventIn(t)
+                if (event == Long.MAX_VALUE) awake.cancelAlarm() else awake.wakeIn(event + 300) { alarm.trySend(Unit) }
+                if (t - checkedAt > 30_000) {
+                    checkedAt = t
+                    WorkoutService.ensureForeground(context)
+                }
                 // Exactly on time for the next event, otherwise once a second for the numbers.
-                delay(eng.nextWakeIn(t).coerceAtMost(1_000))
+                val wait = eng.nextWakeIn(now())
+                due = now() + wait
+                upDue = SystemClock.uptimeMillis() + wait
+                withTimeoutOrNull(wait) { alarm.receive() }
             }
         }
+    }
+
+    /** The clock came [lateMs] too late, although the phone was only awake for [upMs] of them. */
+    private fun overslept(lateMs: Long, upMs: Long) {
+        graph.log.note(
+            if (upMs < lateMs / 2) tr("Телефонът заспа за ${lateMs / 1000} с по време на тренировка.", "The phone slept for ${lateMs / 1000} s during a workout.")
+            else tr("Телефонът спря приложението за ${lateMs / 1000} с.", "The phone held the app up for ${lateMs / 1000} s."),
+        )
+        awake.renew()
+        // Only the phone's own setting can help, so the home screen offers it again.
+        if (!graph.batteryFree()) scope.launch { graph.settings.showBatteryTip() }
     }
 
     /** A clock and counters that have seen nothing yet, for the workout as it was set up. */
@@ -364,6 +399,10 @@ class WorkoutController(private val graph: AppGraph) {
     /** Says [text] in the voice chosen for this activity. */
     private fun say(text: String, flush: Boolean = false) =
         graph.voice.speak(text, settings.voiceFor(_state.value.activity), flush)
+
+    /** What a workout ends with is still true a minute later. */
+    private fun sayLast(text: String) =
+        graph.voice.speak(text, settings.voiceFor(_state.value.activity), flush = true, goodForMs = 60_000)
 
     /** Plays [sound] in the melody and as loud as set for the signals. */
     private fun signal(sound: Sound) = graph.chime.play(sound, settings.melody, settings.chimeVolume)
@@ -492,17 +531,17 @@ class WorkoutController(private val graph: AppGraph) {
             if (settings.vibrate) haptics.finish()
             if (breathGuide(settings) == BreathCue.VOICE) {
                 val cycles = cyclesDone(s, e.accumulatedMs).takeIf { breath.technique != BreathTechnique.DRAIN }
-                say(Phrases.breathFinished(e.accumulatedMs, cycles, programDone), flush = true)
+                sayLast(Phrases.breathFinished(e.accumulatedMs, cycles, programDone))
             }
             else graph.voice.stop()
         } else if (wasRunning && s.bio != null) {
             if (chimes(s, settings)) signal(Sound.FINISH)
             if (settings.vibrate) haptics.finish()
-            if (talks(s)) say(PoseTalk.finished(e.accumulatedMs, programDone), flush = true) else graph.voice.stop()
+            if (talks(s)) sayLast(PoseTalk.finished(e.accumulatedMs, programDone)) else graph.voice.stop()
         } else if (wasRunning) {
             if (settings.chimes) signal(Sound.FINISH)
             if (settings.vibrate) haptics.finish()
-            say(Phrases.finished(speechStats(before + e.accumulatedMs), s.activity, programDone), flush = true)
+            sayLast(Phrases.finished(speechStats(before + e.accumulatedMs), s.activity, programDone))
         } else {
             graph.voice.stop()
         }
@@ -521,7 +560,7 @@ class WorkoutController(private val graph: AppGraph) {
                 _state.update { it.copy(savedId = id) }
                 if (settings.healthConnect) graph.healthConnect.export(id)
             }
-            WorkoutService.stop(context)
+            if (!inProgress) awake.release()
         }
     }
 
@@ -538,12 +577,12 @@ class WorkoutController(private val graph: AppGraph) {
     fun discard() {
         engine?.finish(now())
         stopSensors()
+        awake.release()
         graph.voice.stop()
         val id = _state.value.workoutId
         _state.value = LiveWorkout()
         scope.launch {
             if (id > 0) journal.withLock { graph.repository.delete(id) } else awaitId().takeIf { it > 0 }?.let { graph.repository.delete(it) }
-            WorkoutService.stop(context)
         }
     }
 
@@ -563,6 +602,8 @@ class WorkoutController(private val graph: AppGraph) {
 
     private fun stopSensors() {
         loop?.cancel(); loop = null
+        awake.cancelAlarm()
+        awake.hold(quiet = false)
         hrJob?.cancel(); hrJob = null
         bikeJob?.cancel(); bikeJob = null
         graph.bike.release(this)
@@ -1007,5 +1048,7 @@ class WorkoutController(private val graph: AppGraph) {
     private companion object {
         /** Less than this on the stopwatch isn't worth keeping when it is reset. */
         const val MIN_COUNT_MS = 1_000L
+        /** A clock this much behind isn't just busy. */
+        const val LATE_MS = 3_000L
     }
 }

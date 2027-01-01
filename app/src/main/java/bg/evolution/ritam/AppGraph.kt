@@ -2,7 +2,9 @@ package bg.evolution.ritam
 
 import android.app.Application
 import android.content.Context
+import android.os.PowerManager
 import bg.evolution.ritam.core.I18n
+import bg.evolution.ritam.core.TechLog
 import bg.evolution.ritam.data.AppDatabase
 import bg.evolution.ritam.data.SettingsRepository
 import bg.evolution.ritam.data.WorkoutRepository
@@ -32,7 +34,9 @@ class AppGraph private constructor(val context: Context) {
     val database = AppDatabase.create(context)
     val settings = SettingsRepository(context, scope).also { I18n.lang = I18n.resolve(it.current.language) }
     val repository = WorkoutRepository(database.workouts(), scope)
-    val voice = VoiceCoach(context, settings.flow, scope)
+    /** What kept the voice from being on time, for when somebody looks into it. */
+    val log = TechLog(File(context.filesDir, "voice-log.txt"))
+    val voice = VoiceCoach(context, settings.flow, scope, log::note)
     val chime by lazy { Chime() }
     val gps = GpsTracker(context)
     val heartRate = HeartRateMonitor(context)
@@ -55,6 +59,10 @@ class AppGraph private constructor(val context: Context) {
         wear.start()
         scope.launch(Dispatchers.IO) { deleteOldVoice() }
     }
+
+    /** The phone doesn't limit what the app does in the background. */
+    fun batteryFree(): Boolean =
+        context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) ?: true
 
     /** Up to version 2.0.0 a man's voice of 63 MB was downloaded; the voices are in the app now. */
     private fun deleteOldVoice() {

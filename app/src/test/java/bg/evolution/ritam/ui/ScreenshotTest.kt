@@ -89,7 +89,9 @@ import bg.evolution.ritam.ui.onboarding.LocalTour
 import bg.evolution.ritam.ui.onboarding.TourOverlay
 import bg.evolution.ritam.ui.onboarding.TourState
 import bg.evolution.ritam.ui.onboarding.WelcomeScreen
+import bg.evolution.ritam.ui.settings.BatterySection
 import bg.evolution.ritam.ui.settings.SettingsScreen
+import bg.evolution.ritam.ui.theme.FreeAccent
 import bg.evolution.ritam.ui.theme.RitamTheme
 import bg.evolution.ritam.ui.update.UpdateSheet
 import bg.evolution.ritam.update.ReleaseInfo
@@ -430,6 +432,8 @@ class ScreenshotTest {
 
     @Test @Config(qualifiers = "bg-w411dp-h1500dp-xxhdpi") fun bikeQuiet() =
         shot("120-bike-quiet", ThemeMode.DARK) { BikeContent(BikeState(BikeState.Link.QUIET, name = ebike, software = "21.11.0", offersMore = true), "AA:BB", listOf(PairedDevice("AA:BB", ebike, true)), onClose = {}, notes = bikeNotes) }
+    @Test fun batteryFree() = shot("125-battery-free", ThemeMode.DARK) { Column(Modifier.padding(20.dp)) { BatterySection(true, listOf("…"), FreeAccent) } }
+    @Test fun batteryLimited() = shot("126-battery-limited", ThemeMode.LIGHT) { Column(Modifier.padding(20.dp)) { BatterySection(false, emptyList(), FreeAccent) } }
     @Test fun bikeDetails() = shot("121-bike-details", ThemeMode.LIGHT) { Column(Modifier.padding(20.dp)) { Details(bikeNotes, opened = true) } }
     @Test @Config(qualifiers = NARROW) fun homeBikeQuiet() = homeBike("122-home-bike-quiet", bike = BikeState(BikeState.Link.QUIET, name = ebike))
 

@@ -118,6 +118,15 @@ class HeartRateMonitor(private val context: Context) {
     private fun open(address: String) {
         val device: BluetoothDevice = runCatching { manager?.adapter?.getRemoteDevice(address) }.getOrNull() ?: return
         gatt = runCatching { device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE) }.getOrNull()
+        // Bluetooth is switched off: it may be on again in a while.
+        if (gatt == null) openLater(address)
+    }
+
+    private fun openLater(address: String) {
+        val delay = (2_000L * (1 + retries)).coerceAtMost(15_000)
+        retries++
+        main.removeCallbacksAndMessages(RECONNECT_TOKEN)
+        main.postAtTime({ if (wanted == address && gatt == null) open(address) }, RECONNECT_TOKEN, SystemClock.uptimeMillis() + delay)
     }
 
     @SuppressLint("MissingPermission")
@@ -141,9 +150,7 @@ class HeartRateMonitor(private val context: Context) {
                 val address = wanted ?: return
                 _state.value = _state.value.copy(connection = HeartRateState.Connection.LOST, bpm = null)
                 // Out of range for a moment, or the watch stopped broadcasting: try again.
-                val delay = (2_000L * (1 + retries)).coerceAtMost(15_000)
-                retries++
-                main.postAtTime({ if (wanted == address && gatt == null) open(address) }, RECONNECT_TOKEN, SystemClock.uptimeMillis() + delay)
+                openLater(address)
             }
         }
 

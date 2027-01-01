@@ -428,6 +428,8 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     suspend fun setUpdateLater(version: String?, until: Long) = edit { it[K.updateLater] = version.orEmpty(); it[K.updateLaterUntil] = until }
     suspend fun setHealthConnect(v: Boolean) = edit { it[K.healthConnect] = v }
     suspend fun dismissBatteryTip() = edit { it[K.batteryTip] = true }
+    /** The phone has slept during a workout: the tip is worth reading again. */
+    suspend fun showBatteryTip() = edit { it[K.batteryTip] = false }
     suspend fun setLanguage(v: AppLanguage) = edit { it[K.language] = v.name }
     suspend fun setIntro(v: IntroStyle) = edit { it[K.intro] = v.name }
     suspend fun setOnboardingDone(v: Boolean) = edit { it[K.onboardingDone] = v; if (!v) it[K.tipsSeen] = emptySet() }
