@@ -12,16 +12,27 @@ package bg.evolution.ritam.sensors
  *
  * Most numbers are sent only while somebody has ordered them ([order]); a [question] is answered once.
  *
+ * The bike asks the phone, too ([Ask]). When it is turned on it wants to know whether the phone can
+ * follow its start and then tells how far it is. A phone that listens without answering ([reply]) is
+ * given up: the channel stays silent until the bike is turned off and on. Found by Truuplei
+ * (github.com/rweijnen/bosch-bes3-reader/pull/3), confirmed on a bike by redundo.app.
+ *
  * Keeps the beginning of a message that goes on in the next frame, so there is one per connection.
  */
 class BikeBus {
     /**
      * [numbers]: what was told for the rider, by address, as it came; [messages]: all that came,
      * whatever about; [refused]: which addresses weren't answered, and why, by the bike's own number;
-     * [taken]: the addresses whose [order] was accepted.
+     * [taken]: the addresses whose [order] was accepted; [asks]: what the bike wants from the phone.
      */
-    class Told(val data: BikeData, val numbers: Map<Int, Long>, val messages: Int, val refused: Map<Int, Int>, val taken: Set<Int>) {
+    class Told(val data: BikeData, val numbers: Map<Int, Long>, val messages: Int, val refused: Map<Int, Int>, val taken: Set<Int>, val asks: List<Ask>) {
         val speed get() = SPEED in numbers || SPEED_TRUE in numbers
+    }
+
+    /** The bike asks the phone for what it keeps at address [id], or writes [value] there. [from], [what] and [turn] belong in the [reply]. */
+    class Ask(val id: Int, val value: Long?, internal val from: Int, internal val what: Int, internal val turn: Int) {
+        /** The bike has started and tells everything from now on. */
+        val started get() = id == STAGE && what == A_CHANGE && value == LAST_STAGE
     }
 
     private var begun = ByteArray(0)
@@ -41,6 +52,7 @@ class BikeBus {
         val numbers = LinkedHashMap<Int, Long>()
         val refused = LinkedHashMap<Int, Int>()
         val taken = LinkedHashSet<Int>()
+        val asks = ArrayList<Ask>()
         var messages = 0
         var at = 0
         while (at + 2 <= packet.size) {
@@ -55,8 +67,12 @@ class BikeBus {
                 } else {
                     begun = ByteArray(0)
                     val no = refusal(message)
+                    val ask = asked(message)
                     if (no != null) {
                         refused[no.first] = no.second
+                    } else if (ask != null) {
+                        messages++
+                        asks += ask
                     } else {
                         messages++
                         if (isTaken(message)) taken += address(message) or TOLD_BY_ITSELF
@@ -66,7 +82,7 @@ class BikeBus {
             }
             at = end
         }
-        return Told(d, numbers, messages, refused, taken)
+        return Told(d, numbers, messages, refused, taken, asks)
     }
 
     private fun address(m: ByteArray) = (m[0].toInt() and 0xFF shl 8) or (m[1].toInt() and 0xFF)
@@ -74,6 +90,16 @@ class BikeBus {
     /** The address and the reason, when [m] says that Ritam doesn't get what it asked for. */
     private fun refusal(m: ByteArray): Pair<Int, Int>? =
         if (m.size == 6 && address(m) and TOLD_BY_ITSELF == 0 && m[2] == REFUSED && m[3] == ME) (address(m) or TOLD_BY_ITSELF) to m[5].toInt() else null
+
+    /** Set apart from an answer by what it is about: answers are for [ME], and their kinds are odd numbers. */
+    private fun asked(m: ByteArray): Ask? {
+        if (m.size < 5 || address(m) and TOLD_BY_ITSELF != 0 || m[2].toInt() and 0x7F != PHONE || m[3] == ME) return null
+        val what = m[4].toInt() and 0xFF shr 4
+        if (what and 1 != 0) return null
+        val fields = HashMap<Int, Long>()
+        val value = if (BikeLiveData.numbers(m.copyOfRange(5, m.size), fields::put)) fields[1] else null
+        return Ask((PHONE shl 8) or (m[3].toInt() and 0xFF), value, address(m), what, m[4].toInt() and 0x0F)
+    }
 
     private fun isTaken(m: ByteArray) =
         m.size >= 5 && address(m) and TOLD_BY_ITSELF == 0 && m[2] == ANSWERED && m[3] == ME && m[4].toInt() shr 4 == AN_ORDER + 1
@@ -206,6 +232,31 @@ class BikeBus {
         private const val LONGEST = 4_096
         /** The reason with which a bike that is still starting refuses; the others are for good. */
         const val NOT_READY = 3
+
+        /** The phone's own addresses begin with this. At one it says what it can do, at the other the bike writes how far its start is. */
+        private const val PHONE = 0x40
+        const val ABLE = 0x40AA
+        const val STAGE = 0x40A9
+        private const val LAST_STAGE = 9L
+        private const val A_QUESTION = 0
+        private const val A_CHANGE = 2
+
+        /**
+         * What a phone with eBike Flow says to [ask], as far as Ritam can say it: that it follows the
+         * bike's start, and that it has heard how far that is. Null for everything else, which is Flow's to answer.
+         */
+        fun reply(ask: Ask): ByteArray? {
+            val content = when {
+                ask.id == ABLE && ask.what == A_QUESTION -> byteArrayOf(0x18, 1)
+                ask.id == STAGE && ask.what == A_CHANGE -> ByteArray(0)
+                else -> return null
+            }
+            val to = ask.from or TOLD_BY_ITSELF
+            return byteArrayOf(0x30, (5 + content.size).toByte(), PHONE.toByte(), ask.id.toByte(), (to shr 8).toByte(), to.toByte(), (ask.what + 1 shl 4 or ask.turn).toByte()) + content
+        }
+
+        /** How eBike Flow opens the channel: the version it speaks, and that the bike needn't wait for leave to go on telling. */
+        val OPENING = listOf(byteArrayOf(0x10, 2, 1, 3), byteArrayOf(0x10, 2, 3, MESSAGES.toByte()))
 
         /** The question for one number; [turn] tells the answers to several questions apart. */
         fun question(address: Int, turn: Int): ByteArray = request(address, turn, 0)

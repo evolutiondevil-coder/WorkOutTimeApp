@@ -31,6 +31,20 @@ class BikeBusTest {
         assertThat(t.numbers).containsExactly(BikeBus.MODE, 3L, BikeBus.SPEED, 923L, BikeBus.CADENCE, 90L, BikeBus.RIDER_POWER, 236L, BikeBus.BATTERY, 93L, BikeBus.ODOMETER, 3_156_363L).inOrder()
     }
 
+    /** Two that were recorded on a bike, and the two that it asks when it is turned on. */
+    @Test fun whatTheBikeAsks() {
+        fun asks(vararg m: Int) = BikeBus().merge(BikeData(), BusMessage.frame(BusMessage.bytes(*m))).asks
+        assertThat(asks(0x21, 0x50, 0xC0, 0x9F, 0x02).single().id).isEqualTo(0x409F)
+        assertThat(BikeBus.reply(asks(0x21, 0x50, 0xC0, 0x9C, 0x41).single())).isNull()
+        assertThat(BikeBus.reply(asks(0x21, 0x06, 0x40, 0xAA, 0x03).single())).isEqualTo(BusMessage.bytes(0x30, 7, 0x40, 0xAA, 0xA1, 0x06, 0x13, 0x18, 0x01))
+        val stage = asks(0x21, 0x06, 0xC0, 0xA9, 0x24, 8, 9).single()
+        assertThat(stage.started).isTrue()
+        assertThat(BikeBus.reply(stage)).isEqualTo(BusMessage.bytes(0x30, 5, 0x40, 0xA9, 0xA1, 0x06, 0x34))
+        assertThat(asks(0x21, 0x06, 0xC0, 0xA9, 0x24, 8, 5).single().started).isFalse()
+        // Answers, refusals and what it tells by itself are none.
+        assertThat(asks(0x20, 0xE2, 0xC1, 0x80, 0x72) + asks(0x22, 0x1F, 0xC0, 0x80, 0x52, 0x0A, 0) + asks(0x18, 0x5D, 0x40, 0x80, 0x10, 4) + asks(0x98, 0x09, 0x40, 0xAA, 0x02)).isEmpty()
+    }
+
     @Test fun zeroIsLeftOut() {
         val riding = BikeData(20.0, 80, 150, 93, 1_000, false)
         assertThat(read(BusMessage.speed(0.0), BusMessage.of(BikeBus.CADENCE, 0), BusMessage.of(BikeBus.RIDER_POWER, 0), from = riding)).isEqualTo(BikeData(0.0, 0, 0, 93, 1_000, true))
