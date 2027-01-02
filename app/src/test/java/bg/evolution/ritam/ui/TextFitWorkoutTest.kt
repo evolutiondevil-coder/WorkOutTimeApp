@@ -61,7 +61,7 @@ class TextFitWorkoutTest : TextFit() {
     ).let {
         if (link == BikeState.Link.IDLE) it
         else it.copy(
-            rangeKm = 128, odometerM = 104_213_777, motorPower = 1_250.takeIf { link == BikeState.Link.LIVE }, riderShare = 38, mode = "".takeIf { link == BikeState.Link.LIVE },
+            rangeKm = 128, odometerM = 104_213_777, bikeM = 112_000, bikeMs = 40_754_000, bikeAvg = 28.4, bikeAheadM = 102_012.0, motorPower = 1_250.takeIf { link == BikeState.Link.LIVE }, riderShare = 38, mode = "".takeIf { link == BikeState.Link.LIVE },
             modes = listOf("", "ECO", "TOUR+", "eMTB", "TURBO").map { m -> RideMode(m, 22_439.0, 3_000_000) },
         )
     }

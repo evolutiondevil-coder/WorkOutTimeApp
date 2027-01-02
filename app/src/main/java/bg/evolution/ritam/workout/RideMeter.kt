@@ -3,6 +3,7 @@ package bg.evolution.ritam.workout
 import bg.evolution.ritam.data.RideMode
 import bg.evolution.ritam.data.RideSample
 import bg.evolution.ritam.sensors.BikeData
+import bg.evolution.ritam.sensors.BikeTrip
 import kotlin.math.roundToInt
 
 /**
@@ -103,6 +104,28 @@ class RideMeter(usual: Double? = null) {
             if (series.isNotEmpty()) series.append(',')
             RideSample(sec, speedKmh, bike?.riderPower, bike?.cadence).write(series)
         }
+    }
+
+    /**
+     * [ms] and [metres] of the ride were taken over from the bike; now it is at [activeMs] and
+     * [distanceM]. With [trip], what the bike says about them counts, too.
+     */
+    fun takeOver(ms: Long, metres: Double, activeMs: Long, distanceM: Double, trip: BikeTrip?) {
+        lastMs = activeMs
+        lastM = distanceM
+        range.shift(metres)
+        climb.moved()
+        if (trip == null) return
+        trip.maxKmh?.let { maxSpeedKmh = maxOf(maxSpeedKmh, it) }
+        trip.maxPower?.let { maxPower = maxOf(maxPower, it) }
+        trip.avgCadence?.let { turnsMs += it * ms.toDouble(); cadenceMs += ms }
+        val watts = trip.avgPower ?: return
+        joules += watts * ms / 1000.0
+        poweredMs += ms
+        val share = trip.riderShare ?: return
+        riderPart += watts * ms / 1000.0
+        motorPart += watts * ms / 1000.0 * (100 - share) / share
+        bothMs += ms
     }
 
     /** Whether the battery has just fallen to one of the [LOW] marks. How it is at the start is told anyway. */

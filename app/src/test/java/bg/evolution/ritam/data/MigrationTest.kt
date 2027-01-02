@@ -44,7 +44,7 @@ class MigrationTest {
     }
 
     @Test fun earlierJournalsAreKept() {
-        for (version in 1..3) {
+        for (version in 1..4) {
             oldJournal(version)
             val db = AppDatabase.create(context)
             try {

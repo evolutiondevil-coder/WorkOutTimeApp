@@ -22,7 +22,11 @@ data class GeoFix(
 data class RoutePoint(val activeMs: Long, val lat: Double, val lon: Double, val altitude: Double?, val segment: Int, val wallMs: Long = 0)
 
 /** A distance milestone was passed: [markM] metres at [atMs] on the workout clock. */
-data class DistanceMark(val markM: Int, val atMs: Long, val splitMs: Long, val stepM: Int)
+data class DistanceMark(
+    val markM: Int, val atMs: Long, val splitMs: Long, val stepM: Int,
+    /** False when a part of the last [stepM] wasn't seen here, so that [splitMs] says nothing. */
+    val whole: Boolean = true,
+)
 
 object Geo {
     private const val EARTH_RADIUS_M = 6_371_008.8
@@ -42,6 +46,15 @@ object Geo {
 class MarkCounter(val stepM: Int) {
     private var lastIndex = 0
     private var lastAtMs = 0L
+    private var whole = true
+
+    /** The total jumps to [toM]: the multiples in between were passed, nobody knows when. */
+    fun jump(toM: Double, atMs: Long) {
+        if (stepM <= 0) return
+        lastIndex = (toM / stepM).toInt()
+        lastAtMs = atMs
+        whole = false
+    }
 
     fun advance(fromM: Double, toM: Double, fromMs: Long, toMs: Long): List<DistanceMark> {
         if (stepM <= 0 || toM <= fromM) return emptyList()
@@ -51,7 +64,8 @@ class MarkCounter(val stepM: Int) {
             val mark = lastIndex * stepM
             val f = ((mark - fromM) / (toM - fromM)).coerceIn(0.0, 1.0)
             val at = fromMs + ((toMs - fromMs) * f).toLong()
-            out += DistanceMark(mark, at, at - lastAtMs, stepM)
+            out += DistanceMark(mark, at, at - lastAtMs, stepM, whole)
+            whole = true
             lastAtMs = at
         }
         return out
@@ -169,6 +183,16 @@ class DistanceTracker(
         told = false
         still = false
         return countGps(activeMs)
+    }
+
+    /** [metres] more, ridden without being seen here and known from the bike. No mark is given for them. */
+    fun takeOver(metres: Double, activeMs: Long) {
+        if (metres <= 0) return
+        distanceM += metres
+        countedAt = activeMs
+        announce.jump(distanceM, activeMs)
+        kilometres.jump(distanceM, activeMs)
+        window.clear()
     }
 
     private fun countGps(atMs: Long): Result {

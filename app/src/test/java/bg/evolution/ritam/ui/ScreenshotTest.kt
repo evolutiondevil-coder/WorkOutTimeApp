@@ -26,6 +26,7 @@ import bg.evolution.ritam.data.RideMode
 import bg.evolution.ritam.data.RideSample
 import bg.evolution.ritam.sensors.BikeData
 import bg.evolution.ritam.sensors.BikeState
+import bg.evolution.ritam.sensors.BikeTrip
 import bg.evolution.ritam.sensors.PairedDevice
 import bg.evolution.ritam.ui.settings.BikeContent
 import bg.evolution.ritam.ui.settings.Details
@@ -402,6 +403,12 @@ class ScreenshotTest {
 
     @Test fun homeBikeNew() = homeBike("100-home-bike")
     @Test fun homeBikeLive() = homeBike("101-home-bike-live", bike = BikeState(BikeState.Link.LIVE, riding, ebike))
+    private val ridden = riding.copy(trip = BikeTrip(754, riding.odometerM!! - 3_012, System.currentTimeMillis() - 1_800_000, 14.4, 31.2))
+    @Test fun homeBikeRidden() = homeBike("136-home-bike-ridden", bike = BikeState(BikeState.Link.LIVE, ridden, ebike))
+    @Test @Config(qualifiers = NARROW) fun homeBikeRiddenNarrow() = homeBike("137-home-bike-ridden-narrow", ThemeMode.LIGHT, BikeState(BikeState.Link.LIVE, ridden, ebike))
+    @Test @Config(qualifiers = "bg-w411dp-h1400dp-xhdpi") fun bikeLiveRidden() = bikeShot("138-bike-live-ridden", BikeState(BikeState.Link.LIVE, ridden, ebike), "AA:BB")
+    @Test @Config(qualifiers = "bg-w411dp-h1100dp-xhdpi") fun bikePageAhead() = rideShot("139-bike-page-ahead", page = 1) { copy(bikeM = 13_420, bikeMs = 3_221_000, bikeAvg = 15.0, bikeAheadM = 3_012.0) }
+    @Test fun rideTakenSummary() = shot("140-ride-taken", advanceMs = 4_000) { rideDetail().let { WorkoutDetailContent(it.copy(workout = it.workout.copy(takenM = 3_012.0, takenMs = 754_000)), fresh = false, onClose = {}, onDelete = {}) } }
     @Test @Config(qualifiers = NARROW) fun homeBikeNarrowLight() = homeBike("102-home-bike-narrow-light", ThemeMode.LIGHT, BikeState(BikeState.Link.SEARCHING, name = ebike))
     @Test fun ride() = rideShot("103-ride", said = "Десет километра. Време от старта: двадесет и девет минути. Средна скорост: двадесет и един километра в час.")
     @Test @Config(qualifiers = NARROW) fun rideNarrow() = rideShot("104-ride-narrow")

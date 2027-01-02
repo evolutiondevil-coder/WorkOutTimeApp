@@ -97,6 +97,8 @@ data class AppSettings(
     val bikeName: String? = null,
     /** The rider agreed that the bike is asked over the channel of eBike Flow, too. */
     val bikeMayAsk: Boolean = false,
+    /** How far the bike's own ride is in the journal (see [bg.evolution.ritam.workout.BikeMark]). */
+    val bikeMark: String? = null,
     // Look
     val theme: ThemeMode = ThemeMode.DARK,
     val autoUpdate: Boolean = true,
@@ -216,6 +218,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         val bikeAddress = stringPreferencesKey("bike_address")
         val bikeName = stringPreferencesKey("bike_name")
         val bikeMayAsk = booleanPreferencesKey("bike_may_ask")
+        val bikeMark = stringPreferencesKey("bike_mark")
         val theme = stringPreferencesKey("theme")
         val autoUpdate = booleanPreferencesKey("auto_update")
         val updateLater = stringPreferencesKey("update_later")
@@ -327,6 +330,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
             bikeAddress = p[K.bikeAddress]?.takeIf { it.isNotBlank() },
             bikeName = p[K.bikeName]?.takeIf { it.isNotBlank() },
             bikeMayAsk = p[K.bikeMayAsk] ?: d.bikeMayAsk,
+            bikeMark = p[K.bikeMark],
             theme = p[K.theme]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: d.theme,
             autoUpdate = p[K.autoUpdate] ?: d.autoUpdate,
             updateLater = p[K.updateLater]?.takeIf { it.isNotBlank() },
@@ -423,6 +427,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         if (address == null) it.remove(K.bikeMayAsk)
     }
     suspend fun setBikeMayAsk(v: Boolean) = edit { it[K.bikeMayAsk] = v }
+    suspend fun setBikeMark(v: String?) = edit { if (v == null) it.remove(K.bikeMark) else it[K.bikeMark] = v }
     suspend fun setTheme(v: ThemeMode) = edit { it[K.theme] = v.name }
     suspend fun setAutoUpdate(v: Boolean) = edit { it[K.autoUpdate] = v }
     suspend fun setUpdateLater(version: String?, until: Long) = edit { it[K.updateLater] = version.orEmpty(); it[K.updateLaterUntil] = until }

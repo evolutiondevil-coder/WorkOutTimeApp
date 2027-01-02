@@ -12,7 +12,7 @@ class RangeMeter(
     var usual: Double? = null,
 ) {
     /** Where on the way the battery stood at how many percent. */
-    private class Point(val m: Double, val percent: Double)
+    private class Point(var m: Double, val percent: Double)
 
     private val points = ArrayDeque<Point>()
     private var lastM = 0.0
@@ -44,6 +44,13 @@ class RangeMeter(
         if (before == null) return mine
         val trust = (measuredM / TRUST_M).coerceIn(0.0, 1.0)
         return mine * trust + before * (1 - trust)
+    }
+
+    /** The way is [metres] longer than it was: what was measured on it stays as it is. */
+    fun shift(metres: Double) {
+        points.forEach { it.m += metres }
+        lastM += metres
+        chargeAtM += metres
     }
 
     /** The bike shows [battery] percent at [distanceM] of the ride; [charge] is the same with its decimals, when it tells them. */
@@ -93,11 +100,13 @@ class RangeMeter(
         /** What the last rides took, in percent per kilometre. */
         fun usual(rides: List<WorkoutEntity>): Double? {
             val r = rides.asSequence()
-                .filter { it.activity == ActivityType.BIKE && it.distanceM >= 3_000 && it.used >= 3 }
+                .filter { it.activity == ActivityType.BIKE && it.measuredM >= 3_000 && it.used >= 3 }
                 .sortedByDescending { it.startedAt }.take(5).toList()
-            return if (r.isEmpty()) null else r.sumOf { it.used } * 1000 / r.sumOf { it.distanceM }
+            return if (r.isEmpty()) null else r.sumOf { it.used } * 1000 / r.sumOf { it.measuredM }
         }
 
+        /** What was ridden before the battery was watched, says nothing about it. */
+        private val WorkoutEntity.measuredM: Double get() = distanceM - (takenM ?: 0.0)
         private val WorkoutEntity.used: Int get() = (batteryStart ?: 0) - (batteryEnd ?: batteryStart ?: 0)
     }
 }

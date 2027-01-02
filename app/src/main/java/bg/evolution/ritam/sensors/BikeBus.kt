@@ -108,6 +108,16 @@ class BikeBus {
             MODE -> if ((value != null || !answer) && v in 0 until MOST_MODES) d.copy(mode = v.toInt()) else null
             MOTOR_POWER -> if ((value != null || !answer) && v in 0..5_000) d.copy(motorPower = v.toInt()) else null
             ODOMETER -> if (value in 0L..0xFFFFFFFFL) d.copy(odometerM = v) else null
+            // An answer without a number doesn't mean zero here either; told by itself, it does.
+            TRIP_TIME -> if ((value != null || !answer) && v in 0..LONGEST_TRIP) d.copy(trip = d.trip.at(v)) else null
+            TRIP_FROM -> if (value in 1L..0xFFFFFFFFL) d.copy(trip = d.trip.copy(fromM = v)) else null
+            TRIP_START -> started(v)?.let { d.copy(trip = d.trip.copy(startedAt = it)) }
+            TRIP_AVG_SPEED -> if ((value != null || !answer) && v in 0..20_000) d.copy(trip = d.trip.copy(avgKmh = v / 100.0)) else null
+            TRIP_MAX_SPEED -> if ((value != null || !answer) && v in 0..20_000) d.copy(trip = d.trip.copy(maxKmh = v / 100.0)) else null
+            TRIP_AVG_POWER -> if (value in 1L..5_000L) d.copy(trip = d.trip.copy(avgPower = v.toInt())) else null
+            TRIP_MAX_POWER -> if (value in 1L..5_000L) d.copy(trip = d.trip.copy(maxPower = v.toInt())) else null
+            TRIP_AVG_CADENCE -> if (value in 1L..600L) d.copy(trip = d.trip.copy(avgCadence = (v / 2).toInt())) else null
+            TRIP_SHARE -> if (value in 1L..100L) d.copy(trip = d.trip.copy(riderShare = v.toInt())) else null
             else -> null
         }
         if (new != null) numbers[told] = v
@@ -138,6 +148,12 @@ class BikeBus {
         return (e / one - kept).coerceIn(0.0, 100.0)
     }
 
+    /** The ride at [sec] seconds; fewer than before means that the bike has begun a new one. */
+    private fun BikeTrip.at(sec: Long): BikeTrip = if (sec + 5 < (movingSec ?: 0)) BikeTrip(movingSec = sec) else copy(movingSec = sec)
+
+    /** Seconds since 1970, sent in the way for numbers that may be negative, which is twice as much. */
+    private fun started(v: Long): Long? = (if (v > 3_000_000_000) v / 2 else v).takeIf { it in 1_600_000_000..3_000_000_000 }?.times(1000)
+
     /** The bike tells two kinds of its mode eMTB apart that mean the same to the rider. */
     private fun tidy(name: String) = name.filter { it >= ' ' && it !in SEPARATORS }.removeSuffix("-shortcrank").trim().take(12)
 
@@ -158,6 +174,23 @@ class BikeBus {
         const val MODE_NAMES = 0x980D
         const val MODE_SHORT_NAMES = 0x980C
 
+        /**
+         * The bike's own count of the ride ([BikeTrip]): seconds in motion, the odometer and the time
+         * at its beginning, hundredths of km/h, watts, half turns, percent. In the recordings of
+         * RobbyPee (github.com/RobbyPee/Bosch-Smart-System-Ebike-Garmin-Android) average speed times
+         * seconds is, to the metre, the odometer less where it began.
+         */
+        const val TRIP_TIME = 0xA243
+        const val TRIP_FROM = 0xA245
+        const val TRIP_START = 0xA242
+        const val TRIP_AVG_SPEED = 0xA246
+        const val TRIP_MAX_SPEED = 0xA247
+        const val TRIP_AVG_CADENCE = 0xA248
+        const val TRIP_AVG_POWER = 0xA24A
+        const val TRIP_MAX_POWER = 0xA24B
+        const val TRIP_SHARE = 0xA254
+
+        private const val LONGEST_TRIP = 10_000_000L
         private const val MOST_MODES = 9
         /** The journal puts these between the names. */
         private const val SEPARATORS = "|:,"

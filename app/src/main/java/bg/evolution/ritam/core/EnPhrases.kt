@@ -184,6 +184,9 @@ object EnPhrases : SpeechPhrases {
 
     override fun battery(percent: Int): String = "Battery: $percent percent."
 
+    override fun tookOver(ms: Long, meters: Double): String =
+        "Carrying on from the bike’s own count. Total time: " + duration(ms) + ". Distance: " + distanceRounded(meters) + "."
+
     override val BIKE_LOST = "Bike disconnected."
     override val START = "Go!"
     override val PAUSE = "Paused."

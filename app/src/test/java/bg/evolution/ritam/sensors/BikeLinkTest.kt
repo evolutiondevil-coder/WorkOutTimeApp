@@ -307,7 +307,7 @@ class BikeLinkTest {
         assertThat(questions.map { it.dropLast(1) }).containsExactly(question(BikeBus.BATTERY_SHOWN), order(BikeBus.BATTERY_SHOWN), order(BikeBus.SPEED), order(BikeBus.ODOMETER), order(BikeBus.CADENCE), order(BikeBus.RIDER_POWER)).inOrder()
         // It stands for a long time and has nothing new to tell, and is still there.
         repeat(120) { pass(1_000); assertThat(link.state.value.data).isEqualTo(standing) }
-        assertThat(questions.size).isLessThan(90)
+        assertThat(questions.size).isLessThan(105)
         // Off it goes; what changes is told at once, without a question.
         bike.speed = 21.4; bike.tell(BikeBus.SPEED); bike.change(BikeBus.CADENCE, 148); bike.change(BikeBus.RIDER_POWER, 118); bike.change(BikeBus.ODOMETER, 2_570_061)
         assertThat(link.state.value.data).isEqualTo(BikeData(21.4, 74, 118, 29, 2_570_061, false))
@@ -362,6 +362,36 @@ class BikeLinkTest {
         repeat(120) { pass(500); bike.change(BikeBus.ODOMETER, 2_570_200L + 3 * it); bike.tell(BikeBus.SPEED) }
         assertThat(questions.size - before).isLessThan(12)
         assertThat(questions.filter { it.startsWith(order(BikeBus.MODE)) || it.startsWith(question(BikeBus.MODE_NAMES)) }).hasSize(2)
+    }
+
+    /** The ride that began before the phone came: known within seconds, and again after it was set back on the bike. */
+    @Test fun whatWasRiddenBefore() {
+        mayAsk = true
+        val bike = Bus().apply {
+            numbers += mapOf(BikeBus.TRIP_TIME to 754L, BikeBus.TRIP_FROM to 2_567_056L, BikeBus.TRIP_START to 1_798_900_000L * 2, BikeBus.TRIP_AVG_SPEED to 1_432L, BikeBus.TRIP_MAX_SPEED to 3_120L)
+        }
+        link.hold(this)
+        upTo(ByteArray(0), bus = bus)
+        pass(6_000)
+        val d = { link.state.value.data }
+        assertThat(d().trip).isEqualTo(BikeTrip(754, 2_567_056, 1_798_900_000_000, 14.32, 31.2))
+        assertThat(d().tripM).isEqualTo(3_000)
+        bike.change(BikeBus.TRIP_TIME, 755)
+        assertThat(d().trip.movingSec).isEqualTo(755)
+        // Standing for a while, it is asked for its speed to see that it is there, hardly for the rest, and nothing is lost.
+        val before = questions.size
+        pass(60_000)
+        assertThat(questions.size - before).isLessThan(42)
+        assertThat(questions.count { it.startsWith(question(BikeBus.TRIP_FROM)) || it.startsWith(question(BikeBus.TRIP_TIME)) }).isLessThan(5)
+        assertThat(d().trip.movingSec).isEqualTo(755)
+        bike.numbers[BikeBus.TRIP_FROM] = 2_570_056
+        bike.change(BikeBus.TRIP_TIME, 0)
+        // At its very beginning nothing is ridden yet, wherever that was.
+        assertThat(d().tripM).isEqualTo(0)
+        pass(5_000)
+        assertThat(d().tripM).isEqualTo(0)
+        // Only questions and orders ever go out, and none of them is about setting anything back.
+        assertThat(questions.none { " a2 4f " in it || " 22 4f " in it }).isTrue()
     }
 
     /** What isn't one of the numbers for the rider doesn't make a silent bike a talking one. */

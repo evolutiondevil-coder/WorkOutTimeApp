@@ -149,6 +149,8 @@ import bg.evolution.ritam.ui.components.rememberTicker
 import bg.evolution.ritam.ui.components.sheetColor
 import bg.evolution.ritam.core.TIME_STEPS
 import bg.evolution.ritam.ui.theme.Accent
+import bg.evolution.ritam.ui.settings.PillButton
+import bg.evolution.ritam.ui.theme.BikeAccent
 import bg.evolution.ritam.ui.theme.LocalRitam
 import bg.evolution.ritam.ui.theme.NumberStyle
 import bg.evolution.ritam.ui.theme.RestAccent
@@ -243,12 +245,14 @@ class WorkoutActions(
     val tellEvery: (Int) -> Unit = {},
     /** Out of the countdown. */
     val cancelStart: () -> Unit = discard,
+    /** What the bike has ridden before this workout is to count, too. */
+    val takeFromBike: () -> Unit = {},
 )
 
 @Composable
 private fun LocalController(graph: AppGraph) = remember(graph) {
     val w = graph.workout
-    WorkoutActions(w::pause, w::resume, w::lap, { w.finish() }, w::discard, w::skipCountdown, w::next, { w.extend() }, w::reset, w::tellTimeEvery, w::cancelStart)
+    WorkoutActions(w::pause, w::resume, w::lap, { w.finish() }, w::discard, w::skipCountdown, w::next, { w.extend() }, w::reset, w::tellTimeEvery, w::cancelStart, w::takeFromBike)
 }
 
 @Composable
@@ -343,7 +347,7 @@ internal fun rememberRewind(live: LiveWorkout): Rewind {
 private fun Dial(live: LiveWorkout, ticker: State<Long>, accent: Accent, actions: WorkoutActions, startPage: Int, modifier: Modifier) {
     val pagesOf = buildList<@Composable () -> Unit> {
         add { Ring(live, ticker, accent, actions, Modifier.fillMaxSize()) }
-        if (live.activity == ActivityType.BIKE && (live.usesGps || live.bikeLink != BikeState.Link.IDLE)) add { BikePage(live, Modifier.fillMaxSize()) }
+        if (live.activity == ActivityType.BIKE && (live.usesGps || live.bikeLink != BikeState.Link.IDLE)) add { BikePage(live, actions.takeFromBike, Modifier.fillMaxSize()) }
         if (live.usesGps) add { LiveRoute(live, accent, Modifier.fillMaxSize()) }
     }
     if (pagesOf.size == 1 || live.status == WorkoutStatus.COUNTDOWN) {
@@ -388,7 +392,7 @@ private fun Ring(live: LiveWorkout, ticker: State<Long>, accent: Accent, actions
 
 /** What the bike and the hill have to say besides the main numbers under the clock. */
 @Composable
-private fun BikePage(live: LiveWorkout, modifier: Modifier) = LimitedLetters(1.15f) {
+private fun BikePage(live: LiveWorkout, onTake: () -> Unit, modifier: Modifier) = LimitedLetters(1.15f) {
     val scroll = rememberScrollState()
     fun metres(m: Int?) = m?.let { Fmt.int(it) } ?: "–"
     val slope = Tile(tr("Наклон", "Gradient"), live.gradient?.let { if (it > 0) "+$it" else "$it" } ?: "–", "%")
@@ -423,6 +427,21 @@ private fun BikePage(live: LiveWorkout, modifier: Modifier) = LimitedLetters(1.1
             if (live.modes.isNotEmpty()) {
                 Spacer(Modifier.height(7.dp))
                 ModesBar(live.modes, Modifier.padding(horizontal = 12.dp))
+            }
+            live.bikeAheadM?.let {
+                Spacer(Modifier.height(9.dp))
+                Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                    PillButton(tr("Добави още ${Fmt.km(it, 1)} км от велосипеда", "Add ${Fmt.km(it, 1)} km more from the bike"), BikeAccent, onTake)
+                }
+            }
+            if (live.bikeM != null && live.bikeMs != null) {
+                Spacer(Modifier.height(7.dp))
+                // What its own display shows for this ride.
+                Row(Modifier.fillMaxWidth()) {
+                    Metric(Tile(tr("По велосипеда", "By the bike"), Fmt.km(live.bikeM.toDouble(), 1), Fmt.unitKm), big = false, Modifier.weight(1f))
+                    Metric(Tile(tr("В движение", "Moving"), Fmt.clock(live.bikeMs)), big = false, Modifier.weight(1f))
+                    Metric(Tile(tr("Средно", "Average"), kmh(live.bikeAvg), Fmt.unitKmh), big = false, Modifier.weight(1f))
+                }
             }
             live.odometerM?.let {
                 Spacer(Modifier.height(7.dp))

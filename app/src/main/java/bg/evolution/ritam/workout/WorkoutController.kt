@@ -27,6 +27,7 @@ import bg.evolution.ritam.data.WorkoutEntity
 import bg.evolution.ritam.sensors.Barometer
 import bg.evolution.ritam.sensors.BikeData
 import bg.evolution.ritam.sensors.BikeState
+import bg.evolution.ritam.sensors.BikeTrip
 import bg.evolution.ritam.sensors.DistanceTracker
 import bg.evolution.ritam.sensors.GeoFix
 import bg.evolution.ritam.sensors.HeartRateState
@@ -42,6 +43,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -93,6 +95,15 @@ data class LiveWorkout(
     /** All that the bike has ever ridden, in metres; and how many kilometres more the battery will do. */
     val odometerM: Long? = null,
     val rangeKm: Int? = null,
+    /** How much of the way and the time was taken over from the bike: ridden before the app was started. */
+    val takenM: Double = 0.0,
+    val takenMs: Long = 0,
+    /** The ride as the bike counts it itself: metres, milliseconds in motion, km/h. */
+    val bikeM: Long? = null,
+    val bikeMs: Long? = null,
+    val bikeAvg: Double? = null,
+    /** So many metres the bike has ridden that are in no workout yet; null when it is hardly any. */
+    val bikeAheadM: Double? = null,
     /** Metres climbed, metres above the sea, and how steep it is in percent. */
     val ascentM: Int? = null,
     val altitudeM: Int? = null,
@@ -201,6 +212,20 @@ class WorkoutController(private val graph: AppGraph) {
     private var bikeSince = 0L
     /** Whether the voice has said that the bike is connected; no longer after it said that it isn't. */
     private var bikeGreeted = false
+    /** The bike's own ride was looked at, and what came before this workout taken over or not. */
+    private var bikeAsked = false
+    /** Whether to take it over, when the rider has said so; otherwise only if it is of today. */
+    private val _fromBike = MutableStateFlow<Boolean?>(null)
+    val fromBike: StateFlow<Boolean?> = _fromBike.asStateFlow()
+    private var takeOver: Boolean? = null
+    /** Where this workout stood when the bike was last heard, to close the gap when it is back. */
+    private class Anchor(val at: BikeMark, val activeMs: Long, val metres: Double)
+    private var anchor: Anchor? = null
+    private var bikeWasAway = false
+    /** Up to where the bike's ride is in the journal, with this workout and without it. */
+    private var mark: BikeMark? = null
+    private var markBefore: BikeMark? = null
+    private var markWrites = 0
     /** A ride that hasn't begun to move isn't paused for standing still. */
     private var rolled = false
     private var gpsSpeed = 0.0
@@ -250,6 +275,10 @@ class WorkoutController(private val graph: AppGraph) {
         watchHr = null
         hrJob = scope.launch { graph.heartRate.state.collect { mergeHeartRate() } }
         bike = null; bikeLostAt = 0; bikeGreeted = false; gpsSpeedAt = 0
+        bikeAsked = false; bikeWasAway = false
+        takeOver = _fromBike.value
+        _fromBike.value = null
+        markBefore = markNow()
         if (type == ActivityType.BIKE && s.bikeAddress != null) {
             graph.bike.hold(this)
             bikeJob = scope.launch { graph.bike.state.collect(::onBike) }
@@ -321,6 +350,7 @@ class WorkoutController(private val graph: AppGraph) {
         }
         ride = if (live.activity == ActivityType.BIKE) RideMeter(usualUse) else null
         rolled = false
+        anchor = null
         gpsHeight = null
         paceCoach = if (live.targetPace > 0) PaceCoach(live.targetPace, s.paceToleranceSec) else null
         stepsExcluded = 0; stepsAtPause = 0; lastJumpMark = 0; slowSince = 0; fastFixes = 0
@@ -373,6 +403,9 @@ class WorkoutController(private val graph: AppGraph) {
             )
         }
         countFromZero()
+        // From zero means from zero: what was ridden before comes back only when asked for.
+        bikeAsked = true
+        putMark(markBefore)
         // These sensors go on counting; from here on is what counts.
         stepsExcluded = steps.steps
         stepsAtPause = steps.steps
@@ -437,8 +470,12 @@ class WorkoutController(private val graph: AppGraph) {
     }
 
     private fun onPaused(stood: Boolean = false) {
+        if (_state.value.activity == ActivityType.BIKE) keepMark()
         tracker?.newSegment(stood)
-        if (!stood) ride?.climb?.moved()
+        if (!stood) {
+            ride?.climb?.moved()
+            anchor = null
+        }
         stepsAtPause = steps.steps
     }
 
@@ -456,6 +493,7 @@ class WorkoutController(private val graph: AppGraph) {
         slowSince = 0
         if (talks()) say(Phrases.RESUME)
         countOdometer(now())
+        followBike(now())
         publish()
     }
 
@@ -521,6 +559,7 @@ class WorkoutController(private val graph: AppGraph) {
         if (e.status == WorkoutStatus.IDLE && before == 0L) return discard()
         val t = now()
         val wasRunning = e.status != WorkoutStatus.COUNTDOWN || before > 0
+        if (ride != null && e.status == WorkoutStatus.RUNNING) keepMark()
         e.finish(t)
         refresh(t, publishNow = false)
         stopSensors()
@@ -551,6 +590,7 @@ class WorkoutController(private val graph: AppGraph) {
             val final = _state.value
             if (final.earlierMs + final.accumulatedMs < 3_000) {
                 if (id > 0) journal.withLock { graph.repository.delete(id) }
+                putMark(markBefore)
                 _state.value = LiveWorkout()
             } else {
                 journal.withLock {
@@ -580,6 +620,7 @@ class WorkoutController(private val graph: AppGraph) {
         awake.release()
         graph.voice.stop()
         val id = _state.value.workoutId
+        if (_state.value.activity == ActivityType.BIKE) putMark(markBefore)
         _state.value = LiveWorkout()
         scope.launch {
             if (id > 0) journal.withLock { graph.repository.delete(id) } else awaitId().takeIf { it > 0 }?.let { graph.repository.delete(it) }
@@ -653,6 +694,7 @@ class WorkoutController(private val graph: AppGraph) {
                 if (s.chimes && live.breath == null && live.bio == null) signal(Sound.GO)
                 if (!hasPhase) say(Phrases.START, flush = true)
                 countOdometer(now())
+                followBike(now())
             }
             is EngineEvent.PhaseStarted -> if (ev.phase.kind.breath) {
                 breathCue(ev.phase, live.breath ?: continue, s)
@@ -790,14 +832,15 @@ class WorkoutController(private val graph: AppGraph) {
     private fun passed(r: DistanceTracker.Result) {
         for (k in r.kilometres) {
             val s = _state.value
-            val prev = s.kilometres.lastOrNull()
-            val split = Split(SplitKind.KILOMETER, k.markM / 1000, k.atMs, k.splitMs, k.markM.toDouble(), k.markM - (prev?.distanceM ?: 0.0))
+            // The rest of it was ridden before the app was started.
+            if (!k.whole) continue
+            val split = Split(SplitKind.KILOMETER, k.markM / 1000, k.atMs, k.splitMs, k.markM.toDouble(), k.stepM.toDouble())
             _state.update { it.copy(kilometres = it.kilometres + split) }
             if (s.workoutId > 0) write { graph.repository.addSplit(s.workoutId, split) }
         }
         for (m in r.marks) {
             if (settings.chimes) signal(Sound.MARK)
-            say(Phrases.distanceMark(m.markM, m.stepM, m.atMs, m.splitMs, speechStats(m.atMs), settings.speech, _state.value.activity))
+            say(Phrases.distanceMark(m.markM, m.stepM, m.atMs, m.splitMs, speechStats(m.atMs), settings.speech.let { if (m.whole) it else it.copy(split = false) }, _state.value.activity))
         }
     }
 
@@ -811,8 +854,10 @@ class WorkoutController(private val graph: AppGraph) {
             bike = b.data
             bikeLostAt = 0
             countOdometer(t)
+            followBike(t)
         } else if (bike != null) {
             bike = null
+            bikeWasAway = true
             bikeLostAt = t
             slowSince = 0
             tracker?.odometerLost(e.activeMs(t))?.let(::passed)
@@ -828,6 +873,106 @@ class WorkoutController(private val graph: AppGraph) {
         tracker?.onOdometer(e.activeMs(t), b.odometerM ?: return, standing = b.stands)?.let(::passed)
     }
 
+    /**
+     * Keeps this workout in step with the ride the bike counts by itself. What was ridden before the
+     * app was started is taken over as soon as the bike has told it; and when the bike was out of
+     * reach for a while, whatever the phone has missed meanwhile.
+     */
+    private fun followBike(t: Long) {
+        val e = engine?.takeIf { it.status == WorkoutStatus.RUNNING && it.phases.isEmpty() } ?: return
+        val b = bike ?: return
+        val at = BikeMark.of(b) ?: return
+        val way = tracker ?: return
+        val before = anchor
+        if (!bikeAsked) {
+            // Its answers come one by one, and a ride of last week is only known by when it began.
+            if (b.trip.startedAt == null && t - bikeSince < ANSWER_MS) return
+            bikeAsked = true
+            BikeMark.ridden(b, markBefore, System.currentTimeMillis())?.takeIf { it.much && (takeOver ?: it.fresh) }?.let { takeOver(it, e, t) }
+        } else if (bikeWasAway && before != null && BikeMark.same(before.at, at) && at.odometer >= before.at.odometer && at.sec >= before.at.sec) {
+            val metres = before.metres + (at.odometer - before.at.odometer) - way.distanceM
+            val ms = before.activeMs + (at.sec - before.at.sec) * 1000 - e.activeMs(t)
+            // A little is only how the two count; the clock never goes back.
+            add(if (metres > GAP_M) metres else 0.0, if (ms > GAP_MS) ms else 0, e, t, null)
+        }
+        bikeWasAway = false
+        anchor = Anchor(at, e.activeMs(t), way.distanceM)
+    }
+
+    /** Puts what the bike has ridden so far in front of this workout. */
+    private fun takeOver(r: Ridden, e: WorkoutEngine, t: Long): Boolean {
+        val metres = r.metres - (tracker?.distanceM ?: 0.0)
+        if (metres < Ridden.LEAST_M) return false
+        val ms = (r.ms - e.activeMs(t)).coerceAtLeast(0)
+        add(metres, ms, e, t, bike?.trip?.takeIf { r.whole })
+        _state.update {
+            it.copy(takenM = it.takenM + metres, takenMs = it.takenMs + ms, bikeAheadM = null, startedAtWall = it.startedAtWall - ms)
+        }
+        say(Phrases.tookOver(e.activeMs(t), tracker?.distanceM ?: 0.0))
+        graph.log.note(tr("Поети от велосипеда: ${metres.roundToInt()} м, ${ms / 1000} с.", "Taken over from the bike: ${metres.roundToInt()} m, ${ms / 1000} s."))
+        return true
+    }
+
+    private fun add(metres: Double, ms: Long, e: WorkoutEngine, t: Long, trip: BikeTrip?) {
+        if (metres <= 0 && ms <= 0) return
+        e.takeOver(ms, t)
+        val active = e.activeMs(t)
+        tracker?.takeOver(metres, active)
+        ride?.takeOver(ms, metres, active, tracker?.distanceM ?: 0.0, trip)
+        lapStartMs += ms
+        lapStartM += metres
+        _state.update { it.copy(distanceM = tracker?.distanceM ?: it.distanceM) }
+        publish()
+    }
+
+    /** The rider wants all that the bike has ridden in this workout, also what was left out before. */
+    fun takeFromBike() {
+        val e = engine?.takeIf { inProgress && it.phases.isEmpty() && (it.status == WorkoutStatus.RUNNING || it.status == WorkoutStatus.PAUSED) } ?: return
+        val r = BikeMark.ridden(bike ?: return, markBefore, System.currentTimeMillis()) ?: return
+        if (!takeOver(r, e, now())) return
+        if (e.status == WorkoutStatus.RUNNING) anchor = null
+        if (settings.vibrate) haptics.tick()
+    }
+
+    /** What could be taken over now, for the home screen: null when there is nothing worth it. */
+    fun waiting(b: BikeData): Ridden? = BikeMark.ridden(b, markNow(), System.currentTimeMillis())?.takeIf { it.much }
+
+    /** Says before the start whether the workout goes on from the bike's own ride or begins at zero. */
+    fun goOnFromBike(yes: Boolean) { _fromBike.value = yes }
+
+    private fun markNow(): BikeMark? = if (markWrites > 0) mark else BikeMark.parse(settings.bikeMark)
+
+    private fun putMark(m: BikeMark?) {
+        if (m == markNow()) return
+        mark = m
+        markWrites++
+        scope.launch {
+            try {
+                val text = m?.toString()
+                graph.settings.setBikeMark(text)
+                // What is written shows in the settings a moment later; until then [mark] holds.
+                withTimeoutOrNull(5_000) { graph.settings.flow.first { it.bikeMark == text || mark != m } }
+            } finally {
+                markWrites--
+            }
+        }
+    }
+
+    /** All that the bike has ridden up to now belongs to this workout. */
+    private fun keepMark() {
+        val e = engine ?: return
+        val last = anchor
+        val heard = bike
+        if (heard != null) BikeMark.of(heard)?.let(::putMark)
+        // Out of reach: then it is where it was heard last and what the phone has measured since.
+        else if (last != null) putMark(
+            last.at.copy(
+                odometer = last.at.odometer + ((tracker?.distanceM ?: 0.0) - last.metres).toLong().coerceAtLeast(0),
+                sec = last.at.sec + ((e.activeMs(now()) - last.activeMs) / 1000).coerceAtLeast(0),
+            ),
+        )
+    }
+
     private val BikeData.stands: Boolean get() = standing == true || (speedKmh ?: 1.0) < 1.0
 
     /** The speed from the bike, or from the GPS while its last word is fresh. */
@@ -838,6 +983,7 @@ class WorkoutController(private val graph: AppGraph) {
         _state.update {
             it.copy(
                 speedNow = speedAt(t), speedMax = ride?.maxSpeedKmh?.takeIf { v -> v > 0 }, power = b?.riderPower, cadence = b?.cadence, battery = b?.battery ?: it.battery,
+                bikeM = b?.tripM, bikeMs = b?.trip?.movingSec?.times(1000), bikeAvg = b?.trip?.avgKmh,
                 motorPower = b?.motorPower, mode = b?.modeName, odometerM = b?.odometerM ?: it.odometerM,
             )
         }
@@ -876,6 +1022,8 @@ class WorkoutController(private val graph: AppGraph) {
             }
         }
         showRide(t)
+        val ahead = bike?.takeIf { e.phases.isEmpty() && bikeAsked }?.let { BikeMark.ridden(it, markBefore, System.currentTimeMillis()) }?.let { it.metres - (tracker?.distanceM ?: 0.0) }
+        _state.update { it.copy(bikeAheadM = ahead?.takeIf { m -> m >= Ridden.LEAST_M }) }
         autoPauseByBike(e, t)
     }
 
@@ -975,6 +1123,7 @@ class WorkoutController(private val graph: AppGraph) {
         if (publishNow) publish()
         if (t - lastSaveAt > 15_000 && live.workoutId > 0 && e.status != WorkoutStatus.FINISHED) {
             lastSaveAt = t
+            if (ride != null && e.status == WorkoutStatus.RUNNING) keepMark()
             write {
                 flushPoints(live.workoutId)
                 graph.repository.update(entity(t).copy(id = live.workoutId))
@@ -1042,6 +1191,8 @@ class WorkoutController(private val graph: AppGraph) {
             riderShare = ride?.riderShare,
             rideModes = ride?.let { RideMode.write(it.modes) },
             odometerM = ride?.odometerM,
+            takenM = s.takenM.takeIf { it > 0 },
+            takenMs = s.takenMs.takeIf { it > 0 },
         )
     }
 
@@ -1050,5 +1201,10 @@ class WorkoutController(private val graph: AppGraph) {
         const val MIN_COUNT_MS = 1_000L
         /** A clock this much behind isn't just busy. */
         const val LATE_MS = 3_000L
+        /** What the phone may miss of a ride without having to be put right. */
+        const val GAP_M = 50.0
+        const val GAP_MS = 10_000L
+        /** For so long the bike may take to tell when its ride began. */
+        const val ANSWER_MS = 4_000L
     }
 }

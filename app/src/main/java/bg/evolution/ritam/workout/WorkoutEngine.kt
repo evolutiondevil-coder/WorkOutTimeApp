@@ -138,6 +138,13 @@ class WorkoutEngine(
         lastMark = if (everyMs > 0) activeMs(now) / everyMs * everyMs else 0
     }
 
+    /** [ms] more that were ridden without this clock. The marks they pass stay untold. */
+    fun takeOver(ms: Long, now: Long) {
+        if (ms <= 0 || phases.isNotEmpty() || status != WorkoutStatus.RUNNING && status != WorkoutStatus.PAUSED) return
+        accumulatedMs += ms
+        if (timeEveryMs > 0) lastMark = activeMs(now) / timeEveryMs * timeEveryMs
+    }
+
     /** From now on [cuesOf] says what there is to say. What is already behind in this phase stays unsaid. */
     fun retell(cuesOf: (Phase) -> List<Cue>) {
         this.cuesOf = cuesOf

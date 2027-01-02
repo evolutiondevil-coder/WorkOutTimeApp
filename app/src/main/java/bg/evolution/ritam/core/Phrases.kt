@@ -38,7 +38,11 @@ interface SpeechPhrases {
     fun duration(ms: Long): String
     fun elapsed(ms: Long): String
     fun distance(meters: Double): String
-    fun distanceRounded(meters: Double): String = distance(((meters / 10).roundToInt() * 10).toDouble())
+    /** To ten metres, and after 60 km to a whole kilometre. */
+    fun distanceRounded(meters: Double): String {
+        val step = if (meters < 60_000) 10 else 1_000
+        return distance(((meters / step).roundToInt() * step).toDouble())
+    }
     fun pace(secPerKm: Double): String
     fun distanceMark(markM: Int, stepM: Int, totalMs: Long, splitMs: Long, stats: SpeechStats, content: SpeechContent, type: ActivityType = ActivityType.RUN): String
     fun timeMark(stats: SpeechStats, type: ActivityType, content: SpeechContent): String
@@ -62,6 +66,8 @@ interface SpeechPhrases {
     /** The bike has just been connected, with its battery in percent when it has told it. */
     fun bikeConnected(battery: Int?): String
     fun battery(percent: Int): String
+    /** The workout goes on from what the bike had ridden before: how long and how far that is by now. */
+    fun tookOver(ms: Long, meters: Double): String
     val BIKE_LOST: String
     val HALFWAY: String
     val START: String
@@ -277,6 +283,9 @@ object BgPhrases : SpeechPhrases {
     override fun bikeConnected(battery: Int?): String = "Велосипедът е свързан." + battery?.let { " " + battery(it) }.orEmpty()
 
     override fun battery(percent: Int): String = "Батерия: " + BgNumbers.count(percent, Noun.PERCENT) + "."
+
+    override fun tookOver(ms: Long, meters: Double): String =
+        "Продължаваме от данните на велосипеда. Общо време: " + duration(ms) + ". Разстояние: " + distanceRounded(meters) + "."
 
     override val BIKE_LOST = "Връзката с велосипеда е прекъсната."
     override val START = "Старт!"

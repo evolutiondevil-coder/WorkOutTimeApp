@@ -65,6 +65,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -170,7 +172,7 @@ fun HomeScreen(
                     .padding(top = 12.dp, bottom = NavPillSpace),
             ) {
                 Header(journal?.stats, Modifier.padding(horizontal = 20.dp))
-                Notices(graph, s, accent, onUpdate, Modifier.padding(horizontal = 20.dp))
+                Notices(graph, s, type, accent, onUpdate, Modifier.padding(horizontal = 20.dp))
                 Hero(pager, journal?.best, light, FillPart)
                 Sensors(graph, type, s, onBike)
                 Spacer(Modifier.height(12.dp))
@@ -269,7 +271,7 @@ private fun WeekDots(stats: Stats?) {
 
 /** What the app needs from you, one thing at a time, the most important first. */
 @Composable
-private fun Notices(graph: AppGraph, s: AppSettings, accent: Accent, onUpdate: () -> Unit, modifier: Modifier) {
+private fun Notices(graph: AppGraph, s: AppSettings, type: ActivityType, accent: Accent, onUpdate: () -> Unit, modifier: Modifier) {
     val update by graph.updates.state.collectAsStateWithLifecycle()
     val voice by graph.voice.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -278,7 +280,11 @@ private fun Notices(graph: AppGraph, s: AppSettings, accent: Accent, onUpdate: (
     val u = update
     val batteryFree = rememberBatteryFree(graph)
     val noVoice = voice.status == VoiceState.Status.NO_LANGUAGE || voice.status == VoiceState.Status.NO_ENGINE
+    val bike = graph.bike.state.collectAsStateWithLifecycle()
+    // Its numbers come every second, but whether there is something to go on from changes once.
+    val goesOn by remember(type, s) { derivedStateOf { type == ActivityType.BIKE && s.programFor(type) == null && bike.value.live && graph.workout.waiting(bike.value.data) != null } }
     when {
+        goesOn -> BikeNotice(graph, bike, accent, modifier)
         u is UpdateState.ReadyToInstall -> Notice(
             Icons.Rounded.SystemUpdate, tr("Версия ${u.release.version} е готова", "Version ${u.release.version} is ready"),
             tr("Изтеглена е. Остава само да я инсталираш.", "It’s downloaded. All that’s left is to install it."),
@@ -299,6 +305,22 @@ private fun Notices(graph: AppGraph, s: AppSettings, accent: Accent, onUpdate: (
             askBatteryFree(context)
         }
     }
+}
+
+/** The bike was ridden before the app was opened: the workout goes on from there, unless the rider wants it from zero. */
+@Composable
+private fun BikeNotice(graph: AppGraph, bike: State<BikeState>, accent: Accent, modifier: Modifier) {
+    val ridden = graph.workout.waiting(bike.value.data) ?: return
+    val chosen by graph.workout.fromBike.collectAsStateWithLifecycle()
+    val on = chosen ?: ridden.fresh
+    val km = Fmt.km(ridden.metres, 1)
+    Notice(
+        Icons.Rounded.ElectricBike,
+        tr("Вече са изминати $km км", "You have ridden $km km"),
+        if (on) tr("${Fmt.clock(ridden.ms)} в движение. Тренировката ще продължи оттам.", "${Fmt.clock(ridden.ms)} moving. The workout will go on from there.")
+        else tr("Тренировката ще започне от нулата.", "The workout will start from zero."),
+        if (on) tr("От нулата", "From zero") else tr("Продължи оттам", "Go on from there"), accent, modifier,
+    ) { graph.workout.goOnFromBike(!on) }
 }
 
 @Composable

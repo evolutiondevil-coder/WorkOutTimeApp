@@ -1,5 +1,26 @@
 package bg.evolution.ritam.sensors
 
+import kotlin.math.roundToLong
+
+/**
+ * The ride as the bike counts it itself, with the phone or without: since it was last set back to
+ * zero, by the rider or by itself after hours of rest or at midnight. Null where nothing was told.
+ */
+data class BikeTrip(
+    /** How long it was moving; stops aren't counted. */
+    val movingSec: Long? = null,
+    /** The odometer at its beginning, and when that was. */
+    val fromM: Long? = null,
+    val startedAt: Long? = null,
+    val avgKmh: Double? = null,
+    val maxKmh: Double? = null,
+    val avgPower: Int? = null,
+    val maxPower: Int? = null,
+    val avgCadence: Int? = null,
+    /** How many percent of the work was the rider's. */
+    val riderShare: Int? = null,
+)
+
 /** What the bike has told so far; null where it has told nothing yet. */
 data class BikeData(
     val speedKmh: Double? = null,
@@ -21,7 +42,21 @@ data class BikeData(
     val motorPower: Int? = null,
     /** [battery] with what is behind the decimal point. */
     val charge: Double? = null,
+    val trip: BikeTrip = BikeTrip(),
 ) {
+    /** Where the odometer stood when the bike began to count its [trip]. */
+    val tripFrom: Long? get() {
+        val now = odometerM ?: return null
+        trip.fromM?.let { if (it <= now) return it }
+        // Not told: then it follows from how long and how fast, which the bike itself works out from the same way.
+        val sec = trip.movingSec ?: return null
+        if (sec == 0L) return now
+        return (now - ((trip.avgKmh ?: return null) / 3.6 * sec).roundToLong()).coerceAtLeast(0)
+    }
+
+    /** How far the bike has gone on its [trip], in metres. */
+    val tripM: Long? get() = tripFrom?.let { (odometerM ?: it) - it }
+
     /**
      * What [mode] is called: "" when the motor is off, "#3" when the bike hasn't told a name for
      * the third one. Bikes differ in whether "off" is one of the names.

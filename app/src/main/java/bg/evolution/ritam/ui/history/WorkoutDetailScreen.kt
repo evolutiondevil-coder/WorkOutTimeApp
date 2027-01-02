@@ -216,6 +216,19 @@ fun WorkoutDetailContent(d: WorkoutDetail, fresh: Boolean, onClose: () -> Unit, 
             Hero(d, accent)
             Spacer(Modifier.height(14.dp))
             Tiles(d)
+            w.takenM?.takeIf { it >= 1 }?.let { taken ->
+                Spacer(Modifier.height(10.dp))
+                GlassCard(Modifier.fillMaxWidth()) {
+                    val time = Fmt.clock(w.takenMs ?: 0)
+                    Text(
+                        tr(
+                            "${Fmt.km(taken, 1)} км и $time от тях са взети от велосипеда: изминати са, преди да пуснеш тренировката. За тях няма маршрут и графики.",
+                            "${Fmt.km(taken, 1)} km and $time of it come from the bike: you rode them before starting the workout. There is no route and no chart for them.",
+                        ),
+                        style = MaterialTheme.typography.bodySmall, color = c.muted,
+                    )
+                }
+            }
             w.program?.takeIf { w.activity == ActivityType.BIO }?.let(BioSession::parse)?.let {
                 Spacer(Modifier.height(22.dp))
                 SectionTitle(tr("В серията", "In the series"))

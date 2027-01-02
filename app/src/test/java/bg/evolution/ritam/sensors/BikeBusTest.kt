@@ -94,6 +94,30 @@ class BikeBusTest {
         assertThat(read(BusMessage.frame(BusMessage.bytes(0x18, 0x0D, 0xC0, 0x80, 0x10, 0x0A, 9, 65)))).isEqualTo(BikeData())
     }
 
+    /** The ride as the bike counts it itself, in the messages a real one sent to eBike Flow. */
+    @Test fun theBikesOwnRide() {
+        val answers = BusMessage.bytes(0x30, 0x0B, 0x22, 0x42, 0xC0, 0x80, 0x10, 0x08, 0x80, 0xF6, 0xEC, 0x85, 0x0D, 0x30, 0x0A, 0x22, 0x45, 0xC0, 0x80, 0x10, 0x08, 0x8B, 0xD3, 0xC0, 0x01)
+        val begun = read(answers, BusMessage.bytes(0x30, 2, 0xA2, 0x43, 0x30, 2, 0xA2, 0x46, 0x30, 2, 0xA2, 0x47), BusMessage.of(BikeBus.ODOMETER, 3_156_363))
+        // 26 June 2025, 19:20:32 UTC.
+        assertThat(begun.trip).isEqualTo(BikeTrip(movingSec = 0, fromM = 3_156_363, startedAt = 1_750_965_632_000, avgKmh = 0.0, maxKmh = 0.0))
+        assertThat(begun.tripM).isEqualTo(0)
+        val later = read(
+            BusMessage.of(BikeBus.ODOMETER, 3_156_438), BusMessage.bytes(0x30, 4, 0xA2, 0x43, 8, 0x1B, 0x30, 5, 0xA2, 0x46, 8, 0xE8, 7), BusMessage.bytes(0x30, 5, 0xA2, 0x47, 8, 0xF1, 0x0E),
+            BusMessage.bytes(0x30, 4, 0xA2, 0x4A, 8, 0x79, 0x30, 5, 0xA2, 0x4B, 8, 0xB0, 3, 0x30, 4, 0xA2, 0x48, 8, 0x74, 0x30, 4, 0xA2, 0x54, 8, 0x16), from = begun,
+        )
+        assertThat(later.trip).isEqualTo(BikeTrip(27, 3_156_363, 1_750_965_632_000, 10.0, 19.05, avgPower = 121, maxPower = 432, avgCadence = 58, riderShare = 22))
+        assertThat(later.tripM).isEqualTo(75)
+        // Where it isn't told, the beginning follows from the average speed: to the metre the same.
+        assertThat(later.copy(trip = later.trip.copy(fromM = null)).tripFrom).isEqualTo(3_156_363)
+        assertThat(later.copy(trip = BikeTrip(27)).tripM).isNull()
+        assertThat(BikeData(odometerM = 5_000, trip = BikeTrip(0)).tripM).isEqualTo(0)
+        // An answer without a number isn't a zero.
+        assertThat(read(BusMessage.bytes(0x30, 5, 0x22, 0x43, 0xC0, 0x80, 0x10, 0x30, 5, 0x22, 0x45, 0xC0, 0x80, 0x10), from = later)).isEqualTo(later)
+        // Set back to zero on the bike: nothing of the ride before is left.
+        assertThat(read(BusMessage.bytes(0x30, 2, 0xA2, 0x43), from = later).trip).isEqualTo(BikeTrip(movingSec = 0))
+        assertThat(read(BusMessage.of(BikeBus.TRIP_START, 77), BusMessage.of(BikeBus.TRIP_TIME, 99_000_000))).isEqualTo(BikeData())
+    }
+
     @Test fun theChargeBehindTheDecimalPoint() {
         val b = BikeBus()
         var d = BikeData()

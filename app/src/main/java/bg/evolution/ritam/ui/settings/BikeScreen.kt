@@ -215,16 +215,38 @@ private fun Live(state: BikeState) {
         d.modeName?.let { Triple(tr("Режим", "Mode"), modeTitle(it), null) },
         d.odometerM?.let { Triple(tr("Общ пробег", "Odometer"), Fmt.int((it / 1000).toInt()), Fmt.unitKm) },
     )
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        tiles.chunked(2).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { row.forEach { (l, v, u) -> StatTile(l, v ?: "–", Modifier.weight(1f), u) } }
-        }
+    // The ride as the bike's own display has it.
+    val trip = listOfNotNull(
+        d.tripM?.let { Triple(tr("Разстояние", "Distance"), Fmt.km(it.toDouble()), Fmt.unitKm) },
+        d.trip.movingSec?.let { Triple(tr("В движение", "Moving"), Fmt.clock(it * 1000), null) },
+        d.trip.avgKmh?.let { Triple(tr("Средна скорост", "Avg speed"), Fmt.decimal(it), Fmt.unitKmh) },
+        d.trip.maxKmh?.let { Triple(tr("Най-висока", "Top speed"), Fmt.decimal(it), Fmt.unitKmh) },
+    )
+    Numbers(tiles)
+    if (trip.isNotEmpty()) {
+        Spacer(Modifier.height(18.dp))
+        SectionTitle(tr("Текущото каране", "This ride so far"))
+        Numbers(trip)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            tr("Така го брои самият велосипед. Ако пуснеш тренировка по пътя, тя продължава от тези числа.", "This is the bike’s own count. A workout started on the way goes on from these numbers."),
+            style = MaterialTheme.typography.bodySmall, color = c.muted,
+        )
     }
     Spacer(Modifier.height(14.dp))
     Text(
         tr("Готово: избери „Велосипед“ на началния екран и натисни „Старт“.", "All set: choose “Bike” on the home screen and press “Start”."),
         style = MaterialTheme.typography.bodyMedium, color = c.muted,
     )
+}
+
+@Composable
+private fun Numbers(tiles: List<Triple<String, String?, String?>>) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        tiles.chunked(2).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { row.forEach { (l, v, u) -> StatTile(l, v ?: "–", Modifier.weight(1f), u) } }
+        }
+    }
 }
 
 /** What stands between the phone and the bike, and what to do about it. */
@@ -267,8 +289,8 @@ private fun OtherWay(onClick: () -> Unit) {
     GlassCard(Modifier.fillMaxWidth()) {
         Text(
             tr(
-                "Ритъм може да пита велосипеда и по канала, който ползва eBike Flow. Пита само за скорост, батерия, пробег, каданс, режим и мощност и не променя настройките му.",
-                "Ritam can also ask the bike over the channel eBike Flow uses. It only asks for speed, battery, mileage, cadence, mode and power and changes none of its settings.",
+                "Ритъм може да пита велосипеда и по канала, който ползва eBike Flow. Пита само за скорост, батерия, пробег, каданс, режим, мощност и текущото каране и не променя настройките му.",
+                "Ritam can also ask the bike over the channel eBike Flow uses. It only asks for speed, battery, mileage, cadence, mode, power and the current ride and changes none of its settings.",
             ),
             style = MaterialTheme.typography.bodyMedium, color = c.text,
         )

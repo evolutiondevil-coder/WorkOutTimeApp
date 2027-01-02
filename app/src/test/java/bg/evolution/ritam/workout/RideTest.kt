@@ -12,6 +12,7 @@ import bg.evolution.ritam.core.Phrases
 import bg.evolution.ritam.data.AppSettings
 import bg.evolution.ritam.sensors.BikeData
 import bg.evolution.ritam.sensors.BikeState
+import bg.evolution.ritam.sensors.BikeTrip
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -56,6 +57,9 @@ class RideTest {
         graph.voice.stop()
         // The next test begins with a new clock: a sentence still waiting on this one would never end.
         until { waiting.get() == 0 }
+        // Nor would a setting that is still being written.
+        set({ it.bikeAddress == null && it.bikeMark == null }) { graph.settings.resetAll() }
+        shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
         ShadowAudioTrack.removeAudioDataListener(speaker)
         shadowOf(Looper.getMainLooper()).idleFor(11, TimeUnit.SECONDS)
     }
@@ -76,6 +80,8 @@ class RideTest {
 
     private var odometer = 4_213_777L
     private var battery = 81
+    /** How long the bike says it has been moving, when it tells that. */
+    private var tripSec = 0L
     /** What only some bikes tell, on top of the rest. */
     private var more: BikeData.() -> BikeData = { this }
 
@@ -86,6 +92,7 @@ class RideTest {
     /** Lets the clock run on second by second, with the bike going [metres] in each. */
     private fun ride(seconds: Int, metres: Int, watts: Int = 120) = repeat(seconds) {
         odometer += metres
+        if (metres > 0) tripSec++
         tell(metres * 3.6, watts)
         shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
         until { waiting.get() == 0 && graph.voice.state.value.speaking == null }
@@ -97,6 +104,21 @@ class RideTest {
     }
 
     private fun located(l: Location) = ReflectionHelpers.callInstanceMethod<Unit>(graph.workout, "onLocation", ReflectionHelpers.ClassParameter.from(Location::class.java, l))
+
+    /** The bike has been ridden for 3 km and 12:34 when the app is opened. */
+    private fun riddenBefore(begun: Long? = System.currentTimeMillis() - 1_800_000) {
+        tripSec = 754
+        val from = odometer - 3_000
+        more = { copy(trip = BikeTrip(tripSec, from, begun, 14.3, 31.2, avgPower = 110, maxPower = 420, avgCadence = 70, riderShare = 40)) }
+    }
+
+    private fun saved() = runBlocking { graph.repository.detail(live.savedId!!)!! }.workout
+
+    private fun over(save: Boolean = true) {
+        if (save) { graph.workout.finish(); assertThat(until { live.savedId != null }).isTrue(); graph.workout.clearFinished() } else graph.workout.discard()
+        bike.value = BikeState()
+        assertThat(until { live.status == WorkoutStatus.IDLE && waiting.get() == 0 }).isTrue()
+    }
 
     private fun begin(autoPause: Boolean = true) {
         set({ it.bikeAddress == "AA:BB" && it.autoPauseBike == autoPause && it.announceFor(ActivityType.BIKE).distanceEveryM == 1000 }) {
@@ -251,6 +273,166 @@ class RideTest {
         ride(10, 5)
         assertThat(live.distanceM).isEqualTo(50.0)
         assertThat(live.kilometres).isEmpty()
+    }
+
+    /** Ridden for three kilometres already when the app is opened: it goes on from there. */
+    @Test fun itGoesOnFromWhatTheBikeHas() {
+        riddenBefore()
+        tell(0.0)
+        assertThat(graph.workout.waiting(bike.value.data)!!.metres).isEqualTo(3_000.0)
+        begin()
+        ride(4, 5)
+        assertThat(live.distanceM).isEqualTo(3_020.0)
+        assertThat(active / 1000).isIn(756..762L)
+        assertThat(live.takenM).isWithin(20.0).of(3_000.0)
+        assertThat(live.speedMax!!).isWithin(0.01).of(31.2)
+        assertThat(live.riderShare).isIn(38..42)
+        assertThat(until { heardNow().any { it.startsWith("Продължаваме от данните на велосипеда. Общо време: дванадесет минути") && "Разстояние: три километра" in it } }).isTrue()
+        // The kilometres and minutes before aren't read out now, nor is a time made up for the one it is in.
+        assertThat(heardNow().none { "Време от старта" in it || "Изминаха" in it }).isTrue()
+        ride(200, 5)
+        val fourth = heardNow().single { it.startsWith("Четири километра") }
+        assertThat(fourth).contains("Време от старта: петнадесет минути")
+        assertThat(fourth).doesNotContain("Последният километър")
+        ride(200, 5)
+        assertThat(heardNow().single { it.startsWith("Пет километра") }).contains("Последният километър: три минути и двадесет секунди")
+        assertThat(live.kilometres.map { it.index to it.durationMs / 1000 }).containsExactly(5 to 200L)
+        assertThat(live.kilometres.single().segmentM).isEqualTo(1_000.0)
+        assertThat(live.bikeM).isEqualTo(5_020)
+        assertThat(live.bikeAheadM).isNull()
+        val seconds = active / 1000
+        graph.workout.finish()
+        assertThat(until { live.savedId != null }).isTrue()
+        with(saved()) {
+            assertThat(distanceM).isEqualTo(5_020.0)
+            assertThat(activeMs / 1000).isIn(seconds..seconds + 1)
+            assertThat(takenM!!).isWithin(20.0).of(3_000.0)
+            assertThat(takenMs!! / 1000).isIn(748..754L)
+            // It began when the bike did, not when the app was opened.
+            assertThat(endedAt - startedAt).isAtLeast(takenMs)
+            assertThat(avgPower).isIn(112..118)
+            assertThat(maxPower).isEqualTo(420)
+            assertThat(maxSpeed!!).isWithin(0.01).of(31.2)
+        }
+        over()
+        // Kept for the next time, also when the app is closed in between.
+        until { graph.settings.current.bikeMark == "${odometer - 5_020}:$odometer:$tripSec" }
+        assertThat(graph.settings.current.bikeMark).isEqualTo("${odometer - 5_020}:$odometer:$tripSec")
+        // The same ride of the bike goes on, and only what isn't in the journal yet counts.
+        ride(40, 5)
+        assertThat(graph.workout.waiting(bike.value.data)!!.metres).isEqualTo(200.0)
+        begin()
+        ride(4, 5)
+        assertThat(live.distanceM).isEqualTo(220.0)
+        assertThat(active / 1000).isIn(42..48L)
+        // The bike's highest speed was in the first workout.
+        assertThat(live.speedMax!!).isWithin(0.01).of(18.0)
+        // Thrown away, it is there again for the next one.
+        over(save = false)
+        tell(0.0)
+        assertThat(until { graph.workout.waiting(bike.value.data)?.metres == 220.0 }).isTrue()
+    }
+
+    /** The bike is found only after the start, and what was ridden meanwhile isn't counted twice. */
+    @Test fun theBikeComesLater() {
+        set({ it.bikeAddress == "AA:BB" }) { graph.settings.setBike("AA:BB", "smart system eBike") }
+        graph.workout.start(ActivityType.BIKE)
+        graph.workout.skipCountdown()
+        var lat = 42.68
+        repeat(30) {
+            lat += 5 / 111_195.0
+            odometer += 5
+            located(gps(18.0, lat))
+            shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+        }
+        assertThat(live.distanceM).isWithin(6.0).of(145.0)
+        riddenBefore()
+        ride(3, 5)
+        assertThat(live.distanceM).isEqualTo(3_015.0)
+        assertThat(active / 1000).isIn(754..760L)
+    }
+
+    @Test fun fromZeroWhenTheRiderWantsIt() {
+        riddenBefore()
+        graph.workout.goOnFromBike(false)
+        begin()
+        ride(10, 5)
+        assertThat(live.distanceM).isEqualTo(50.0)
+        assertThat(live.bikeAheadM).isEqualTo(3_000.0)
+        assertThat(heardNow().none { "данните на велосипеда" in it }).isTrue()
+        // Then it is wanted after all; and from a pause, in which more was ridden, just as well.
+        graph.workout.takeFromBike()
+        assertThat(live.distanceM).isEqualTo(3_050.0)
+        ride(2, 5)
+        graph.workout.pause()
+        ride(40, 5)
+        assertThat(live.distanceM).isEqualTo(3_060.0)
+        assertThat(live.bikeAheadM).isEqualTo(200.0)
+        graph.workout.takeFromBike()
+        assertThat(live.distanceM).isEqualTo(3_260.0)
+        assertThat(live.status).isEqualTo(WorkoutStatus.PAUSED)
+        graph.workout.resume()
+        ride(2, 5)
+        assertThat(live.distanceM).isEqualTo(3_270.0)
+        assertThat(live.bikeAheadM).isNull()
+        // Set back to zero it stays at zero.
+        graph.workout.pause()
+        graph.workout.reset()
+        graph.workout.resume()
+        graph.workout.skipCountdown()
+        ride(4, 5)
+        assertThat(live.distanceM).isEqualTo(20.0)
+        assertThat(live.takenM).isEqualTo(0.0)
+        // The choice was for one workout only.
+        assertThat(graph.workout.fromBike.value).isNull()
+    }
+
+    /** A bike may be set to count for a whole week: that isn't the ride of today. */
+    @Test fun aRideOfDaysAgoStaysWhereItIs() {
+        riddenBefore(begun = System.currentTimeMillis() - 50 * 3_600_000L)
+        begin()
+        ride(4, 5)
+        assertThat(live.distanceM).isEqualTo(20.0)
+        assertThat(live.bikeAheadM).isEqualTo(3_000.0)
+    }
+
+    /** When it began comes a moment after the rest; a bike that never tells it is believed all the same. */
+    @Test fun whenItBeganIsWaitedFor() {
+        begin()
+        // Found only now.
+        bike.value = BikeState(BikeState.Link.SEARCHING)
+        riddenBefore(begun = null)
+        ride(2, 5)
+        assertThat(live.takenM).isEqualTo(0.0)
+        riddenBefore(begun = System.currentTimeMillis() - 50 * 3_600_000L)
+        ride(6, 5)
+        assertThat(live.takenM).isEqualTo(0.0)
+        over(save = false)
+        riddenBefore(begun = null)
+        begin()
+        ride(6, 5)
+        assertThat(live.distanceM).isEqualTo(3_030.0)
+    }
+
+    /** With neither the bike nor the GPS for two minutes: when the bike is back, nothing of the way or the time is missing. */
+    @Test fun afterAGapItIsInStepAgain() {
+        riddenBefore()
+        begin()
+        ride(10, 5)
+        val before = active
+        graph.workout.state.value.let { assertThat(it.distanceM).isEqualTo(3_050.0) }
+        bike.value = BikeState(BikeState.Link.SEARCHING)
+        // The GPS sees nothing but a phone that doesn't move, so the clock stops by mistake.
+        repeat(20) { located(gps(0.0, 42.68)); shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS) }
+        assertThat(live.autoPaused).isTrue()
+        shadowOf(Looper.getMainLooper()).idleFor(160, TimeUnit.SECONDS)
+        odometer += 180 * 9; tripSec += 180
+        ride(3, 9)
+        assertThat(live.status).isEqualTo(WorkoutStatus.RUNNING)
+        assertThat(live.distanceM).isEqualTo(3_050.0 + 183 * 9)
+        assertThat((active - before) / 1000).isIn(180..187L)
+        // That wasn't before the workout.
+        assertThat(live.takenM).isWithin(20.0).of(3_000.0)
     }
 
     /** Without a bike that tells anything it is an ordinary ride by GPS. */

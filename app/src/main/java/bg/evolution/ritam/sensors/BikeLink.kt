@@ -599,11 +599,20 @@ class BikeLink(
                 extraOrders++
                 extraOrderedAt = now
                 note("bus order " + open.joinToString(" ") { it.toString(16) })
+                // Where the bike's own ride began is told only when asked. With it, what came before the app is complete.
+                if (extraOrders == 1) listOf(BikeBus.TRIP_FROM, BikeBus.TRIP_START).forEach {
+                    outbox += BikeBus.question(it, turn++)
+                    askedAt[it] = now
+                }
                 open.forEach { outbox += BikeBus.order(it, turn++) }
                 return
             }
             if (extraOrders == 0) return
             fun may(id: Int) = id !in without && (unanswered[id] ?: 0) < MAX_EXTRA
+            // The time is told by itself; when it begins anew, everything else about the ride is forgotten and asked for again.
+            if (may(BikeBus.TRIP_FROM)) ask(BikeBus.TRIP_FROM, if (data.trip.fromM == null) ASK_MS else SELDOM_MS)
+            if (may(BikeBus.TRIP_TIME)) ask(BikeBus.TRIP_TIME, if (data.trip.movingSec == null) ASK_MS else if (data.standing == true) SELDOM_MS else REFRESH_MS)
+            if (data.trip.startedAt == null && may(BikeBus.TRIP_START)) ask(BikeBus.TRIP_START, ASK_MS)
             // Told with the order or when it changes; until then it isn't known.
             if (data.mode == null && may(BikeBus.MODE)) ask(BikeBus.MODE, ASK_MS)
             if (may(BikeBus.ENERGY)) ask(BikeBus.ENERGY, if (data.charge == null) ASK_MS else REFRESH_MS)
@@ -763,7 +772,12 @@ class BikeLink(
         /** The numbers that Ritam shows, the most important one first. */
         private val ORDERS = listOf(BikeBus.BATTERY_SHOWN, BikeBus.SPEED, BikeBus.ODOMETER, BikeBus.CADENCE, BikeBus.RIDER_POWER)
         /** Only with the numbers above, and not from every bike. */
-        private val EXTRAS = listOf(BikeBus.MODE, BikeBus.MOTOR_POWER, BikeBus.ENERGY)
+        private val EXTRAS = listOf(
+            BikeBus.TRIP_AVG_SPEED, BikeBus.TRIP_MAX_SPEED, BikeBus.TRIP_AVG_POWER, BikeBus.TRIP_MAX_POWER, BikeBus.TRIP_AVG_CADENCE, BikeBus.TRIP_SHARE,
+            // After the others, so that they are known when the ride is taken over.
+            BikeBus.TRIP_TIME,
+            BikeBus.MODE, BikeBus.MOTOR_POWER, BikeBus.ENERGY,
+        )
         private const val MAX_EXTRA = 3
         /** While it works, the motor's power changes all the time. */
         internal const val MOTOR_MS = 6_000L
@@ -771,6 +785,7 @@ class BikeLink(
         /** How often a number is asked for that doesn't come, and one that is known but may have been missed. */
         internal const val SLOW_MS = 10_000L
         internal const val REFRESH_MS = 20_000L
+        private const val SELDOM_MS = 60_000L
         /** The bike answers within this time; it isn't asked faster than that. */
         internal const val BETWEEN_MS = 150L
 
@@ -795,7 +810,7 @@ class BikeLink(
         internal const val RECONNECT_MS = 30_000L
         private const val MAX_PATIENCE_MS = 240_000L
         internal const val STALE_MS = 10_000L
-        private const val MAX_NOTES = 40
+        private const val MAX_NOTES = 60
         private const val MAX_REFUSALS = 4
         private const val MAX_AT_ONCE = 3
         private val LINGER = Any()

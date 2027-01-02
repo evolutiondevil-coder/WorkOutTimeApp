@@ -3,6 +3,7 @@ package bg.evolution.ritam.ui
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import bg.evolution.ritam.core.ActivityType
@@ -21,6 +22,7 @@ import bg.evolution.ritam.data.WorkoutDetail
 import bg.evolution.ritam.data.WorkoutEntity
 import bg.evolution.ritam.sensors.BikeData
 import bg.evolution.ritam.sensors.BikeState
+import bg.evolution.ritam.sensors.BikeTrip
 import bg.evolution.ritam.sensors.FoundDevice
 import bg.evolution.ritam.sensors.PairedDevice
 import bg.evolution.ritam.ui.components.SheetBody
@@ -47,6 +49,7 @@ import bg.evolution.ritam.ui.theme.accentOf
 import bg.evolution.ritam.ui.update.UpdateSheet
 import bg.evolution.ritam.update.ReleaseInfo
 import bg.evolution.ritam.update.UpdateState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
@@ -246,7 +249,7 @@ class TextFitTest : TextFit() {
     @Test fun bike() {
         val name = "smart system eBike"
         val paired = listOf(PairedDevice("AA:BB", name, true), PairedDevice("AA:CC", "Garmin Forerunner 255 Music", false))
-        val full = BikeData(speedKmh = 28.4, cadence = 104, riderPower = 1_012, battery = 100, odometerM = 104_213_777, mode = 0, motorPower = 1_250)
+        val full = BikeData(speedKmh = 28.4, cadence = 104, riderPower = 1_012, battery = 100, odometerM = 104_213_777, mode = 0, motorPower = 1_250, trip = BikeTrip(40_754, 104_101_777, System.currentTimeMillis(), 28.4, 61.2))
         for (l in BikeState.Link.entries) check("bike $l", whole = true, journal = false) {
             BikeContent(BikeState(l, if (l == BikeState.Link.LIVE) full else BikeData(), name), "AA:BB", paired, onClose = {})
         }
@@ -266,6 +269,15 @@ class TextFitTest : TextFit() {
         runBlocking { graph.settings.setHrDevice("AA:BB", "Polar H10 8A2B4C21") }
         try {
             check("home without a bike", screen = homeTabs())
+            runBlocking { graph.settings.setBike("AA:BB", name) }
+            for (yes in listOf(true, false)) {
+                graph.workout.goOnFromBike(yes)
+                check("home after a ride without the app $yes") {
+                    LaunchedEffect(Unit) { repeat(20) { state.value = BikeState(BikeState.Link.LIVE, full, name); delay(50) } }
+                    homeTabs()()
+                }
+            }
+            runBlocking { graph.settings.setBike(null, null) }
             for (l in BikeState.Link.entries) check("pill $l", journal = false) { Row { BikePill(BikeState(l, if (l == BikeState.Link.LIVE) full else BikeData(), name), known = true) {} } }
         } finally {
             state.value = BikeState()
