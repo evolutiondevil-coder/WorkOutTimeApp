@@ -1115,7 +1115,7 @@ class WorkoutController(private val graph: AppGraph) {
                 steps = stepCount,
                 cadence = if (it.activity == ActivityType.BIKE) it.cadence else if (e.status == WorkoutStatus.RUNNING) steps.cadence() else null,
                 jumpRate = if (e.status == WorkoutStatus.RUNNING) jumpSensor.rate() else null,
-                kcal = ride?.let { r -> Calories.ofRide(r.joules, r.poweredMs, s.weightKg, active, tracker?.distanceM ?: 0.0) }
+                kcal = ride?.let { r -> Calories.ofRide(r.joules, r.poweredMs, r.pedalMs, s.body, active, tracker?.distanceM ?: 0.0) }
                     ?: Calories.estimate(it.activity, s.weightKg, total, tracker?.distanceM ?: 0.0, it.jumps),
             )
         }
@@ -1193,6 +1193,9 @@ class WorkoutController(private val graph: AppGraph) {
             odometerM = ride?.odometerM,
             takenM = s.takenM.takeIf { it > 0 },
             takenMs = s.takenMs.takeIf { it > 0 },
+            bodyKg = settings.weightKg.takeIf { it > 0 && s.kcal != null },
+            poweredMs = ride?.poweredMs?.takeIf { it > 0 },
+            pedalMs = ride?.pedalMs,
         )
     }
 

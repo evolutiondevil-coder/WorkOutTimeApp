@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.test.core.app.ApplicationProvider
+import bg.evolution.ritam.settle
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.AppLanguage
@@ -108,6 +109,7 @@ abstract class TextFit {
     fun bulgarianAgain() {
         runBlocking { graph.settings.setLanguage(AppLanguage.AUTO) }
         I18n.lang = Lang.BG
+        graph.settle()
     }
 
     protected fun <T> withContext(block: suspend () -> T): T = runBlocking(Dispatchers.IO) { block() }

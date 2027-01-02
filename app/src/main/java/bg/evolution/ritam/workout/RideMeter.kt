@@ -33,7 +33,7 @@ class RideMeter(usual: Double? = null) {
     private var motorPart = 0.0
     private var bothMs = 0L
 
-    private class Use(var metres: Double = 0.0, var ms: Long = 0)
+    private class Use(var metres: Double = 0.0, var ms: Long = 0, var riderJ: Double? = null, var motorJ: Double = 0.0)
     private val uses = sortedMapOf<Int, Use>()
     private var lastBike: BikeData? = null
     private var lastM = 0.0
@@ -43,6 +43,7 @@ class RideMeter(usual: Double? = null) {
 
     private var cadenceMs = 0L
     private var turnsMs = 0.0
+    private var turnsTold = false
     private var lastMs = -1L
     private var lastSampleSec = -SAMPLE_SEC
     private val series = StringBuilder()
@@ -54,13 +55,16 @@ class RideMeter(usual: Double? = null) {
     /** Over the time the pedals were turning. */
     val avgCadence: Int? get() = if (cadenceMs < 1_000) null else (turnsMs / cadenceMs).roundToInt()
 
+    /** How long the pedals were turning; null when the bike doesn't tell. */
+    val pedalMs: Long? get() = if (turnsTold) cadenceMs else null
+
     val avgMotorPower: Int? get() = if (bothMs < 1_000) null else (motorPart * 1000 / bothMs).roundToInt()
 
     /** How many percent of the work was the rider's; the rest was the motor's. */
     val riderShare: Int? get() = (riderPart + motorPart).let { if (it < 200) null else (riderPart * 100 / it).roundToInt() }
 
     /** How far and how long it went in each mode, in the order in which the bike has them. */
-    val modes: List<RideMode> get() = uses.map { (m, u) -> RideMode(lastBike?.nameOf(m) ?: "#$m", u.metres, u.ms) }.filter { it.metres >= 1 }
+    val modes: List<RideMode> get() = uses.map { (m, u) -> RideMode(lastBike?.nameOf(m) ?: "#$m", u.metres, u.ms, u.riderJ, u.riderJ?.let { u.motorJ }) }.filter { it.metres >= 1 }
 
     /** The journal's record of the ride, a sample every five seconds. */
     val saved: String? get() = series.toString().ifEmpty { null }
@@ -76,6 +80,7 @@ class RideMeter(usual: Double? = null) {
             joules += it * dt / 1000.0
             poweredMs += dt
         }
+        if (bike?.cadence != null) turnsTold = true
         bike?.cadence?.takeIf { it > 0 }?.let {
             turnsMs += it * dt.toDouble()
             cadenceMs += dt
@@ -91,7 +96,13 @@ class RideMeter(usual: Double? = null) {
         if (bike != null) {
             lastBike = bike
             bike.odometerM?.let { odometerM = it }
-            bike.mode?.let { m -> uses.getOrPut(m, ::Use).let { it.metres += metres; it.ms += dt } }
+            bike.mode?.let { m ->
+                val use = uses.getOrPut(m, ::Use)
+                use.metres += metres
+                use.ms += dt
+                bike.riderPower?.let { use.riderJ = (use.riderJ ?: 0.0) + it * dt / 1000.0 }
+                motor?.let { use.motorJ += it * dt / 1000.0 }
+            }
         }
         bike?.battery?.let {
             range.update(distanceM, it, bike.charge)
@@ -118,7 +129,7 @@ class RideMeter(usual: Double? = null) {
         if (trip == null) return
         trip.maxKmh?.let { maxSpeedKmh = maxOf(maxSpeedKmh, it) }
         trip.maxPower?.let { maxPower = maxOf(maxPower, it) }
-        trip.avgCadence?.let { turnsMs += it * ms.toDouble(); cadenceMs += ms }
+        trip.avgCadence?.let { turnsMs += it * ms.toDouble(); cadenceMs += ms; turnsTold = true }
         val watts = trip.avgPower ?: return
         joules += watts * ms / 1000.0
         poweredMs += ms

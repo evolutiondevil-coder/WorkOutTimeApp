@@ -7,6 +7,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import bg.evolution.ritam.core.ActivityType
+import bg.evolution.ritam.ui.theme.BikeAccent
+import bg.evolution.ritam.ui.history.CaloriesCard
+import bg.evolution.ritam.ui.history.CaloriesContent
+import bg.evolution.ritam.data.RideMode
+import bg.evolution.ritam.core.Sex
+import bg.evolution.ritam.core.Body
 import bg.evolution.ritam.core.AnnounceSettings
 import bg.evolution.ritam.core.BioGuide
 import bg.evolution.ritam.core.BioSeries
@@ -226,7 +232,7 @@ class TextFitTest : TextFit() {
             graph.settings.setSpeechRate(1.3f)
             graph.settings.setHrDevice("AA:BB", "Polar H10 8A2B4C21")
             graph.settings.setBike("AA:CC", "smart system eBike")
-            graph.settings.setProfile(150, 100)
+            graph.settings.setBody(Body(150, 100, 200, Sex.WOMAN))
             graph.settings.setBioGuide(BioGuide.TONES)
         }
         check("settings changed", whole = true) { SettingsScreen(graph, onPair = {}) }
@@ -244,6 +250,22 @@ class TextFitTest : TextFit() {
             devices.value = emptyList()
         }
         report("pairing")
+    }
+
+    @Test fun calories() {
+        val modes = listOf("", "ECO", "TOUR+", "eMTB", "TURBO").map { RideMode(it, 42_439.0, 9_000_000, 990_000.0, 2_990_000.0) }
+        val now = System.currentTimeMillis()
+        val ride = WorkoutEntity(
+            activity = ActivityType.BIKE, startedAt = now - 1_000, endedAt = now, activeMs = 42_000_000, distanceM = 142_000.0, finished = true,
+            avgPower = 190, avgMotor = 230, riderShare = 45, rideModes = RideMode.write(modes),
+        )
+        val all = ActivityType.entries.map { ride.copy(activity = it) } + List(6) { ride.copy(startedAt = now - (it + 1) * 86_400_000L) }
+        for (week in listOf(false, true)) for (body in listOf(Body(), Body(150, 100, 200, Sex.WOMAN))) {
+            check("calories $week ${body.weightKg}", whole = true, journal = false) { CaloriesContent(all, body, {}, {}, wholeWeek = week) }
+        }
+        check("calories none", whole = true, journal = false) { CaloriesContent(emptyList(), Body(), {}, {}) }
+        check("calories card", whole = true, journal = false) { Column { CaloriesCard(all, Body(150), BikeAccent) {} } }
+        report("calories")
     }
 
     @Test fun bike() {

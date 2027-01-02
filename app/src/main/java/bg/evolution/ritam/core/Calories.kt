@@ -39,14 +39,17 @@ object Calories {
     }
 
     /**
-     * A ride on a bike that tells how hard the rider pedals: [joules] of work over [measuredMs].
-     * People turn about 24 % of what they burn into work on the pedals. Whatever time the bike said
+     * A ride on a bike that tells how hard the rider pedals: [joules] of the rider's own work, without the
+     * motor's, over [measuredMs], in [pedalMs] of which the pedals turned. Whatever time the bike said
      * nothing about is estimated from the speed when the weight is known.
      */
-    fun ofRide(joules: Double, measuredMs: Long, weightKg: Int, activeMs: Long, distanceM: Double): Int? {
-        val whole = estimate(ActivityType.BIKE, weightKg, activeMs, distanceM, 0)
+    fun ofRide(joules: Double, measuredMs: Long, pedalMs: Long?, body: Body, activeMs: Long, distanceM: Double): Int? {
+        val whole = estimate(ActivityType.BIKE, body.weightKg, activeMs, distanceM, 0)
         if (measuredMs <= 0 || activeMs < 30_000) return whole
-        val measured = joules / 4184 / PEDALLING
+        val measured = if (body.weightKg <= 0) joules / 4184 / PEDALLING else {
+            val turning = (pedalMs ?: (measuredMs * TURNING).toLong()).coerceAtMost(measuredMs)
+            joules * PER_JOULE + LEGS_PER_KG * body.weightKg * turning / 60_000 + body.restPerMinute * measuredMs / 60_000
+        }
         val part = (measuredMs.toDouble() / activeMs).coerceAtMost(1.0)
         return when {
             part >= 0.9 -> (measured / part).roundToInt()
@@ -55,7 +58,44 @@ object Calories {
         }
     }
 
+    /** What it would take a rider to do [joules] of work: what the motor has spared, for one. */
+    fun ofWork(joules: Double): Int = (joules * PER_JOULE).roundToInt()
+
+    /**
+     * What a part of a ride took, with [joules] of the rider's work in [ms], when all [activeMs] of it with
+     * [allJoules] took [kcal]: what isn't work goes by the time.
+     */
+    fun ofPart(joules: Double, ms: Long, allJoules: Double, activeMs: Long, kcal: Int): Int {
+        if (activeMs <= 0) return 0
+        val rest = (kcal - allJoules * PER_JOULE).coerceAtLeast(0.0)
+        return (joules * PER_JOULE + rest * ms / activeMs).roundToInt()
+    }
+
+    /**
+     * The ACSM equation for cycling: 10.8 ml of oxygen a minute for a watt and 3.5 ml for a kilogram of
+     * body to move the legs alone, 5 kcal for a litre of it. Its third part, the body at rest, is
+     * [Body.restPerMinute], which knows more about the rider.
+     */
+    private const val PER_JOULE = 10.8 / 1000 * 5 / 60
+    private const val LEGS_PER_KG = 3.5 / 1000 * 5
+    /** How much of a ride the pedals usually turn, where nobody counted. */
+    private const val TURNING = 0.85
+
+    /** Without the weight: people turn about 24 % of what they burn into work on the pedals. */
     private const val PEDALLING = 0.24
     private const val RIDE_MET = 6.0
     private const val RIDE_EASY_MET = 4.0
+}
+
+enum class Sex { MAN, WOMAN }
+
+/** What the user has told about themself; 0 and null for what they haven't. */
+data class Body(val weightKg: Int = 0, val age: Int = 0, val heightCm: Int = 0, val sex: Sex? = null) {
+    /** The energy of the body at rest, in kcal a minute, by Mifflin and St Jeor; what isn't told is taken as average. */
+    val restPerMinute: Double
+        get() {
+            val height = if (heightCm > 0) heightCm else when (sex) { Sex.MAN -> 176; Sex.WOMAN -> 163; null -> 170 }
+            val of = when (sex) { Sex.MAN -> 5; Sex.WOMAN -> -161; null -> -78 }
+            return (10.0 * weightKg + 6.25 * height - 5.0 * (if (age > 0) age else 40) + of).coerceAtLeast(500.0) / 1440
+        }
 }

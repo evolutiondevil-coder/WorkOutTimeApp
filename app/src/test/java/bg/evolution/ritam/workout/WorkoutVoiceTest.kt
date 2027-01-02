@@ -13,6 +13,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
+import bg.evolution.ritam.settle
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.BioGuide
@@ -74,6 +75,7 @@ class WorkoutVoiceTest {
         // A sentence still on its way would wait for a clock that the next test sets back.
         until { waiting.get() == 0 }
         ShadowAudioTrack.removeAudioDataListener(speaker)
+        graph.settle()
     }
 
     /** Sentences on their way to the speaker, which takes real time while the workout's clock is moved by hand. */

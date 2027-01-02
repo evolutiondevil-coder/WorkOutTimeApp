@@ -45,6 +45,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -66,6 +67,7 @@ import bg.evolution.ritam.ui.onboarding.WelcomeScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import bg.evolution.ritam.sensors.GpsState
+import bg.evolution.ritam.ui.history.CaloriesScreen
 import bg.evolution.ritam.ui.history.HistoryScreen
 import bg.evolution.ritam.ui.history.WorkoutDetailScreen
 import bg.evolution.ritam.ui.home.BioSafetySheet
@@ -154,6 +156,7 @@ sealed interface Overlay {
     data class Detail(val id: Long) : Overlay
     data object Pairing : Overlay
     data object Bike : Overlay
+    data object Calories : Overlay
 }
 
 @Composable
@@ -163,6 +166,8 @@ fun RitamRoot(graph: AppGraph, startRequest: ActivityType? = null, onStartHandle
     val settings by graph.settings.flow.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
+    /** Where the journal and the settings were scrolled to, for when one comes back to them. */
+    val kept = rememberSaveableStateHolder()
     val tour = remember { TourState() }
     // First run: the welcome pages, then the tour of the home screen.
     var welcomeSeen by rememberSaveable { mutableStateOf(false) }
@@ -313,6 +318,7 @@ fun RitamRoot(graph: AppGraph, startRequest: ActivityType? = null, onStartHandle
                     is Overlay.Detail -> WorkoutDetailScreen(graph, o.id, fresh = false, onClose = { stack.removeAt(stack.lastIndex) })
                     Overlay.Pairing -> HeartRatePairingScreen(graph, onClose = { stack.removeAt(stack.lastIndex) })
                     Overlay.Bike -> BikeScreen(graph, onClose = { stack.removeAt(stack.lastIndex) })
+                    Overlay.Calories -> CaloriesScreen(graph, onClose = { stack.removeAt(stack.lastIndex) })
                     null -> Unit
                 }
                 else -> Tabs(
@@ -324,13 +330,17 @@ fun RitamRoot(graph: AppGraph, startRequest: ActivityType? = null, onStartHandle
                             graph.updates.install()
                         }, onBike = { stack += Overlay.Bike })
                     },
-                    history = { HistoryScreen(graph, onOpen = { stack += Overlay.Detail(it) }) },
+                    history = {
+                        kept.SaveableStateProvider("history") { HistoryScreen(graph, onOpen = { stack += Overlay.Detail(it) }, onCalories = { stack += Overlay.Calories }) }
+                    },
                     settings = {
-                        SettingsScreen(graph, onPair = { stack += Overlay.Pairing }, onBike = { stack += Overlay.Bike }, onReplayIntro = {
-                            welcomeSeen = false
-                            tab = Tab.HOME
-                            scope.launch { graph.settings.setOnboardingDone(false) }
-                        })
+                        kept.SaveableStateProvider("settings") {
+                            SettingsScreen(graph, onPair = { stack += Overlay.Pairing }, onBike = { stack += Overlay.Bike }, onCalories = { stack += Overlay.Calories }, onReplayIntro = {
+                                welcomeSeen = false
+                                tab = Tab.HOME
+                                scope.launch { graph.settings.setOnboardingDone(false) }
+                            })
+                        }
                     },
                 )
             }

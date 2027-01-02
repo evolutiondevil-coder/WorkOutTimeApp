@@ -112,21 +112,21 @@ fun ModesBar(modes: List<RideMode>, modifier: Modifier = Modifier) {
     }
 }
 
-/** The same line by line, with the time and the share of the way, for the journal. */
+/** The same line by line, with the time, the share of the way and the calories where they are known, for the journal. */
 @Composable
-fun ModesList(modes: List<RideMode>) {
+fun ModesList(modes: List<RideMode>, kcal: List<Int?> = emptyList()) {
     val c = LocalRitam.current
     val all = modes.sumOf { it.metres }
     if (all <= 0) return
     Parts(modes.map { (it.metres / all).toFloat() to modeColor(it.name) }, 10.dp)
     Spacer(Modifier.height(8.dp))
-    modes.forEach {
+    modes.forEachIndexed { i, it ->
         Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(10.dp).clip(CircleShape).background(modeColor(it.name)))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 FitText(modeTitle(it.name), MaterialTheme.typography.bodyLarge, c.text)
-                Text("${Math.round(it.metres * 100 / all)}% · " + Fmt.durationShort(it.ms), style = MaterialTheme.typography.bodySmall, color = c.muted)
+                Text("${Math.round(it.metres * 100 / all)}% · " + Fmt.durationShort(it.ms) + (kcal.getOrNull(i)?.let { k -> " · " + Fmt.int(k) + " " + tr("ккал", "kcal") } ?: ""), style = MaterialTheme.typography.bodySmall, color = c.muted)
             }
             Spacer(Modifier.width(8.dp))
             LimitedLetters(1.2f) { NumberWithUnit(Fmt.km(it.metres, 1), Fmt.unitKm, NumberStyle.copy(fontSize = 26.sp, lineHeight = 28.sp), c.text, MaterialTheme.typography.labelSmall, c.muted) }

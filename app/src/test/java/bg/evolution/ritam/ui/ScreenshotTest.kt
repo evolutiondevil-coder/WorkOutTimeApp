@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.Modifier
+import bg.evolution.ritam.settle
 import bg.evolution.ritam.data.RideMode
 import bg.evolution.ritam.data.RideSample
 import bg.evolution.ritam.sensors.BikeData
@@ -113,7 +114,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import bg.evolution.ritam.core.Body
 import bg.evolution.ritam.core.BreathCue
+import bg.evolution.ritam.core.Sex
+import bg.evolution.ritam.ui.history.CaloriesContent
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.shadows.ShadowSystemClock
@@ -150,6 +154,7 @@ class ScreenshotTest {
     fun bulgarianAgain() {
         runBlocking { graph.settings.setLanguage(AppLanguage.AUTO) }
         I18n.lang = Lang.BG
+        graph.settle()
     }
 
     private fun english() {
@@ -408,6 +413,21 @@ class ScreenshotTest {
     @Test @Config(qualifiers = NARROW) fun homeBikeRiddenNarrow() = homeBike("137-home-bike-ridden-narrow", ThemeMode.LIGHT, BikeState(BikeState.Link.LIVE, ridden, ebike))
     @Test @Config(qualifiers = "bg-w411dp-h1400dp-xhdpi") fun bikeLiveRidden() = bikeShot("138-bike-live-ridden", BikeState(BikeState.Link.LIVE, ridden, ebike), "AA:BB")
     @Test @Config(qualifiers = "bg-w411dp-h1100dp-xhdpi") fun bikePageAhead() = rideShot("139-bike-page-ahead", page = 1) { copy(bikeM = 13_420, bikeMs = 3_221_000, bikeAvg = 15.0, bikeAheadM = 3_012.0) }
+    private val rider = Body(82, 44, 180, Sex.MAN)
+    private fun caloriesShot(name: String, theme: ThemeMode = ThemeMode.DARK, body: Body = rider, week: Boolean = false, others: Boolean = false) = shot(name, theme) {
+        val w = rideDetail().workout
+        val now = System.currentTimeMillis()
+        val worked = inModes.zip(listOf(6_000.0 to 0.0, 190_000.0 to 95_000.0, 390_000.0 to 560_000.0, 92_000.0 to 405_000.0)) { m, (r, e) -> m.copy(riderJ = r, motorJ = e) }
+        val all = buildList {
+            add(w.copy(startedAt = now - 60_000, rideModes = RideMode.write(worked)))
+            for (d in 1..6) if (d != 3) add(w.copy(startedAt = now - d * 86_400_000L, activeMs = 1_200_000L * d, avgPower = 130 - d * 8))
+            if (others) add(WorkoutEntity(activity = ActivityType.RUN, startedAt = now - 50_000, endedAt = now, activeMs = 1_815_000, distanceM = 5_230.0, finished = true))
+        }
+        CaloriesContent(all, body, {}, {}, wholeWeek = week)
+    }
+    @Test @Config(qualifiers = "bg-w411dp-h1900dp-xhdpi") fun calories() = caloriesShot("141-calories")
+    @Test @Config(qualifiers = "bg-w411dp-h1900dp-xhdpi") fun caloriesWeekLight() = caloriesShot("142-calories-week-light", ThemeMode.LIGHT, week = true, others = true)
+    @Test @Config(qualifiers = "bg-w320dp-h1900dp-xhdpi") fun caloriesNobody() = caloriesShot("143-calories-nobody", body = Body(), others = true)
     @Test fun rideTakenSummary() = shot("140-ride-taken", advanceMs = 4_000) { rideDetail().let { WorkoutDetailContent(it.copy(workout = it.workout.copy(takenM = 3_012.0, takenMs = 754_000)), fresh = false, onClose = {}, onDelete = {}) } }
     @Test @Config(qualifiers = NARROW) fun homeBikeNarrowLight() = homeBike("102-home-bike-narrow-light", ThemeMode.LIGHT, BikeState(BikeState.Link.SEARCHING, name = ebike))
     @Test fun ride() = rideShot("103-ride", said = "Десет километра. Време от старта: двадесет и девет минути. Средна скорост: двадесет и един километра в час.")

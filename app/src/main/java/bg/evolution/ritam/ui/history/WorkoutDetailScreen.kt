@@ -71,10 +71,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.BreathPattern
+import bg.evolution.ritam.core.Body
 import bg.evolution.ritam.core.Fmt
+import bg.evolution.ritam.data.burned
+import bg.evolution.ritam.data.burnedInModes
 import bg.evolution.ritam.core.Split
 import bg.evolution.ritam.data.WorkoutDetail
 import bg.evolution.ritam.export.Gpx
@@ -153,8 +157,9 @@ fun WorkoutDetailScreen(graph: AppGraph, id: Long, fresh: Boolean, onClose: () -
     if (d == null) return@Box
     val hasRoute = d.route.size >= 2
     val hcAvailable = remember { hc.availability() == HealthConnect.Availability.AVAILABLE }
+    val settings by graph.settings.flow.collectAsStateWithLifecycle()
     WorkoutDetailContent(
-        d, fresh, onClose,
+        d, fresh, onClose, body = settings.body,
         onDelete = {
             scope.launch {
                 graph.repository.delete(id)
@@ -172,7 +177,7 @@ fun WorkoutDetailScreen(graph: AppGraph, id: Long, fresh: Boolean, onClose: () -
 }
 
 @Composable
-fun WorkoutDetailContent(d: WorkoutDetail, fresh: Boolean, onClose: () -> Unit, onDelete: () -> Unit, exports: ExportActions = ExportActions()) {
+fun WorkoutDetailContent(d: WorkoutDetail, fresh: Boolean, onClose: () -> Unit, onDelete: () -> Unit, exports: ExportActions = ExportActions(), body: Body = Body()) {
     val c = LocalRitam.current
     val w = d.workout
     val accent = accentOf(w.activity)
@@ -215,7 +220,7 @@ fun WorkoutDetailContent(d: WorkoutDetail, fresh: Boolean, onClose: () -> Unit, 
             Spacer(Modifier.height(18.dp))
             Hero(d, accent)
             Spacer(Modifier.height(14.dp))
-            Tiles(d)
+            Tiles(d, body)
             w.takenM?.takeIf { it >= 1 }?.let { taken ->
                 Spacer(Modifier.height(10.dp))
                 GlassCard(Modifier.fillMaxWidth()) {
@@ -248,7 +253,7 @@ fun WorkoutDetailContent(d: WorkoutDetail, fresh: Boolean, onClose: () -> Unit, 
             if (d.modes.isNotEmpty()) {
                 Spacer(Modifier.height(22.dp))
                 SectionTitle(tr("По режими", "By mode"))
-                GlassCard(Modifier.fillMaxWidth()) { ModesList(d.modes) }
+                GlassCard(Modifier.fillMaxWidth()) { ModesList(d.modes, w.burnedInModes(body, d.modes)) }
             }
             if (d.route.size >= 2) {
                 Spacer(Modifier.height(22.dp))
@@ -404,7 +409,7 @@ private fun Hero(d: WorkoutDetail, accent: Accent) = LimitedLetters(1.15f) {
 }
 
 @Composable
-private fun Tiles(d: WorkoutDetail) {
+private fun Tiles(d: WorkoutDetail, body: Body) {
     val w = d.workout
     val minutes = w.activeMs / 60_000.0
     val tiles = buildList {
@@ -431,7 +436,7 @@ private fun Tiles(d: WorkoutDetail) {
         if (w.rounds > 0 && w.activity.usesGps) add(Triple(tr("Кръгове", "Rounds"), "${w.roundsDone}/${w.rounds}", null))
         w.avgHr?.let { add(Triple(tr("Среден пулс", "Avg heart rate"), "$it", tr("уд/мин", "bpm"))) }
         w.maxHr?.let { add(Triple(tr("Макс. пулс", "Max heart rate"), "$it", tr("уд/мин", "bpm"))) }
-        w.kcal?.let { add(Triple(tr("Калории", "Calories"), "$it", tr("ккал", "kcal"))) }
+        w.burned(body)?.let { add(Triple(tr("Калории", "Calories"), "$it", tr("ккал", "kcal"))) }
         w.odometerM?.let { add(Triple(tr("Общ пробег", "Odometer"), Fmt.int((it / 1000).toInt()), Fmt.unitKm)) }
         if (d.laps.isNotEmpty()) add(Triple(tr("Обиколки", "Laps"), "${d.laps.size}", null))
     }

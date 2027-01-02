@@ -44,7 +44,7 @@ class MigrationTest {
     }
 
     @Test fun earlierJournalsAreKept() {
-        for (version in 1..4) {
+        for (version in 1..5) {
             oldJournal(version)
             val db = AppDatabase.create(context)
             try {
@@ -57,7 +57,7 @@ class MigrationTest {
                 val ride = WorkoutEntity(
                     activity = ActivityType.BIKE, startedAt = 3000, endedAt = 4000, activeMs = 60_000, distanceM = 400.0, finished = true,
                     maxSpeed = 31.4, avgPower = 118, maxPower = 402, avgCadence = 74, batteryStart = 81, batteryEnd = 78, rideSeries = "0:21.4:118:74",
-                    ascent = 212, avgMotor = 143, riderShare = 41, rideModes = "ECO|300|40000,TURBO|100|20000", odometerM = 4_213_777,
+                    ascent = 212, avgMotor = 143, riderShare = 41, rideModes = "ECO|300|40000,TURBO|100|20000", odometerM = 4_213_777, takenM = 3_012.0, takenMs = 754_000, bodyKg = 82, poweredMs = 59_000, pedalMs = 51_000,
                 )
                 runBlocking(Dispatchers.IO) {
                     val id = db.workouts().insert(ride)

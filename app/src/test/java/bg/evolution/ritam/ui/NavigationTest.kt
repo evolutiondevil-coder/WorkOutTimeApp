@@ -10,6 +10,8 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -18,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
+import bg.evolution.ritam.settle
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.Fmt
@@ -49,6 +52,8 @@ class NavigationTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val graph by lazy { AppGraph.get(ApplicationProvider.getApplicationContext()) }
 
+    @org.junit.After fun settle() = graph.settle()
+
     @Before fun reset() {
         I18n.lang = Lang.BG
         runBlocking {
@@ -76,6 +81,10 @@ class NavigationTest {
         compose.setContent { RitamTheme { Box(Modifier.fillMaxSize()) { RitamRoot(graph) } } }
         compose.onNodeWithText("Дневник").performClick()
         waitFor("5,03 км")
+        // Past the week, the calories and the calendar.
+        compose.waitForIdle()
+        compose.onRoot().performTouchInput { swipeUp(bottom * 0.8f, bottom * 0.25f, 400) }
+        compose.waitForIdle()
         compose.mainClock.autoAdvance = false
         compose.onNodeWithText("Вчера", substring = true).performClick()
         repeat(4) { i ->
@@ -89,6 +98,7 @@ class NavigationTest {
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitForIdle()
         assertThat(compose.onAllNodesWithText("Калории".uppercase()).fetchSemanticsNodes()).isEmpty()
+        picture("70-open-back")
         compose.onNodeWithText("Вчера", substring = true).assertIsDisplayed()
         compose.onNodeWithContentDescription("Назад").assertDoesNotExist()
     }

@@ -64,6 +64,11 @@ data class WorkoutEntity(
     /** How much of the way and of the time was taken over from the bike: ridden before the app was started. */
     val takenM: Double? = null,
     val takenMs: Long? = null,
+    /** The weight [kcal] was worked out with; null when it wasn't known, and for rides before version 2.11. */
+    val bodyKg: Int? = null,
+    /** How long the bike told the rider's power, and how long the pedals turned. */
+    val poweredMs: Long? = null,
+    val pedalMs: Long? = null,
 )
 
 @Entity(
@@ -103,7 +108,7 @@ data class PointEntity(
 private const val LIST_COLUMNS = "id, activity, startedAt, endedAt, activeMs, distanceM, steps, jumps, avgHr, maxHr, kcal, " +
     "program, roundsDone, rounds, finished, NULL AS hrSeries, note, " +
     "maxSpeed, avgPower, maxPower, avgCadence, batteryStart, batteryEnd, NULL AS rideSeries, " +
-    "ascent, avgMotor, riderShare, rideModes, odometerM, takenM, takenMs"
+    "ascent, avgMotor, riderShare, rideModes, odometerM, takenM, takenMs, bodyKg, poweredMs, pedalMs"
 
 @Dao
 interface WorkoutDao {
@@ -162,9 +167,9 @@ interface WorkoutDao {
 
 @Database(
     entities = [WorkoutEntity::class, SplitEntity::class, PointEntity::class],
-    version = 5,
+    version = 6,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6)],
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun workouts(): WorkoutDao

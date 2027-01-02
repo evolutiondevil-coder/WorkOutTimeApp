@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
+import bg.evolution.ritam.settle
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
 import bg.evolution.ritam.core.I18n
@@ -41,6 +42,8 @@ class VoiceSlidersTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val graph by lazy { AppGraph.get(ApplicationProvider.getApplicationContext()) }
+
+    @org.junit.After fun settle() = graph.settle()
 
     @Before
     fun reset() = runBlocking {

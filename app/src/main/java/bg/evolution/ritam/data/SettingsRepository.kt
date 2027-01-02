@@ -18,6 +18,8 @@ import bg.evolution.ritam.core.BreathCue
 import bg.evolution.ritam.core.BreathPattern
 import bg.evolution.ritam.core.BreathTechnique
 import bg.evolution.ritam.core.BioGuide
+import bg.evolution.ritam.core.Body
+import bg.evolution.ritam.core.Sex
 import bg.evolution.ritam.core.BioSeries
 import bg.evolution.ritam.core.BioSession
 import bg.evolution.ritam.core.IntervalProgram
@@ -89,6 +91,8 @@ data class AppSettings(
     // Profile
     val weightKg: Int = 0,
     val age: Int = 0,
+    val heightCm: Int = 0,
+    val sex: Sex? = null,
     // Heart-rate sensor or watch over Bluetooth
     val hrAddress: String? = null,
     val hrName: String? = null,
@@ -128,6 +132,7 @@ data class AppSettings(
         return if (id == IntervalProgram.CUSTOM_ID) custom else IntervalProgram.PRESETS.firstOrNull { it.id == id } ?: custom
     }
 
+    val body: Body get() = Body(weightKg, age, heightCm, sex)
     val maxHeartRate: Int get() = if (age in 10..100) 220 - age else 190
 
     /** The breathing exercise chosen on the home screen, with its settings. */
@@ -213,6 +218,8 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         val bioReady = intPreferencesKey("bio_ready")
         val weight = intPreferencesKey("weight")
         val age = intPreferencesKey("age")
+        val height = intPreferencesKey("height")
+        val sex = stringPreferencesKey("sex")
         val hrAddress = stringPreferencesKey("hr_address")
         val hrName = stringPreferencesKey("hr_name")
         val bikeAddress = stringPreferencesKey("bike_address")
@@ -325,6 +332,8 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
             bioReadySec = (p[K.bioReady] ?: d.bioReadySec).coerceIn(READY_SEC),
             weightKg = p[K.weight] ?: d.weightKg,
             age = p[K.age] ?: d.age,
+            heightCm = p[K.height] ?: d.heightCm,
+            sex = Sex.entries.firstOrNull { it.name == p[K.sex] },
             hrAddress = p[K.hrAddress]?.takeIf { it.isNotBlank() },
             hrName = p[K.hrName]?.takeIf { it.isNotBlank() },
             bikeAddress = p[K.bikeAddress]?.takeIf { it.isNotBlank() },
@@ -419,7 +428,10 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     suspend fun setBioRounds(series: BioSeries, rounds: Int) = edit { it[K.rounds(series)] = rounds.coerceIn(1, BioSession.MAX_ROUNDS) }
     /** The poses of the user's own series; the last one can't be taken out. */
     suspend fun setBioOwn(poses: Set<Pose>) = edit { p -> if (poses.isNotEmpty()) p[K.bioOwn] = poses.map { it.key }.toSet() }
-    suspend fun setProfile(weightKg: Int, age: Int) = edit { it[K.weight] = weightKg; it[K.age] = age }
+    suspend fun setBody(b: Body) = edit {
+        it[K.weight] = b.weightKg; it[K.age] = b.age; it[K.height] = b.heightCm
+        if (b.sex == null) it.remove(K.sex) else it[K.sex] = b.sex.name
+    }
     suspend fun setHrDevice(address: String?, name: String?) = edit { it[K.hrAddress] = address.orEmpty(); it[K.hrName] = name.orEmpty() }
     suspend fun setBike(address: String?, name: String?) = edit {
         it[K.bikeAddress] = address.orEmpty()

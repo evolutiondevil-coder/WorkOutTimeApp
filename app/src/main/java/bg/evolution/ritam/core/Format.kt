@@ -77,6 +77,7 @@ object Fmt {
         val dayYear: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMMM yyyy", locale)
         val shortDay: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, d MMM", locale)
         val shortDayYear: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", locale)
+        val dayMonth: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", locale)
         val time: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", locale)
         val month: DateTimeFormatter = DateTimeFormatter.ofPattern("LLLL yyyy", locale)
         val monthShort: DateTimeFormatter = DateTimeFormatter.ofPattern("LLL", locale)
@@ -87,14 +88,21 @@ object Fmt {
     private val todayText: String get() = tr("Днес", "Today")
     private val yesterdayText: String get() = tr("Вчера", "Yesterday")
 
-    fun day(epochMs: Long, zone: ZoneId = ZoneId.systemDefault()): String {
-        val date = Instant.ofEpochMilli(epochMs).atZone(zone).toLocalDate()
-        val today = LocalDate.now(zone)
+    fun day(epochMs: Long, zone: ZoneId = ZoneId.systemDefault()): String = day(Instant.ofEpochMilli(epochMs).atZone(zone).toLocalDate(), LocalDate.now(zone))
+
+    fun day(date: LocalDate, today: LocalDate): String {
         return when (date) {
             today -> todayText
             today.minusDays(1) -> yesterdayText
             else -> if (date.year == today.year) f.day.format(date).capitalizeFirst() else f.dayYear.format(date)
         }
+    }
+
+    /** The week that begins on [monday]: "Тази седмица", "Миналата седмица", "14 дек. – 20 дек.". */
+    fun week(monday: LocalDate, today: LocalDate): String = when {
+        !today.isBefore(monday) && today.isBefore(monday.plusDays(7)) -> tr("Тази седмица", "This week")
+        !today.isBefore(monday.plusDays(7)) && today.isBefore(monday.plusDays(14)) -> tr("Миналата седмица", "Last week")
+        else -> f.dayMonth.format(monday) + " – " + f.dayMonth.format(monday.plusDays(6))
     }
 
     /** "Днес", "Вчера", "чт, 3 дек." – for list rows. */

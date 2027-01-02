@@ -91,6 +91,7 @@ import bg.evolution.ritam.ui.components.SectionTitle
 import bg.evolution.ritam.ui.components.Segmented
 import bg.evolution.ritam.ui.theme.FreeAccent
 import bg.evolution.ritam.ui.theme.BikeAccent
+import bg.evolution.ritam.ui.history.CaloriesCard
 import bg.evolution.ritam.ui.theme.LocalRitam
 import bg.evolution.ritam.ui.theme.NumberStyle
 import bg.evolution.ritam.ui.theme.RunAccent
@@ -104,7 +105,8 @@ import kotlin.math.roundToInt
 import bg.evolution.ritam.core.tr
 
 @Composable
-fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onBike: () -> Unit = {}, onReplayIntro: () -> Unit = {}) {
+fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onBike: () -> Unit = {}, onCalories: () -> Unit = {}, onReplayIntro: () -> Unit = {}) {
+    val journal by graph.repository.journal.collectAsStateWithLifecycle()
     val s by graph.settings.flow.collectAsStateWithLifecycle()
     val voice by graph.voice.state.collectAsStateWithLifecycle()
     val hr by graph.heartRate.state.collectAsStateWithLifecycle()
@@ -381,16 +383,16 @@ fun SettingsScreen(graph: AppGraph, onPair: () -> Unit, onBike: () -> Unit = {},
             }
 
             Spacer(Modifier.height(18.dp))
+            SectionTitle(tr("Калории", "Calories"))
+            CaloriesCard(journal?.workouts.orEmpty(), s.body, accent, onCalories)
+
+            Spacer(Modifier.height(18.dp))
             SectionTitle(tr("Профил", "Profile"))
             GlassCard(Modifier.fillMaxWidth()) {
                 Text(tr("За калориите и пулсовите зони. Не е задължително.", "For calories and heart rate zones. Optional."), style = MaterialTheme.typography.bodySmall, color = c.muted)
                 Spacer(Modifier.height(6.dp))
-                NumberRow(tr("Тегло", "Weight"), if (s.weightKg > 0) tr("${s.weightKg} кг", "${s.weightKg} kg") else "—", { scope.launch { repo.setProfile((if (s.weightKg == 0) 70 else s.weightKg - 1).coerceAtLeast(0), s.age) } }) {
-                    scope.launch { repo.setProfile(if (s.weightKg == 0) 70 else (s.weightKg + 1).coerceAtMost(250), s.age) }
-                }
-                NumberRow(tr("Години", "Age"), if (s.age > 0) "${s.age}" else "—", { scope.launch { repo.setProfile(s.weightKg, (if (s.age == 0) 30 else s.age - 1).coerceAtLeast(0)) } }) {
-                    scope.launch { repo.setProfile(s.weightKg, if (s.age == 0) 30 else (s.age + 1).coerceAtMost(100)) }
-                }
+                ProfileRows(s.body, accent) { scope.launch { repo.setBody(it) } }
+                if (s.age > 0) Spacer(Modifier.height(8.dp))
                 if (s.age > 0) Text(tr("Максимален пулс ≈ ${s.maxHeartRate} уд/мин", "Maximum heart rate ≈ ${s.maxHeartRate} bpm"), style = MaterialTheme.typography.bodySmall, color = c.muted)
             }
 
@@ -564,25 +566,6 @@ private fun LinkRow(title: String, value: String, onClick: () -> Unit) {
         Text(title, style = MaterialTheme.typography.bodyLarge, color = c.text, modifier = Modifier.weight(1f))
         Text(value, style = MaterialTheme.typography.bodyMedium, color = c.muted, maxLines = 1, modifier = Modifier.weight(1f, fill = false), textAlign = TextAlign.End)
         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = c.faint)
-    }
-}
-
-@Composable
-private fun NumberRow(title: String, value: String, onMinus: () -> Unit, onPlus: () -> Unit) {
-    val c = LocalRitam.current
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = MaterialTheme.typography.bodyLarge, color = c.text, modifier = Modifier.weight(1f))
-        RoundIcon(Icons.Rounded.Remove, onMinus)
-        FitText(value, NumberStyle.copy(fontSize = 24.sp), c.text, Modifier.width(84.dp), textAlign = TextAlign.Center)
-        RoundIcon(Icons.Rounded.Add, onPlus)
-    }
-}
-
-@Composable
-private fun RoundIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
-    val c = LocalRitam.current
-    Box(Modifier.size(38.dp).clip(CircleShape).background(c.text.copy(alpha = 0.08f)).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, null, tint = c.text, modifier = Modifier.size(20.dp))
     }
 }
 

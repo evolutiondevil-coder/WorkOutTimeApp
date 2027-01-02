@@ -34,15 +34,23 @@ data class WorkoutDetail(
 )
 
 /** How far and how long a ride went in one of the bike's modes, called [name] by the bike (see [bg.evolution.ritam.sensors.BikeData.modeName]). */
-data class RideMode(val name: String, val metres: Double, val ms: Long) {
+data class RideMode(
+    val name: String,
+    val metres: Double,
+    val ms: Long,
+    /** The work of the rider and of the motor in it, in joules, when the bike has told their power. */
+    val riderJ: Double? = null,
+    val motorJ: Double? = null,
+) {
     companion object {
-        /** "ECO|12340|1800000", separated by commas. */
+        /** "ECO|12340|1800000", separated by commas; with the work "ECO|12340|1800000|96000|143000". */
         fun write(all: List<RideMode>): String? =
-            all.joinToString(",") { "${it.name}|${it.metres.roundToInt()}|${it.ms}" }.ifEmpty { null }
+            all.joinToString(",") { "${it.name}|${it.metres.roundToInt()}|${it.ms}" + (it.riderJ?.let { j -> "|${j.roundToInt()}|${(it.motorJ ?: 0.0).roundToInt()}" } ?: "") }.ifEmpty { null }
 
         fun parse(s: String?): List<RideMode> = s.orEmpty().split(',').mapNotNull { one ->
             val p = one.split('|')
-            if (p.size != 3) null else RideMode(p[0], p[1].toDoubleOrNull() ?: return@mapNotNull null, p[2].toLongOrNull() ?: return@mapNotNull null)
+            if (p.size != 3 && p.size != 5) null
+            else RideMode(p[0], p[1].toDoubleOrNull() ?: return@mapNotNull null, p[2].toLongOrNull() ?: return@mapNotNull null, p.getOrNull(3)?.toDoubleOrNull(), p.getOrNull(4)?.toDoubleOrNull())
         }
     }
 }

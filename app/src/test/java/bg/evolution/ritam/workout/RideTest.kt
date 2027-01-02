@@ -312,6 +312,10 @@ class RideTest {
             assertThat(endedAt - startedAt).isAtLeast(takenMs)
             assertThat(avgPower).isIn(112..118)
             assertThat(maxPower).isEqualTo(420)
+            // What the calories go by, also later: the weight isn't known yet.
+            assertThat(poweredMs!! / 1000).isIn(activeMs / 1000 - 8..activeMs / 1000)
+            assertThat(pedalMs!!).isAtMost(poweredMs)
+            assertThat(bodyKg).isNull()
             assertThat(maxSpeed!!).isWithin(0.01).of(31.2)
         }
         over()

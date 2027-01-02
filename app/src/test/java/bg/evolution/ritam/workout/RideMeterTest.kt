@@ -1,7 +1,9 @@
 package bg.evolution.ritam.workout
 
 import bg.evolution.ritam.core.ActivityType
+import bg.evolution.ritam.core.Body
 import bg.evolution.ritam.core.Calories
+import bg.evolution.ritam.core.Sex
 import bg.evolution.ritam.data.RideMode
 import bg.evolution.ritam.data.RideSample
 import bg.evolution.ritam.sensors.BikeData
@@ -101,15 +103,47 @@ class RideMeterTest {
     }
 
     @Test fun caloriesFromTheWorkDone() {
-        // An hour at 120 W is 432 kJ on the pedals, about 430 kcal burnt.
-        assertThat(Calories.ofRide(432_000.0, 3_600_000, 0, 3_600_000, 24_000.0)).isEqualTo(430)
+        val hour = 3_600_000L
+        fun ride(watts: Int, body: Body, pedal: Long? = hour, measured: Long = hour) = Calories.ofRide(watts * measured / 1000.0, measured, pedal, body, hour, 24_000.0)
+        // An hour at 120 W is 432 kJ on the pedals, about 430 kcal burnt by the work alone.
+        assertThat(ride(120, Body())).isEqualTo(430)
+        // With the body: 389 for the work, 84 for moving the legs and 73 for an hour of being alive.
+        val man = Body(80, 40, 176, Sex.MAN)
+        assertThat(ride(120, man)).isIn(543..547)
+        // Gentle riding with a lot of help, as in studies with e-bikes: 4 to 5 times what rest takes.
+        assertThat(ride(60, man)!! / (man.restPerMinute * 60)).isWithin(0.5).of(4.8)
+        // Rolling downhill only the body counts.
+        assertThat(ride(0, man, pedal = 0)).isIn(70..73)
+        // Older, lighter and a woman: less.
+        assertThat(ride(120, man.copy(age = 65))!!).isLessThan(ride(120, man)!!)
+        assertThat(ride(120, man.copy(sex = Sex.WOMAN))!!).isLessThan(ride(120, man)!!)
+        assertThat(ride(120, man.copy(weightKg = 60))!!).isLessThan(ride(120, man)!!)
+        // What isn't told is somewhere in between.
+        assertThat(ride(120, Body(80))!!).isIn(530..550)
+        assertThat(ride(120, man, pedal = null)!!).isIn(525..540)
         // Without weight and without a bike nothing is known.
-        assertThat(Calories.ofRide(0.0, 0, 0, 3_600_000, 24_000.0)).isNull()
+        assertThat(Calories.ofRide(0.0, 0, null, Body(), hour, 24_000.0)).isNull()
         // Without a bike: by speed and weight.
-        assertThat(Calories.ofRide(0.0, 0, 80, 3_600_000, 24_000.0)).isEqualTo(Calories.estimate(ActivityType.BIKE, 80, 3_600_000, 24_000.0, 0))
+        val bySpeed = Calories.estimate(ActivityType.BIKE, 80, hour, 24_000.0, 0)!!
+        assertThat(Calories.ofRide(0.0, 0, null, man, hour, 24_000.0)).isEqualTo(bySpeed)
         // Half and half.
-        val half = Calories.ofRide(216_000.0, 1_800_000, 80, 3_600_000, 24_000.0)!!
-        assertThat(half.toDouble()).isWithin(2.0).of(215 + Calories.estimate(ActivityType.BIKE, 80, 3_600_000, 24_000.0, 0)!! / 2.0)
-        assertThat(Calories.ofRide(216_000.0, 1_800_000, 0, 3_600_000, 24_000.0)).isNull()
+        assertThat(ride(120, man, pedal = hour / 2, measured = hour / 2)!!.toDouble()).isWithin(3.0).of(272 + bySpeed / 2.0)
+        assertThat(ride(120, Body(), measured = hour / 2)).isNull()
+    }
+
+    @Test fun theWorkInEachMode() {
+        val m = RideMeter()
+        fun sec(from: Int, to: Int, mode: Int, rider: Int?, motor: Int?, cadence: Int?) {
+            for (t in from..to) m.tick(t * 1000L, 20.0, BikeData(mode = mode, modeNames = listOf("OFF", "ECO", "TURBO"), riderPower = rider, motorPower = motor, cadence = cadence), t * 5.0)
+        }
+        sec(0, 100, 1, 100, 50, 70)
+        sec(101, 150, 2, 60, 240, 0)
+        assertThat(m.modes).containsExactly(RideMode("ECO", 500.0, 100_000, 10_000.0, 5_000.0), RideMode("TURBO", 250.0, 50_000, 3_000.0, 12_000.0)).inOrder()
+        assertThat(m.pedalMs).isEqualTo(100_000)
+        val saved = RideMode.write(m.modes)!!
+        assertThat(saved).isEqualTo("ECO|500|100000|10000|5000,TURBO|250|50000|3000|12000")
+        assertThat(RideMode.parse(saved)).isEqualTo(m.modes)
+        // The official way tells neither the modes' work nor the pedals.
+        assertThat(RideMeter().apply { tick(0, 20.0, BikeData(speedKmh = 20.0)) }.pedalMs).isNull()
     }
 }

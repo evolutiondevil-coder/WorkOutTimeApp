@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import bg.evolution.ritam.AppGraph
 import bg.evolution.ritam.core.ActivityType
+import bg.evolution.ritam.core.Body
 import bg.evolution.ritam.core.BreathPattern
 import bg.evolution.ritam.core.Fmt
 import bg.evolution.ritam.data.DayTotal
@@ -89,14 +90,15 @@ import java.time.temporal.TemporalAdjusters
 import bg.evolution.ritam.core.tr
 
 @Composable
-fun HistoryScreen(graph: AppGraph, onOpen: (Long) -> Unit) {
+fun HistoryScreen(graph: AppGraph, onCalories: () -> Unit = {}, onOpen: (Long) -> Unit) {
+    val settings by graph.settings.flow.collectAsStateWithLifecycle()
     val journal by graph.repository.journal.collectAsStateWithLifecycle()
     val fastest by graph.repository.observeFastestKm().collectAsStateWithLifecycle(null)
-    HistoryContent(journal, fastest, onOpen)
+    HistoryContent(journal, fastest, settings.body, onCalories, onOpen)
 }
 
 @Composable
-fun HistoryContent(journal: Journal?, fastestKm: SplitEntity?, onOpen: (Long) -> Unit) {
+fun HistoryContent(journal: Journal?, fastestKm: SplitEntity?, body: Body = Body(), onCalories: () -> Unit = {}, onOpen: (Long) -> Unit) {
     val c = LocalRitam.current
     val workouts = journal?.workouts.orEmpty()
     val stats = (journal ?: Journal.EMPTY).stats
@@ -115,6 +117,7 @@ fun HistoryContent(journal: Journal?, fastestKm: SplitEntity?, onOpen: (Long) ->
             item(key = "title") { Text(tr("Дневник", "Journal"), style = MaterialTheme.typography.headlineLarge, color = c.text, modifier = Modifier.padding(bottom = 6.dp)) }
             item(key = "week") { WeekCard(stats) }
             if (workouts.isNotEmpty()) {
+                item(key = "calories") { CaloriesCard(workouts, body, RopeAccent, onCalories) }
                 item(key = "calendar") { CalendarCard(journal!!.days) }
                 item(key = "records") { Records(stats, fastestKm) }
             }
@@ -189,7 +192,7 @@ private fun CalendarCard(days: Map<LocalDate, DayTotal>) {
     }
 }
 
-private val DayLetters: List<String> get() = if (bg.evolution.ritam.core.isEnglish) listOf("M", "T", "W", "T", "F", "S", "S") else listOf("П", "В", "С", "Ч", "П", "С", "Н")
+internal val DayLetters: List<String> get() = if (bg.evolution.ritam.core.isEnglish) listOf("M", "T", "W", "T", "F", "S", "S") else listOf("П", "В", "С", "Ч", "П", "С", "Н")
 
 @Composable
 private fun WeekCard(stats: Stats) {
